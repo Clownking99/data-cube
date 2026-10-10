@@ -310,7 +310,7 @@ def main():
     try:
         if args.command == "snapshot":
             spec = load(args.spec)
-            if set(spec) != {"repo", "paths", "testedCommit", "optionalAbsent"}:
+            if set(spec) - {"targetedFilters"} != {"repo", "paths", "testedCommit", "optionalAbsent"}:
                 raise Refusal("UNKNOWN_SPEC_FIELD")
             result = snapshot(spec["repo"], spec["paths"], spec["testedCommit"], spec["optionalAbsent"])
         elif args.command == "verify":

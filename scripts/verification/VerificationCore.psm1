@@ -1,6 +1,21 @@
 Set-StrictMode -Version Latest
 $ErrorActionPreference = 'Stop'
 
+# An explicit JSON array in the frozen InputSpec avoids native string[] argument ambiguity.
+function Resolve-TargetedFilters($Spec,[string]$Mode,$Defaults) {
+    $present=$null -ne $Spec.PSObject.Properties['targetedFilters']
+    if(-not $present){return @($Defaults)}
+    if($Mode -cne 'targeted'){throw 'TARGETED_FILTERS_MODE'}
+    $filters=$Spec.targetedFilters
+    if($filters -isnot [array] -or $filters.Count -lt 1 -or $filters.Count -gt 32){throw 'TARGETED_FILTERS_COUNT'}
+    $seen=[Collections.Generic.HashSet[string]]::new([StringComparer]::Ordinal)
+    foreach($filter in $filters) {
+        if($filter -isnot [string] -or $filter.Length -gt 256 -or $filter -cnotmatch '^[A-Za-z_$][A-Za-z0-9_$]*(?:\.[A-Za-z_$*][A-Za-z0-9_$*]*)*$'){throw 'TARGETED_FILTER_SYNTAX'}
+        if(-not $seen.Add($filter)){throw 'TARGETED_FILTER_DUPLICATE'}
+    }
+    return @($filters)
+}
+
 function Get-VerificationToolPaths {
     return @('VerificationCore.psm1','OwnedProcessHost.ps1','evidence_tools.py','run-stage.ps1','isolated.gradle','check-core.py','check-p2.py','stage-policy.json','image_tools.py','run-owned.py','probes/G10LinkedRedisProbe.java','probes/MigrationRuntimeDriverProbe.java')
 }
@@ -413,4 +428,4 @@ function Invoke-OwnedProcess {
     return [pscustomobject]$receipt
     } finally {foreach($p in $captured.Values){$p.Dispose()};$hostProcess.Dispose();$job.Dispose()}
 }
-Export-ModuleMember -Function Assert-AdmittedPath,Assert-NoReparse,New-OwnedScope,Invoke-OwnedProcess,Get-VerificationToolPaths,Assert-OwnedExecutableRole,Bind-OwnedImage,Assert-VerificationEvidencePath
+Export-ModuleMember -Function Assert-AdmittedPath,Assert-NoReparse,New-OwnedScope,Invoke-OwnedProcess,Get-VerificationToolPaths,Assert-OwnedExecutableRole,Bind-OwnedImage,Assert-VerificationEvidencePath,Resolve-TargetedFilters
