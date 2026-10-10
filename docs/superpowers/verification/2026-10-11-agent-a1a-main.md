@@ -39,6 +39,8 @@ root 外置 `A1aRootLinkedProbe.java` 在新镜像中重新编译运行，验证
 
 [main 原始归档](../../agent/evidence/agent-a1a-fixed-main-704b7293919749dcaefaadb50bb605af.raw.zip)含 2148 条目、4,521,320 bytes，SHA256 `705f919563268fe3a7c4f85a19baf31126ff2b33b495ad29075ef17a15a792ee`；[manifest](../../agent/evidence/agent-a1a-fixed-main-704b7293919749dcaefaadb50bb605af.manifest.json)列原始位置、长度与哈希。归档解读后已逐字节与原件匹配。它同时保留最初缺依赖的启动失败、旧 main 定向/full、修正后六阶段、独立配置探针、root 审查回执和两个合成截图。缓存、运行时二进制和合成 profile 不入归档，原始展开目录保留，ignore 仅增加这 19 个明确原件根。
 
+提交补记：交接提交 `ab78de17` 的 ZIP blob 与磁盘原始 ZIP 完全相同；manifest 索引经 Git 从 CRLF 规范化为 LF，提交后首次“索引原字节相等”断言失败。独立确认仅换行不同、解析后全部索引字段完全相同；Git 索引 SHA 为 `d51cc034b33adfb72867ed14de50cc1ce00c8665b11d9a978d99d7ef2d1ac995`，保留磁盘索引 SHA 为 `d44b42af26ec9712d5f1d88d1cf0cf5d6fa4dbc1f7cd9c27107c56b1b3b9fc24`。这仅是 JSON 目录索引的格式差异，没有用规范化结果代替 899 项工程输入或 ZIP 原件的字节检查；未覆盖原索引或重跑产品。
+
 ## 失败、局限和待验
 
 - 最初 worker 外层启动曾缺 `-I -S`，本轮新修正链与 main 复验使用完整隔离参数；旧 argv 不改写。
