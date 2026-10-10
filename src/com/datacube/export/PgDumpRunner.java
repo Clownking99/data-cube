@@ -32,7 +32,10 @@ public final class PgDumpRunner {
     @FunctionalInterface interface Starter { Process start(ProcessBuilder builder) throws IOException; }
     @FunctionalInterface interface HandleControl { void signal(ProcessHandle handle, boolean force); }
     @FunctionalInterface interface ScratchAttributes { java.nio.file.attribute.BasicFileAttributes read(Path path) throws IOException; }
-    @FunctionalInterface interface ScratchFiles { void createEmpty(Path path) throws IOException; }
+    @FunctionalInterface interface ScratchFiles {
+        void createEmpty(Path path) throws IOException;
+        default void delete(Path path) throws IOException { Files.delete(path); }
+    }
     record Policy(Duration timeout, Duration grace, Duration observation, LongSupplier clock,
                   Starter starter, Consumer<Receipt> observer, HandleControl control, Consumer<Thread> launch) {
         Policy(Duration timeout, Duration grace, Duration observation, LongSupplier clock,
@@ -174,7 +177,7 @@ public final class PgDumpRunner {
         try { root = Files.createTempDirectory(output.toAbsolutePath().getParent(), ".datacube-pgdump-"); }
         catch (IOException | RuntimeException failure) { throw new Failure(Reason.PREPARE); }
         Path passfile = root.resolve("empty.pgpass"), service = root.resolve("empty.pg_service.conf");
-        Prepared prepared = new Prepared(root, passfile, service, attributes);
+        Prepared prepared = new Prepared(root, passfile, service, attributes, files);
         try {
             prepared.captureRoot();
             files.createEmpty(passfile); prepared.captureFile(passfile);
@@ -223,11 +226,13 @@ public final class PgDumpRunner {
         private record Stamp(Object key, java.nio.file.attribute.FileTime created, long size,
                              java.nio.file.attribute.FileTime modified) {}
         private final Map<Path,Stamp> owned = new HashMap<>();
+        private final Set<Path> removed = new HashSet<>();
+        private final ScratchFiles files;
         ScratchAttributes attributes;
         private Object rootKey;
         private java.nio.file.attribute.FileTime rootCreated;
-        Prepared(Path root, Path passfile, Path service, ScratchAttributes attributes) {
-            this.root = root; this.passfile = passfile; this.service = service; this.attributes = attributes;
+        Prepared(Path root, Path passfile, Path service, ScratchAttributes attributes, ScratchFiles files) {
+            this.root = root; this.passfile = passfile; this.service = service; this.attributes = attributes; this.files = files;
         }
         @Override public String toString() { return "PgDumpPrepared[isolated]"; }
         void captureRoot() throws IOException {
@@ -243,24 +248,34 @@ public final class PgDumpRunner {
         }
         @Override public void close() throws IOException {
             if (builder != null) builder.environment().remove("PGPASSWORD");
-            IOException first = null;
             java.nio.file.attribute.BasicFileAttributes directory;
             try { directory = attributes.read(root); }
             catch (NoSuchFileException absent) { return; } // The named root is absent; never search for a relocated directory.
+            verifyRoot(directory);
+            // Root stamps can collide (including null file keys). Require a current file witness,
+            // and validate every remaining recorded file before deleting anything.
+            var remaining = new ArrayList<Path>();
+            for (Path path : List.of(passfile, service)) {
+                if (!owned.containsKey(path) || removed.contains(path)) continue;
+                verifyFile(path); remaining.add(path);
+            }
+            if (remaining.isEmpty()) throw new IOException("Isolation ownership unavailable");
+            for (Path path : remaining) {
+                verifyRoot(attributes.read(root));
+                verifyFile(path);
+                files.delete(path); // Absence here is a failure, not deletion authorization.
+                removed.add(path); // Only a successful deletion by this Prepared can be skipped on retry.
+            }
+            verifyRoot(attributes.read(root));
+            files.delete(root); // A failed deletion stops this invocation; historical witnesses cannot authorize a retry.
+        }
+        private void verifyRoot(java.nio.file.attribute.BasicFileAttributes directory) throws IOException {
             if (!directory.isDirectory() || directory.isOther() || directory.isSymbolicLink()
                     || rootCreated == null || !Objects.equals(rootKey, directory.fileKey()) || !rootCreated.equals(directory.creationTime()))
                 throw new IOException("Isolation parent changed");
-            for (Path path : List.of(passfile, service, root)) {
-                try {
-                    if (!path.equals(root)) {
-                        if (!owned.containsKey(path)) continue;
-                        if (!stamp(path).equals(owned.get(path))) throw new IOException("Isolation file changed");
-                    }
-                    Files.deleteIfExists(path);
-                } catch (NoSuchFileException absent) { /* Only confirmed absence requires no deletion. */ }
-                catch (IOException failure) { if (first == null) first = failure; }
-            }
-            if (first != null) throw first;
+        }
+        private void verifyFile(Path path) throws IOException {
+            if (!stamp(path).equals(owned.get(path))) throw new IOException("Isolation file changed");
         }
     }
 
