@@ -115,3 +115,15 @@
 下一步：worker 完成 A1a.1 紧凑归档与精确提交；root 已接受本切片接口与原件，按 [A1a.2](../plans/2026-10-10-agent-a1a-ui-task.md)接续配置界面，最终冻结后才完整验证与本地集成。根线程暂不运行 Gradle，开发所有权随后重新交给同一 worker。
 
 冻结补记：A1a.1 提交 `1e4d826caffe08d84cda1a4482c3cbe5232b26a0`，root 独立核对 21 个 payload 的 Git blob，归档 144 条目与原件全部一致（253,390 bytes，SHA256 `6ddfb07d4e296188551d6cc98d67f8a8d3bf18159402b3cfe694c3ffd775a93e`）。原件明确另列首次相对 spec 被准入拒绝，未启动产品进程。`service-commit-audit.json` 保存在上述 root 审查目录。A1a.2 已从 main 文档 `5495a31d` 下发，worker 确认正在同分支实施并重新独占 Gradle；本阶段生产源码尚未合 main。
+
+## C10 A1a.2 窗口与应用生命周期审查（未验收）
+
+目标：完成模型配置窗口、会话密钥与应用关闭的装配。main `b95cdd9f1d31f665178157ea546c2eba908d316c` 限定状态为空，worker 仍在原 A1a 分支开发并独占 Gradle。
+
+改动/审查：root 已阅读 AgentModelSession、AgentModelConfigurations、AgentModelConfigurationWindow、AppShell 改动及两组新测试。模型服务延迟创建，后台串行保存/关闭，窗口重开不自动 reload；公开配置可恢复、密钥不回填。已纠正慢保存失败时误关闭窗口丢草稿、控件未限长和旧状态通知覆盖较新状态的问题。另发现原导出停止屏障曾移入 best-effort 清理列表，可能在停止异常后继续关连接；现已抽取完整旧清理序列保留屏障。
+
+验证：以上为当前源码检查，尚无 A1a.2 通过结论。首次定向调试失败于 Gradle 客户端连接本机 daemon，未进入编译；worker 保留原件并重试。新 FX 测试目前覆盖配置保存/重开、恢复、修改端点、错误保密、受控慢保存和退出；root 已下发补实际 AppShell 取消/收尾装配、导出屏障异常顺序与非空错误文本的窄窗口检查。
+
+失败/未验：最终定向、clean 全量、强制 buildSrc、image/linked/外置探针、独立 root 与 main 复验仍待执行。root 新隔离依赖缓存准备首次因 Windows 长路径失败，旧部分目录保留未使用；改用较短 UUID 目录并仅复制公开 modules-2 与 Gradle 发行物成功（`build/a1r-0f1024b5e9af4760b29fd55303604ffb/environment.json`），未启动 Gradle。桌面人工操作、真实模型和数据库依然未验。
+
+下一步：worker 完成上述回归后冻结源码，跑本切片完整验证链路、归档并交还 Gradle；root 依据冻结原件审查及新环境复验后才本地集成。A1b/A1c 暂未进入。
