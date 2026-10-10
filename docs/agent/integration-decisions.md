@@ -13,7 +13,7 @@
 | 表/列发现 | `SchemaMetadataSearch`、`SqlCompletionMetadata`、`MetadataReader` | 沿用精确 Schema 与有界搜索；名称/注释是资料，不能成为工具权限 |
 | 结构化关联 | Schema Diff 的 `ConstraintDefinition` 包含引用表/列；Oracle/PG snapshot reader 按位置读取 FK | 复用结构化语义及目录查询经验，增加按需/有界读取；不为 Agent 每次加载完整 Schema Diff 和例程源码 |
 | 导出 | `ResultExportSnapshot`、`QueryResultFileWriter`、`TableExportJdbcJob`、`ExportTarget` | 结果快照只覆盖已加载数据；整表导出不能直接当作任意聚合查询导出；需要查询级流读取/一致性任务 |
-| 凭据 | `CredentialCipher` 与保护器 | 增加模型密钥用途隔离；绝不把 ConnConfig、props 或 encryptedPassword 自动序列化为上下文 |
+| 凭据 | `CredentialCipher` 与平台保护器 | 可复用平台保护机制，但模型密钥不能直接继承现有兼容回退；绝不把 ConnConfig、props 或 encryptedPassword 自动序列化为上下文 |
 
 当前 `MetadataReader.constraints()` 只提供本表列和约束类型，两种 provider 的 definition 都为 null，不能据此宣称已有完整 FK 目标信息。应利用 Schema Diff 的结构化能力，而非重复维护另一套字符串解析或让模型猜引用列。
 
@@ -32,6 +32,14 @@
 A0 先用官方 MCP Java SDK 的独立模块实验，保留客户端与本地 stdio server 的真实进程边界。生产输入副本实验只回答候选依赖是否能与 JDK 25、JavaFX、RichTextFX 和 JDBC 模块共存，不自动确定最终进程架构或授权模型。
 
 A1 引入正式依赖之前必须记录直接/传递依赖版本、许可证、大小、模块合并和反射配置；锁定实际解析内容。不能把实验主类、假密钥、fixture 或诊断入口装入正式程序。无需在 A0 引入 Spring 应用或额外语言运行时。
+
+## 模型密钥的存储决定
+
+A0 只读源码复核发现：当前 `CredentialCipher` 在 DPAPI 初始化或加密失败时回退到 `AesGcmCredentialProtector.legacy()`；其 AES key 由固定盐和 user.name/user.home 派生。这是现有连接兼容行为，不适合作为新模型 API 密钥的保密承诺。本轮未读取任何用户凭据，也不修改旧连接迁移逻辑。
+
+A1 为模型密钥建立独立的保存策略：未选择持久保存时只在当前会话使用；选择保存时，Windows 使用用户绑定的系统保护并独立标记用途。系统保护不可用则报告保存失败、保留原文件，不静默降级至上述兼容算法或明文。其他平台的安全持久化需具体实现与验证，在此之前只支持会话内密钥。密钥不得出现在配置对象的默认 toString、异常消息、聊天导出或审计报文中。
+
+测试使用假保护器、假密钥和显式临时目录，覆盖保存失败旧文件保护、删除引用/配置切换失效、序列化与错误脱敏；实际系统保护可另用新合成密钥验证，不能尝试解密现有数据。此决定只约束后续 A1，A0 不增加生产密钥存储功能。
 
 ## A1 准备顺序
 
