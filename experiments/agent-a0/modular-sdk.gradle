@@ -1,0 +1,90 @@
+// A0 derived experiment only. Original resolved artifacts/cache are never edited.
+import org.gradle.api.artifacts.transform.*
+import org.gradle.api.file.FileSystemLocation
+import org.gradle.api.provider.Provider
+import org.gradle.api.attributes.Attribute
+import java.util.zip.*
+import java.security.MessageDigest
+
+abstract class A0ModuleNames implements TransformAction<TransformParameters.None> {
+    @InputArtifact abstract Provider<FileSystemLocation> getInputArtifact()
+    static final Map LOCKS = [
+        'mcp-core-2.0.1.jar': ['1217c23097ca3bd36121ef14daf14a55ff07aa3777e31b578894407bd98a3735', 'io.modelcontextprotocol.sdk.mcp-core', 'io.modelcontextprotocol.sdk.mcp.core'],
+        'mcp-json-jackson3-2.0.1.jar': ['af8c33709d139918cd75b9ea829b9fa95d0f9fb8eea6afb326de14bbdfadc0eb', 'io.modelcontextprotocol.sdk.mcp-json-jackson3', 'mcp.json.jackson3']
+    ]
+    static String sha(File f) {MessageDigest.getInstance('SHA-256').digest(f.bytes).encodeHex().toString()}
+    void transform(TransformOutputs outputs) {
+        File input=inputArtifact.get().asFile;File output=outputs.file(input.name)
+        if(!LOCKS.containsKey(input.name)){output.bytes=input.bytes;return}
+        def lock=LOCKS[input.name];if(sha(input)!=lock[0])throw new GradleException('SDK_ORIGINAL_SHA_CHANGED')
+        new ZipFile(input).withCloseable { zip ->
+            def entries=Collections.list(zip.entries())
+            if(entries.any { it.name.toUpperCase(Locale.ROOT)==~ /META-INF\/.*\.(SF|RSA|DSA|EC)/ || it.name.toUpperCase(Locale.ROOT).startsWith('META-INF/SIG-') })throw new GradleException('SIGNED_SDK_REFUSED')
+            new ZipOutputStream(new FileOutputStream(output)).withCloseable { dest ->
+                entries.each { entry ->
+                    byte[] original=zip.getInputStream(entry).bytes;byte[] data=original
+                    if(entry.name=='META-INF/MANIFEST.MF'){
+                        String text=new String(original,java.nio.charset.StandardCharsets.UTF_8)
+                        String before='Automatic-Module-Name: '+lock[1]
+                        if(text.readLines().count { it==before }!=1)throw new GradleException('UNEXPECTED_MODULE_HEADER')
+                        data=text.replace(before,'Automatic-Module-Name: '+lock[2]).getBytes(java.nio.charset.StandardCharsets.UTF_8)
+                    }
+                    def outEntry=new ZipEntry(entry.name);outEntry.time=0;dest.putNextEntry(outEntry);dest.write(data);dest.closeEntry()
+                }
+            }
+            new ZipFile(output).withCloseable { derived ->
+                if(Collections.list(derived.entries())*.name!=entries*.name)throw new GradleException('SDK_ZIP_ENTRIES_CHANGED')
+                entries.findAll { it.name!='META-INF/MANIFEST.MF' }.each { e ->
+                    if(!Arrays.equals(zip.getInputStream(e).bytes,derived.getInputStream(derived.getEntry(e.name)).bytes))throw new GradleException('SDK_ENTRY_BYTES_CHANGED')
+                }
+            }
+        }
+    }
+}
+def artifactType=Attribute.of('artifactType',String)
+dependencies.registerTransform(A0ModuleNames) {from.attribute(artifactType,'jar');to.attribute(artifactType,'a0-modular-jar')}
+['compileClasspath','runtimeClasspath','testCompileClasspath','testRuntimeClasspath'].each { name ->
+    configurations.named(name) {attributes.attribute(artifactType,'a0-modular-jar')}
+}
+// Optional Reactor integrations are absent from the selected runtime graph.
+// Keep their JAR entries intact; suppress only invalid generated JPMS provides clauses.
+jlink { mergedModule {
+    excludeProvides service: 'io.micrometer.context.ContextAccessor'
+    excludeProvides service: 'reactor.blockhound.integration.BlockHoundIntegration'
+    // Avoid duplicate inferred clauses in the production-copy's explicit JavaFX block.
+    excludeRequires 'javafx.controls','javafx.graphics','javafx.base','java.net.http','jdk.httpserver'
+    requires 'java.net.http'
+    requires 'jdk.httpserver'
+    uses 'io.modelcontextprotocol.json.McpJsonMapperSupplier'
+    uses 'io.modelcontextprotocol.json.schema.JsonSchemaValidatorSupplier'
+    if(project.name=='agent-a0-experiment') requires 'java.xml'
+} }
+tasks.register('sdkTransformProof') {
+    doLast {
+        def rawConfiguration=configurations.detachedConfiguration(dependencies.create('io.modelcontextprotocol.sdk:mcp-core:2.0.1'),dependencies.create('io.modelcontextprotocol.sdk:mcp-json-jackson3:2.0.1'))
+        rawConfiguration.attributes.attribute(artifactType,'jar')
+        def raw=rawConfiguration.resolvedConfiguration.resolvedArtifacts.collectEntries {[(it.file.name):it.file]}
+        def rows=configurations.runtimeClasspath.files.findAll { A0ModuleNames.LOCKS.containsKey(it.name) }.collect { file ->
+            def original=raw[file.name];def unchanged=[]
+            if(A0ModuleNames.sha(original)!=A0ModuleNames.LOCKS[file.name][0])throw new GradleException('PROOF_ORIGINAL_SHA_MISMATCH')
+            new ZipFile(original).withCloseable { a -> new ZipFile(file).withCloseable { b ->
+                Collections.list(a.entries()).findAll {it.name!='META-INF/MANIFEST.MF'}.each { entry ->
+                    def bytes=a.getInputStream(entry).bytes
+                    if(!Arrays.equals(bytes,b.getInputStream(b.getEntry(entry.name)).bytes))throw new GradleException('PROOF_ENTRY_MISMATCH')
+                    unchanged.add([path:entry.name,sha256:MessageDigest.getInstance('SHA-256').digest(bytes).encodeHex().toString()])
+                }
+            }}
+            [file:file.name,originalSha256:A0ModuleNames.sha(original),derivedSha256:A0ModuleNames.sha(file),onlyChangedEntry:'META-INF/MANIFEST.MF',unchangedEntries:unchanged]
+        }
+        if(rows.size()!=2)throw new GradleException('TWO_DERIVED_SDK_JARS_REQUIRED')
+        def out=layout.buildDirectory.file('sdk-transform-proof.json').get().asFile;out.parentFile.mkdirs();out.text=groovy.json.JsonOutput.prettyPrint(groovy.json.JsonOutput.toJson(rows))
+    }
+}
+tasks.register('runtimeDependencyInventory') {
+    doLast {
+        def rows=configurations.runtimeClasspath.resolvedConfiguration.resolvedArtifacts.collect { a ->
+            [coordinate:a.moduleVersion.id.toString(),file:a.file.name,sha256:A0ModuleNames.sha(a.file)]
+        }.sort {it.coordinate}
+        def out=layout.buildDirectory.file('runtime-dependency-inventory.json').get().asFile;out.parentFile.mkdirs();out.text=groovy.json.JsonOutput.prettyPrint(groovy.json.JsonOutput.toJson(rows))
+    }
+}

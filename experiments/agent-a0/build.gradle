@@ -1,0 +1,43 @@
+plugins {
+    id 'application'
+    id 'org.beryx.jlink' version '4.1.0'
+}
+repositories { mavenCentral() }
+java { toolchain { languageVersion = JavaLanguageVersion.of(25) } }
+dependencies {
+    implementation 'io.modelcontextprotocol.sdk:mcp:2.0.1'
+    testImplementation platform('org.junit:junit-bom:5.11.3')
+    testImplementation 'org.junit.jupiter:junit-jupiter'
+    testRuntimeOnly 'org.junit.platform:junit-platform-launcher'
+}
+dependencyLocking { lockAllConfigurations() }
+if (providers.gradleProperty('a0NormalizeSdk').isPresent()) apply from: 'modular-sdk.gradle'
+application { mainModule = 'agent.a0'; mainClass = 'agent.a0.Experiment' }
+tasks.named('compileTestJava') { modularity.inferModulePath = false }
+if (providers.gradleProperty('a0Classpath').isPresent()) {
+    sourceSets.main.java.srcDirs = ['src/main/java/agent']
+    tasks.named('compileJava') { modularity.inferModulePath = false }
+}
+tasks.named('test') {
+    modularity.inferModulePath = false
+    useJUnitPlatform()
+    systemProperty 'a0.output', providers.gradleProperty('a0Output').getOrElse(layout.buildDirectory.dir('evidence').get().asFile.absolutePath)
+}
+jlink {
+    moduleName = 'agent.a0'
+    mergedModuleName = 'agent.a0.merged.module'
+    options = ['--strip-debug', '--no-header-files', '--no-man-pages']
+    forceMerge 'mcp', 'reactor', 'reactive-streams', 'jackson', 'slf4j', 'json-schema'
+    launcher { name = 'AgentA0';jvmArgs=['--add-opens=agent.a0.merged.module/io.modelcontextprotocol.client.transport=agent.a0','-Da0.module=agent.a0'] }
+    jpackage { imageName = 'AgentA0'; appVersion = '0.0.1' }
+}
+tasks.register('dependencyInventory') {
+    doLast {
+        def rows = configurations.runtimeClasspath.resolvedConfiguration.resolvedArtifacts.collect { a ->
+            [coordinate: a.moduleVersion.id.toString(), file: a.file.name,
+             sha256: java.security.MessageDigest.getInstance('SHA-256').digest(a.file.bytes).encodeHex().toString()]
+        }.sort { it.coordinate }
+        def out = layout.buildDirectory.file('dependency-inventory.json').get().asFile
+        out.parentFile.mkdirs(); out.text = groovy.json.JsonOutput.prettyPrint(groovy.json.JsonOutput.toJson(rows))
+    }
+}

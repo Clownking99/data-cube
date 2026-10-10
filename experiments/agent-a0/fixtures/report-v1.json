@@ -1,0 +1,57 @@
+{
+  "fixtureVersion": "report-v1",
+  "synthetic": true,
+  "scope": {"connectionRef": "fixture-sales", "schema": "DEMO", "metadataRevision": "demo-1", "metricRevision": "net-sales-1"},
+  "metric": {
+    "currency": "CNY", "unit": "yuan", "reportingTimezone": "+08:00",
+    "grain": ["paid_month", "customer_id"],
+    "includedStatuses": ["PAID"],
+    "refundAttribution": "original_order_paid_month",
+    "asOfExclusive": "2026-04-01T00:00:00+08:00",
+    "netSales": "sum(line.quantity * line.unitPrice) - sum(refund.amount)",
+    "netCost": "sum(line.quantity * line.unitCost) - sum(refund.returnedCost)",
+    "missingPaidAt": "exclude_from_month_and_report_unallocated",
+    "missingCost": "retain_sales_but_mark_cost_profit_margin_unknown",
+    "zeroSalesMargin": null,
+    "marginDisplay": "percentage rounded HALF_UP to 2 decimals"
+  },
+  "customers": [
+    {"id": "C1", "name": "同名客户"},
+    {"id": "C2", "name": "同名客户"},
+    {"id": "C3", "name": "无订单客户"}
+  ],
+  "orders": [
+    {"id": "O1", "customerId": "C1", "status": "PAID", "paidAt": "2026-01-05T04:00:00Z"},
+    {"id": "O2", "customerId": "C1", "status": "CANCELLED", "paidAt": "2026-01-12T04:00:00Z"},
+    {"id": "O3", "customerId": "C2", "status": "PAID", "paidAt": "2026-01-31T16:00:00Z"},
+    {"id": "O4", "customerId": "C1", "status": "PAID", "paidAt": "2026-02-10T02:00:00Z"},
+    {"id": "O5", "customerId": "C2", "status": "PAID", "paidAt": "2026-02-28T15:59:59Z"},
+    {"id": "O6", "customerId": "C1", "status": "PAID", "paidAt": null},
+    {"id": "O7", "customerId": "C2", "status": "PAID", "paidAt": "2026-02-28T16:00:00Z"}
+  ],
+  "lines": [
+    {"id": "L1", "orderId": "O1", "quantity": 2, "unitPrice": "50.00", "unitCost": "30.00"},
+    {"id": "L2", "orderId": "O1", "quantity": 1, "unitPrice": "25.00", "unitCost": "15.00"},
+    {"id": "L3", "orderId": "O2", "quantity": 3, "unitPrice": "100.00", "unitCost": "50.00"},
+    {"id": "L4", "orderId": "O3", "quantity": 1, "unitPrice": "80.00", "unitCost": "50.00"},
+    {"id": "L5", "orderId": "O4", "quantity": 1, "unitPrice": "100.00", "unitCost": "70.00"},
+    {"id": "L6", "orderId": "O5", "quantity": 3, "unitPrice": "0.10", "unitCost": "0.02"},
+    {"id": "L7", "orderId": "O6", "quantity": 1, "unitPrice": "40.00", "unitCost": "20.00"},
+    {"id": "L8", "orderId": "O7", "quantity": 1, "unitPrice": "20.00", "unitCost": null}
+  ],
+  "refunds": [
+    {"id": "R1", "orderId": "O1", "amount": "10.00", "returnedCost": "6.00", "at": "2026-01-20T00:00:00Z"},
+    {"id": "R2", "orderId": "O1", "amount": "15.00", "returnedCost": "9.00", "at": "2026-02-02T00:00:00Z"},
+    {"id": "R3", "orderId": "O4", "amount": "100.00", "returnedCost": "70.00", "at": "2026-02-11T00:00:00Z"}
+  ],
+  "expectedRows": [
+    {"month": "2026-01", "customerId": "C1", "netSales": "100.00", "netCost": "60.00", "grossProfit": "40.00", "marginPct": "40.00"},
+    {"month": "2026-02", "customerId": "C1", "netSales": "0.00", "netCost": "0.00", "grossProfit": "0.00", "marginPct": null},
+    {"month": "2026-02", "customerId": "C2", "netSales": "80.30", "netCost": "50.06", "grossProfit": "30.24", "marginPct": "37.66"},
+    {"month": "2026-03", "customerId": "C2", "netSales": "20.00", "netCost": null, "grossProfit": null, "marginPct": null}
+  ],
+  "expectedUnallocated": [{"orderId": "O6", "netSales": "40.00", "reason": "missing_paid_at"}],
+  "expectedWarnings": ["missing_paid_at:O6", "missing_cost:O7"],
+  "expectedMonthlyNetSalesTotal": "200.30",
+  "expectedIncludingUnallocatedNetSales": "240.30"
+}
