@@ -1,0 +1,215 @@
+package com.datacube.fx;
+
+import com.datacube.agent.config.AgentConfigurationException;
+import com.datacube.agent.config.AgentConfigurationService;
+import com.datacube.agent.config.AgentSettings;
+import com.datacube.agent.config.SecretChange;
+import javafx.application.Platform;
+import javafx.geometry.Insets;
+import javafx.scene.Scene;
+import javafx.scene.control.*;
+import javafx.scene.layout.*;
+import javafx.stage.Modality;
+import javafx.stage.Stage;
+import javafx.stage.Window;
+import javafx.util.StringConverter;
+
+import java.net.URI;
+import java.util.Arrays;
+import java.util.Set;
+import java.util.UUID;
+import java.util.concurrent.CompletableFuture;
+import java.util.function.BooleanSupplier;
+import java.util.function.Consumer;
+
+import static com.datacube.agent.config.AgentSettings.*;
+
+/** Public model fields only. Existing secret material never enters a JavaFX control. */
+final class AgentModelConfigurationWindow {
+    enum Intent { KEEP, REPLACE, CLEAR }
+    private final AgentModelSession session;
+    private final Stage stage=new Stage();
+    private final TextField display=text("agent-display-name"), base=text("agent-base-url"), model=text("agent-model-name"), timeout=text("agent-timeout");
+    private final ComboBox<Protocol> protocol=combo("agent-protocol",Protocol.values());
+    private final ComboBox<Authentication> auth=combo("agent-auth",Authentication.values());
+    private final ComboBox<KeyMode> mode=combo("agent-key-mode",KeyMode.SESSION);
+    private final ComboBox<Intent> intent=combo("agent-key-intent",Intent.values());
+    private final PasswordField key=new PasswordField();
+    private final Label keyStatus=new Label(), error=new Label(), state=new Label();
+    private final Label keyAction=new Label();
+    private final Button save=new Button("保存"), reload=new Button("从磁盘重新加载…"), close=new Button("关闭");
+    private final VBox fields=new VBox(8);
+    private final CompletableFuture<Void> disposedFuture=new CompletableFuture<>();
+    private final AutoCloseable listener;
+    private AgentConfigurationService.View view;
+    private AgentProfile profile=defaultProfile();
+    private String modelId="model-"+UUID.randomUUID();
+    private boolean busy, disposed, closeRequested;
+    private CompletableFuture<AgentModelSession.Result> operation;
+    private BooleanSupplier confirmReload=this::confirmReload;
+
+    AgentModelConfigurationWindow(AgentModelSession session,Window owner,Consumer<Scene> theme,boolean persistentAvailable) {
+        this.session=session;
+        stage.setTitle("Agent 模型配置");
+        if (owner!=null) { stage.initOwner(owner); stage.initModality(Modality.WINDOW_MODAL); }
+        else stage.initModality(Modality.APPLICATION_MODAL);
+        if (persistentAvailable) mode.getItems().add(KeyMode.PERSISTENT);
+        label(protocol,p -> p==Protocol.RESPONSES ? "Responses" : "Chat Completions");
+        label(auth,a -> a==Authentication.NONE ? "无认证" : "Bearer");
+        label(mode,m -> m==KeyMode.PERSISTENT ? "由当前 Windows 账户保护保存" : "仅本次应用会话（默认）");
+        label(intent,i -> switch(i) { case KEEP -> "保留已有密钥"; case REPLACE -> "替换为新输入"; case CLEAR -> "清除密钥"; });
+        protocol.setValue(Protocol.RESPONSES); auth.setValue(Authentication.BEARER);
+        mode.setValue(KeyMode.SESSION); intent.setValue(Intent.REPLACE); timeout.setText("30000");
+        key.setId("agent-key"); keyStatus.setId("agent-key-status"); error.setId("agent-error"); state.setId("agent-state");
+        limit(display,128); limit(model,128); limit(base,2048); limit(timeout,6); limit(key,4096);
+        keyStatus.setWrapText(true); error.setWrapText(true); state.setWrapText(true);
+        error.getStyleClass().add("error-label");
+        Label connection=new Label("真实连接未验证"); connection.setId("agent-connection-status");
+        Label note=new Label("当前只保存模型设置，暂不连接模型服务或数据库。默认不授权工具，也不发送元数据或预览。"); note.setWrapText(true);
+        add("显示名",display); add("协议",protocol); add("Base URL",base); add("模型名",model);
+        add("认证",auth); add("超时（毫秒，100–120000）",timeout); add("密钥存储",mode); add("本次密钥操作",intent); add("新密钥（不回填已有密钥）",key);
+        keyAction.setWrapText(true); keyAction.setId("agent-key-action");
+        fields.getChildren().addAll(keyStatus,keyAction,note);
+        fields.setPadding(new Insets(16));
+        ScrollPane scroll=new ScrollPane(fields); scroll.setFitToWidth(true); scroll.setHbarPolicy(ScrollPane.ScrollBarPolicy.NEVER);
+        save.setId("agent-save"); reload.setId("agent-reload"); close.setId("agent-close");
+        FlowPane buttons=new FlowPane(8,8,save,reload,close);
+        VBox footer=new VBox(8,error,state,connection,buttons); footer.setPadding(new Insets(12,16,16,16));
+        BorderPane root=new BorderPane(scroll); root.setBottom(footer);
+        Scene scene=new Scene(root,520,700); theme.accept(scene); stage.setScene(scene);
+        stage.setMinWidth(320); stage.setMinHeight(360);
+        save.setOnAction(e -> save()); reload.setOnAction(e -> { if (confirmReload.getAsBoolean()) read(true); });
+        close.setOnAction(e -> requestClose()); stage.setOnCloseRequest(e -> { e.consume(); requestClose(); });
+        auth.valueProperty().addListener((o,a,b) -> refresh()); intent.valueProperty().addListener((o,a,b) -> refresh());
+        listener=session.listen(ignored -> Platform.runLater(() -> { if (!disposed) refresh(); }));
+        refresh();
+    }
+
+    void show() { stage.show(); read(false); }
+    Stage stage() { return stage; }
+    boolean isDisposed() { return disposed; }
+    CompletableFuture<Void> disposal() { return disposedFuture.copy(); }
+    CompletableFuture<AgentModelSession.Result> operation() { return operation.copy(); }
+    void confirmReloadWith(BooleanSupplier confirmation) { confirmReload=confirmation; }
+
+    private void read(boolean reloadFromDisk) {
+        if (busy || disposed || session.state()!=AgentModelSession.State.ACTIVE) return;
+        busy=true; error.setText(""); refresh(); operation=session.read(reloadFromDisk);
+        operation.whenComplete((result,failure) -> Platform.runLater(() -> {
+            if (disposed) return;
+            busy=false;
+            if (failure==null && result.succeeded()) { view=result.view(); populate(); }
+            else { view=null; error.setText(message(failure==null ? result.error() : AgentConfigurationException.Code.CONFIG_IO)); closeRequested=false; }
+            refresh(); if (closeRequested) dispose();
+        }));
+    }
+
+    private void populate() {
+        key.clear();
+        if (view.settings().isPresent()) {
+            var settings=view.settings().orElseThrow(); var m=settings.model(); profile=settings.profile(); modelId=m.id();
+            display.setText(m.displayName()); protocol.setValue(m.protocol()); base.setText(m.baseUri().toASCIIString()); model.setText(m.modelName());
+            auth.setValue(m.authentication()); timeout.setText(Integer.toString(m.timeoutMs()));
+            mode.setValue(settings.keyMode()==KeyMode.PERSISTENT && mode.getItems().contains(KeyMode.PERSISTENT) ? KeyMode.PERSISTENT : KeyMode.SESSION);
+            intent.setValue(view.keyAvailable() ? Intent.KEEP : Intent.REPLACE);
+        } else {
+            profile=defaultProfile(); modelId="model-"+UUID.randomUUID();
+            display.clear(); base.clear(); model.clear(); timeout.setText("30000");
+            protocol.setValue(Protocol.RESPONSES); auth.setValue(Authentication.BEARER);
+            mode.setValue(KeyMode.SESSION); intent.setValue(Intent.REPLACE);
+        }
+        keyStatus.setText(status(view));
+    }
+
+    private void save() {
+        if (busy || disposed || view==null || session.state()!=AgentModelSession.State.ACTIVE) return;
+        SecretChange change=null;
+        try {
+            boolean clear=auth.getValue()==Authentication.NONE || intent.getValue()==Intent.CLEAR;
+            KeyMode storage=clear ? KeyMode.NONE : mode.getValue();
+            var desired=new AgentSettings(new ModelConnection(modelId,display.getText(),protocol.getValue(),URI.create(base.getText()),
+                    model.getText(),auth.getValue(),Integer.parseInt(timeout.getText())),profile,storage);
+            if (clear) change=SecretChange.clear();
+            else if (intent.getValue()==Intent.KEEP) change=SecretChange.keep();
+            else {
+                char[] chars=key.getText().toCharArray();
+                try { change=SecretChange.replace(chars); } finally { Arrays.fill(chars,'\0'); }
+            }
+            busy=true; error.setText(""); refresh();
+            operation=session.save(view.revision(),desired,change); change=null;
+            operation.whenComplete((result,failure) -> Platform.runLater(() -> {
+                if (disposed) return;
+                busy=false;
+                if (failure==null && result.succeeded()) { view=result.view(); populate(); state.setText("已保存；真实连接未验证"); }
+                else { error.setText(message(failure==null ? result.error() : AgentConfigurationException.Code.CONFIG_IO)); closeRequested=false; }
+                refresh(); if (closeRequested) dispose();
+            }));
+        } catch (RuntimeException invalid) {
+            error.setText(message(invalid instanceof AgentConfigurationException safe ? safe.code() : AgentConfigurationException.Code.INVALID_CONFIGURATION));
+        } finally { if (change!=null) change.close(); }
+    }
+
+    private void refresh() {
+        boolean paused=session.state()!=AgentModelSession.State.ACTIVE;
+        fields.setDisable(busy || paused || view==null);
+        save.setDisable(busy || paused || view==null); reload.setDisable(busy || paused);
+        boolean clear=auth.getValue()==Authentication.NONE || intent.getValue()==Intent.CLEAR;
+        mode.setDisable(clear); intent.setDisable(auth.getValue()==Authentication.NONE);
+        key.setDisable(clear || intent.getValue()!=Intent.REPLACE);
+        keyAction.setText(clear ? "保存时将清除已有密钥。" : "已有密钥不会显示在输入框中。");
+        if (closeRequested && busy) state.setText("正在等待保存或加载的实际结果，完成后关闭…");
+        else if (busy) state.setText("正在后台处理…");
+        else if (paused) state.setText("应用正在退出，配置操作已暂停。");
+        else if (state.getText().startsWith("正在") || state.getText().startsWith("应用")) state.setText("");
+    }
+
+    private void requestClose() { if (busy) { closeRequested=true; refresh(); } else dispose(); }
+    void closeAfterApplicationSettlement() { dispose(); }
+    private void dispose() {
+        if (disposed) return;
+        disposed=true; key.clear(); stage.hide();
+        try { listener.close(); } catch (Exception ignored) { /* Listener only removes an in-memory callback. */ }
+        disposedFuture.complete(null);
+    }
+    private boolean confirmReload() {
+        Alert alert=new Alert(Alert.AlertType.CONFIRMATION,"重新加载会使已有运行快照失效，并丢弃仅保存在会话中的密钥及未保存的输入。继续？",ButtonType.OK,ButtonType.CANCEL);
+        alert.initOwner(stage); alert.getDialogPane().getStylesheets().setAll(stage.getScene().getStylesheets());
+        return alert.showAndWait().orElse(ButtonType.CANCEL)==ButtonType.OK;
+    }
+    private static String status(AgentConfigurationService.View view) {
+        return switch(view.keyStatus()) {
+            case NOT_REQUIRED -> "当前无需密钥";
+            case INPUT_REQUIRED -> "尚未输入密钥；Bearer 运行需要重新输入";
+            case READY -> view.settings().orElseThrow().keyMode()==KeyMode.PERSISTENT ? "持久密钥可用（由当前 Windows 账户保护）" : "会话密钥可用（关闭应用后丢弃）";
+            case UNAVAILABLE -> "持久密钥不可用，请明确替换或清除";
+            case BINDING_MISMATCH -> "密钥与模型配置或端点不匹配，请明确替换或清除";
+        };
+    }
+    private static String message(AgentConfigurationException.Code code) {
+        return switch(code) {
+            case INVALID_CONFIGURATION -> "配置无效，请检查必填字段、URL、超时和新密钥。";
+            case KEY_REPLACEMENT_REQUIRED -> "端点或配置身份已变更，请选择替换或清除密钥。";
+            case PROTECTION_FAILED -> "Windows 密钥保护失败；草稿保留，可重试或改为仅会话保存。";
+            case SECRET_UNAVAILABLE, SECRET_BINDING_MISMATCH -> "密钥不可用，请明确替换或清除。";
+            case CONFLICT -> "配置已被其他操作修改，请重新加载后再保存。";
+            case CORRUPT_CONFIGURATION, UNSUPPORTED_VERSION -> "配置文件损坏或版本不支持，已禁止覆盖；修复文件后重新加载。";
+            case ATOMIC_REPLACE_UNSUPPORTED -> "当前文件系统不支持原子替换，原配置保留。";
+            case CLOSED -> "应用正在退出，配置操作已暂停。";
+            default -> "配置读写失败；草稿保留，请检查文件访问后重试。";
+        };
+    }
+    private void add(String name,Control control) { control.setMaxWidth(Double.MAX_VALUE); fields.getChildren().addAll(new Label(name),control); }
+    private static AgentProfile defaultProfile() { return new AgentProfile("profile-"+UUID.randomUUID(),Set.of(),false,false,
+            new Budget(20,8192,16384,16384,65536,8,4,10000,512)); }
+    private static TextField text(String id) { TextField field=new TextField(); field.setId(id); return field; }
+    private static void limit(TextInputControl field,int maximum) {
+        field.setTextFormatter(new TextFormatter<String>(change -> change.getControlNewText().length()<=maximum ? change : null));
+    }
+    @SafeVarargs private static <T> ComboBox<T> combo(String id,T... values) { var box=new ComboBox<T>(); box.setId(id); box.getItems().addAll(values); return box; }
+    private static <T> void label(ComboBox<T> box,java.util.function.Function<T,String> label) {
+        box.setConverter(new StringConverter<>() {
+            public String toString(T value) { return value==null ? "" : label.apply(value); }
+            public T fromString(String value) { throw new UnsupportedOperationException(); }
+        });
+    }
+}

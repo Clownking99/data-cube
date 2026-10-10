@@ -86,10 +86,12 @@ try {
 $null=Assert-NoReparse $InputSpec
 $spec=Get-Content -LiteralPath $InputSpec -Raw|ConvertFrom-Json
 if($spec.repo -ne $Repo){throw 'INPUT_REPO_MISMATCH'}
+$targetedFilters=@(Resolve-TargetedFilters $spec $Mode $policy.targetedFilters)
 foreach($required in @('build.gradle','settings.gradle','README.md','gradlew','gradlew.bat')){if($required -notin $spec.paths){throw "REQUIRED_INPUT_NOT_ADMITTED:$required"}}
 if(('gradle.properties' -in $spec.paths) -eq ('gradle.properties' -in $spec.optionalAbsent)){throw 'OPTIONAL_INPUT_CONTRACT_INVALID'}
 $frozenSpec=Join-Path $scope.owned 'input-spec.json'
 [IO.File]::Copy($InputSpec,$frozenSpec,$false)
+@{mode=$Mode;filters=$targetedFilters;overridden=('targetedFilters' -in $spec.PSObject.Properties.Name)}|ConvertTo-Json -Depth 5|Set-Content -LiteralPath (Join-Path $scope.owned 'targeted-filters.json') -Encoding utf8NoBOM
 $pythonTool=$scope.tools['evidence_tools.py'].frozen
 $before=Join-Path $scope.owned 'inputs-before.json';$after=Join-Path $scope.owned 'inputs-after.json'
 $pre=Run-Python 'inputs-before' @($pythonTool,'snapshot','--spec',$frozenSpec,'--out',$before,'--owned-root',$scope.owned)
@@ -152,7 +154,7 @@ if($Mode -eq 'linked') {
  $artifact=@{kind='linked';image=$image;binding=$imageBinding;imageAudit=(Join-Path $scope.owned 'image-audit.json');driverOutput=$driver;redisOutput=$redis;realServices=0}
 } else {
 $argv=@('-Xmx64m','-Xms64m','-Dorg.gradle.appname=gradlew','-jar',(Join-Path $Repo 'gradle/wrapper/gradle-wrapper.jar'))+@($policy.stages[$Mode].tasks)+@('--rerun-tasks','--offline','--no-daemon','--console=plain',('-Dorg.gradle.java.home='+$scope.paths.Jdk),'-I',$scope.tools['isolated.gradle'].frozen)
-if($Mode -eq 'targeted'){foreach($filter in $policy.targetedFilters){$argv+=@('--tests',$filter)}}
+if($Mode -eq 'targeted'){foreach($filter in $targetedFilters){$argv+=@('--tests',$filter)}}
 $process=Invoke-OwnedProcess -Scope $scope -Name ('gradle-'+$Mode) -Exe (Join-Path $scope.paths.Jdk 'bin/java.exe') -Role 'jdk-java' -Argv $argv -Cwd $Repo -HostScript $hostScript -DeadlineMs $DeadlineMs -SettleMs $SettleMs -StreamCap $StreamCap
 if($process.status -ne 'passed'){$failures.Add($process.primaryFailure)}
 if($Mode -eq 'image') {
