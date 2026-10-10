@@ -2,9 +2,11 @@
 
 更新：2026-10-10（Asia/Shanghai）。此页是后续会话的首个入口；历史交接中的“当前/最新”均按各自日期理解。
 
-## 当前工作 Agent A0
+## 当前工作 Agent A0 已完成
 
 维护者已认可并授权推进 Agent 产品路线。先执行[Agent A0 契约与离线技术验证](../superpowers/plans/2026-10-10-agent-a0-task.md)：Oracle/PostgreSQL 只读报表方向、模型适配/MCP/上下文契约、合成工具链和打包实验。完整阶段与估算见[路线图](../superpowers/plans/2026-10-10-agent-roadmap.md)，实际进度见[协调账本](../superpowers/verification/2026-10-10-agent-coordination.md)。root 规划验收，复用既有 GPT-6.1-sol 开发线程；当前不访问真实模型、真库或原有配置，不推送/tag/发布。
+
+A0 已本地集成 `e56c2b9679ab251941bae7a3f6e0465041183458`。root 新隔离 17 项实验测试零失败/跳过，独立与生产副本镜像通信通过；另按 primary main 的实际字节新建环境重打包/运行通过。正式工程源码与构建未变。本轮通过的是派生 SDK 离线可行性实验，真实模型/数据库/桌面、R12 和正式产品 Agent 功能仍未验。[验收报告](../superpowers/verification/2026-10-10-agent-a0-main.md)保留失败与紧凑原件；[A1 接续草案](../superpowers/plans/2026-10-10-agent-a1-runtime.md)已准备，尚未实施。
 
 ## 当前发布修复（本地通过，远端发布待回执）
 
