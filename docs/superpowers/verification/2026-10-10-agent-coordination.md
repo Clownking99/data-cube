@@ -137,3 +137,17 @@
 失败/限制：root 从实际 argv 发现 worker 已启动串行链外层使用 `python -B`，缺 `-I -S`；内部隔离不替代外层，保留命令如实归因，root main 新环境完整复验补足。首次 clean 全量为 4785 tests / 6 failures / 0 errors / 3 skipped；6 条 PortableUpdateHelper 参数用例原始 stderr 中状态文件路径为 260/261 字符，root 解码原件独立核实（`ui-full-failure-audit.json`）。不得把这次失败记为通过，也不更改更新助手产品范围或跳过策略。此轮不会宣称旧接口长路径限制已修复。
 
 下一步：保持 899 项生产/测试/工具输入冻结，worker 改用新的更短专用 runtime parent、正确的隔离启动重跑 full，并接强制 buildSrc/image/linked/配置探针。已通过的定向不用因环境调整无条件重复。通过后再归档、交还 Gradle并审查集成。人工桌面、真实模型与数据库仍未验。
+
+## C12 开发冻结接受与本地集成
+
+worker 第二轮 full 为 4785/1/0/3，失败于旧 PgDumpRunnerReliabilityTest 释放 gate 后 result.get(5s) 超时；root 已读取精确栈与本轮 exit1/自然结算原件，原因未确认。新隔离定向该类 33/0/0/0 后，第三轮完整 full 为 4785/0/0/3，强制 buildSrc 8/0/0/0，image、linked 和外置配置探针通过。不能据此称该时序问题已修复。
+
+root 独立重算最终三个测试阶段、899 输入及工具、各 case、进程身份/实际退出/流哈希与自然结算，核对 image 全文件与 Agent 五个生产类、配置探针源码与结果。接受 UI 提交 `c069d08358ac5bdd08374702d0a6e36fa554c7bc` 的 10 项 payload/11 个 Git 文件，2713 条 ZIP 内容全部匹配 manifest 与原件（5,754,461 bytes，SHA256 `f09da10a3935278479513ca3f2586e6cbe1315ea0775dc3101e4994fe32a1858`）。原件审查在 `build/agent-a1a-root-review-853f4204c72c4b3da63136a4054fa630/`。
+
+本地合 main `ac756e4515a496e9947a0fe45b84282aa34d1445`，未推送。主工作区与 worker 有 256 项换行原字节差异，未用归一化哈希冒充同字节，root 按 main 899 项实际原字节启动新环境。初次因专用离线缓存缺 junit-bom 5.11.3 解析信息，测试编译前退出1；失败保留，从本轮 worker 专用缓存复制公开 modules-2 到新的 c2（不复制生成 DSL 或用户配置），新目录重跑定向 153/0/0/0，所有外层均 `-I -S -B`。worker 已停止改动，root 原独占 Gradle。
+
+## C13 main 全量揭示文件身份反例（尚未验收）
+
+2026-10-11 本地时区：main 新 full 实际为 4785 tests / 4 failures / 0 errors / 3 live skipped，exit1、无强制终止、自有 Job 自然为空。3 条失败是 D: runtime 没有实际 8.3 别名：SafeResultFilePublisherIdentityTest 一项、UpdatePathsTest 两项。另 1 条是 PgDumpRunnerArgumentsTest `[2] true` 中外来空目录被清理，不能通过换运行目录归为已解决。根回执 `main-full-failure-audit.json` 绑定全部 XML 错误与进程退出。
+
+已查到 close 忽略已记录子文件缺失后继续删 root；本机 JDK Windows fileKey 源码返回 null。原文件身份策略存在需要进一步复现的薄弱点，main 尚不能通过验收。root 已交还 Gradle，并按[局部修正任务](../plans/2026-10-11-agent-a1a-acceptance-fix.md)下发既有线程，先比较合成目录属性并制定确定性反例，不先改预算/断言、不重跑到绿。后续在支持别名的自有 runtime 跑全量，另保留 D: 反例修正证据；未扩大到新的 Agent 切片或外部操作。
