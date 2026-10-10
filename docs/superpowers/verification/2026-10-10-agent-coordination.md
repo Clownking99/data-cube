@@ -151,3 +151,11 @@ root 独立重算最终三个测试阶段、899 输入及工具、各 case、进
 2026-10-11 本地时区：main 新 full 实际为 4785 tests / 4 failures / 0 errors / 3 live skipped，exit1、无强制终止、自有 Job 自然为空。3 条失败是 D: runtime 没有实际 8.3 别名：SafeResultFilePublisherIdentityTest 一项、UpdatePathsTest 两项。另 1 条是 PgDumpRunnerArgumentsTest `[2] true` 中外来空目录被清理，不能通过换运行目录归为已解决。根回执 `main-full-failure-audit.json` 绑定全部 XML 错误与进程退出。
 
 已查到 close 忽略已记录子文件缺失后继续删 root；本机 JDK Windows fileKey 源码返回 null。原文件身份策略存在需要进一步复现的薄弱点，main 尚不能通过验收。root 已交还 Gradle，并按[局部修正任务](../plans/2026-10-11-agent-a1a-acceptance-fix.md)下发既有线程，先比较合成目录属性并制定确定性反例，不先改预算/断言、不重跑到绿。后续在支持别名的自有 runtime 跑全量，另保留 D: 反例修正证据；未扩大到新的 Agent 切片或外部操作。
+
+## C14 scratch 身份碰撞复现与修正下发
+
+目标：修复 C13 的外来目录删除反例，保持 A1a 验收未完成。worker 已从 `ac756e45` 建立 `codex/agent-a1a-acceptance-fix-20261011`，产品源码和旧归档保留。root 直接读取本轮 `agent-a1a-identity-5d6c3c90268d416597b78c3fd3f3134a/D-stdout.bin`：两卷均 NTFS，key 均空；D 第 16 次原根与重建根 creationTime 同为 `2026-10-10T16:09:33.719143Z`，现有守卫接受外来目录，同时已记录 passfile 失踪。观察探针没有删除操作或真实服务调用。C 16 次未碰撞不构成保证。
+
+改动/决定：接受删除前预检全部已记录文件的局部修正；缺失、变化、读取失败或没有可用归属见证时保留 root 并报告 CLEANUP，不重新捕获当前目录补授权；区分自身成功删除与意外失踪，失败后不继续删 root。要求固定相同 root 属性的确定性回归及普通/fatal 错误与正常重复收尾。不能据此承诺消除任意并发文件系统替换风险。
+
+验证/未验：worker 报告旧参数用例 C/D 各 27 项通过，root 尚未逐项审计该定向原件；该结果不否认上述实测碰撞。root 已确认下一轮自有 C: runtime 存在实际 8.3 别名（`next-runtime-preflight.json`），没有修改全局设置。产品修复及新完整链路仍待完成；root 不运行 Gradle，开发线程保持唯一执行者。下一步：审查修正源码、确定性失败/通过原件，冻结后重新验收 main。
