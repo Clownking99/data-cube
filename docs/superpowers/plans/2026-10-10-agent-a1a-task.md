@@ -1,5 +1,7 @@
 # Agent A1a 配置与密钥实施任务
 
+状态：2026-10-11 已完成本地实施、main 集成和新环境验收，见[实际报告与待验](../verification/2026-10-11-agent-a1a-main.md)。以下保留原下发要求；A1b/A1c 未启动。
+
 维护者已授权继续 Agent 路线。root 负责设计、独立审查与本地 main 集成，既有 GPT-6.1-sol 线程 `01a11b86-2026-7ed3-86c5-1ec232640653` 执行，复用 aed5 worktree。基线 main `17a4a7021047a6ce0c0854f2681d747c80f6b386`；从包含本任务的实际 main 新建 `codex/agent-a1a-config-20261010`，保留 A0 分支和冻结原件。
 
 ## 顺序与当前授权

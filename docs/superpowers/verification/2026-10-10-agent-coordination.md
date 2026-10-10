@@ -167,3 +167,19 @@ root 已阅读修正版 `Prepared.close`、原有 `ScratchFiles` 的最小删除
 验证：root 读取 red C/D 当前 XML，各 3 tests / 3 failures / 0 errors / 0 skipped，分别核对 exit1、自然结算与流哈希。反例固定 root 属性碰撞，不依赖盘符时钟。green C/D 各 40/0/0/0；独立重算 899 项当前/前后工程输入、工具、20 份进程回执、用例身份与实际过滤器均通过。修复前生产和测试快照已恢复并与 red 输入 SHA/长度独立匹配。根回执 `repair-red-audit.json` 与 `repair-green-audit.json` 在既有 root-review 目录。
 
 失败/未验：root 在 worker 编辑期间尝试复制 red 源码，哈希拒绝后未写文件；随后核对上述匹配的恢复快照，没有重跑替代 red 原件。一次以 worker cwd 执行 Git diff 报非工作树，直接改读明确源码路径完成审查。完整工程链路和新 main 复验尚未完成，A1a 仍未交付。下一步：worker 保持 899 输入冻结跑完整链路并提交交还；root 审查归档后本地集成，再接管 Gradle。
+
+## C16 修正冻结审查与 main 新复验启动
+
+root 接受修正提交 `3cdfca759ec926e4f5d6f0014e7fd75c78393213`：7 个 Git 文件与已审查 worker 字节、6 项 payload 一致；1993 个 ZIP 条目全部与原件匹配（4,145,157 bytes，SHA256 `a509e923ea1d99d76dee650368c17002a5bdbc67fb1031491a99b34b8ebff9b5`）。新增 ignore 仅 22 个精确证据根，旧 A1a 归档保持不变。开发侧定向 780/0/0/0、full 4798/0/0/3、buildSrc 8/0/0/0、image/linked/新配置探针，root 已核对当前 XML、899 输入、工具、实际退出/流/结算、镜像全文件及探针源码/输出。回执以 `repair-final-*`、`repair-archive-audit.json`、`repair-commit-audit.json` 保存在 root-review。
+
+失败/未验：开发配置探针初次误读未绑定 scope 的 imageBinding，Java 启动前 exit1；改用本轮 scope-bound，新自有探针成功，旧失败保留。过宽公共合成秘密前缀扫描命中既有公开参数名，已保存原扫描失败及精确扫描范围修正说明；不修改工程输入。此前时序超时、MAX_PATH、真实服务与原生桌面未验边界不变。
+
+本地合 main 为 `6c05eb0342777903a702dda2d4a5259360553174`。worker 已停止开发并交还 Gradle；root 新 campaign `build/a1f-b42507b6a2a24d1cac7f5672f62b3111` 冻结 main 实际 899 字节输入，使用已核对同目录的 C: 8.3 parent（42 字符）及独占 D: parent。新入口按 `-I -S -B` 顺序执行 D 清理回归、A1a/导出定向、clean full、强制 buildSrc、image、linked，任一失败停下；另运行独立 root 配置探针。当前刚启动，不能引用 worker 结果充当 main 新结果。下一步：完成这些复验后才发布本地 A1a 验收结论；不 push/tag 或进入 A1b。
+
+## C17 A1a main 验收完成
+
+本轮目标完成。root 新 main D: 40/0/0/0、C: 定向 231/0/0/0、full 4798/0/0/3、强制 buildSrc 8/0/0/0；jpackageImage、linked 与 root 独立配置探针实际退出 0、自然结算。已逐项审计当前 XML、899 输入和工具、所有进程身份/退出/流，直接查看两主题窄窗合成截图。183 镜像文件在独立探针前后与基线相同，modules SHA `6b838c7f6cb491077e1a8ddf6591a15e4c9d0b9a64783e05d217d5daf87e660f`。root 自写探针额外验证旧快照、端点换 key、清除与未知版本原字节保持。
+
+原件：2148 条紧凑归档，4,521,320 bytes，SHA `705f919563268fe3a7c4f85a19baf31126ff2b33b495ad29075ef17a15a792ee`，全部解读重算并匹配原件。含旧 main 缺依赖失败和 full 4 失败，没有用成功覆盖它们。root 最后的只读探针审计因误期待 passed 字段而报 KeyError，改为完整 image-files 清单比对后通过，未重跑产品；纠正来源单列。
+
+实际结果与待验见 [main 报告](2026-10-11-agent-a1a-main.md)。旧单次 PgDump 时序超时、Windows 长路径限制、人工原生桌面、真实模型/数据库与发布验收仍未完成，不作过度结论。交接/计划/配置说明已更新；最终提交仅文档、归档与 19 个精确 ignore，工程输入不变。本轮开发和 Gradle 验收均停止；下一方向 A1b 的正式依赖、流式模型适配与可取消运行尚未启动，不推送/tag/发布。
