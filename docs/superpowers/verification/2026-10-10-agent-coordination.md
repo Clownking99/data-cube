@@ -37,3 +37,37 @@
 失败/未验：运行器归属失败的初审意见经 root 阅读 OuterOwner.assign 后补正：共享实现已有直接进程 kill/wait，不要求重复实现；真实风险是 close 会终止余留成员后返回空，wrapper 必须检查终止前成员与流结算，不能以空 Job 反推自然退出。MCP/模型回路/打包仍待完整执行和复验。
 
 下一步：worker 修正并冻结实验，root 审核源码和原始日志/XML/依赖及镜像证据；不并行运行 Gradle。
+
+## C3 首次实际实验失败和协议审查
+
+目标：核对首次实际运行，保留失败再修正。root 已直接读取 worker `build/agent-a0-adef00651c22448ebbf311d8085d57dc/ec4e5522427447869b6f43d8e71c9cfb/result.json` 和该阶段 `project/build/test-results/test/TEST-agent.a0.ExperimentTest.xml`。
+
+验证：Gradle 实际 exit 1，48.5 秒，11 cases 中 9 通过、2 失败、0 跳过；不是 A0 通过。双流 EOF/读取线程结算为 true，终止前后 Job 均空，未强制清理。两处失败分别是 SDK 参数拒绝返回纯文本错误时适配器只接受 structuredContent，以及 schema.required 数组顺序被测试作为内容差异；均保留原 XML。
+
+另经源码独立审查，初稿 ModelLoop 的请求未携带 model/tools，Chat 后续消息丢失用户和 assistant tool_calls，多调用静默丢弃，HTTP InputStream body 读取未受完整期限约束。root 已下发：mock 必须校验真实工具声明和调用/结果匹配、保留正确续接、拒绝不支持的多调用、总 body 有界；A0 明确拒绝 SSE 并覆盖半截 SSE 零执行，真正流式组装列入 A1。固定 mock 往返不能冒充完整厂商协议验证。
+
+下一步：worker 在新阶段目录执行修正版；root 继续独立审查。所有 SDK 打包、候选生产依赖共存和新环境复验仍待验。
+
+## C4 SDK 模块名阻碍与有限备选
+
+目标：验证真实模块化打包，而不是停在 classpath。root 已独立读取同一 campaign 中 `4077835edc3447a9a7814f3c2c332cf9` 的原始 stderr/result：jpackageImage 的 compileJava 实际 exit 1，两个 SDK JAR 的自动模块名无法解析；进程与双流已结算，未强制清理。
+
+原件核对：mcp-core:2.0.1 SHA256 `1217c23097ca3bd36121ef14daf14a55ff07aa3777e31b578894407bd98a3735`，清单名称为 `io.modelcontextprotocol.sdk.mcp-core`；mcp-json-jackson3:2.0.1 SHA256 `af8c33709d139918cd75b9ea829b9fa95d0f9fb8eea6afb326de14bbdfadc0eb`，名称为 `io.modelcontextprotocol.sdk.mcp-json-jackson3`。二者都含 JPMS 名称不允许的连字符，原始候选不直接兼容。root 只读了本轮缓存中这两个精确 JAR 的 manifest，未修改。
+
+另核对第二轮 `a07f1398d51542a29b531ff486e84b12/result.json`：Gradle exit 0，但 Job 收尾前成员 51904 被强制清理，因此整体失败。worker 报告该轮 13 XML cases 通过尚未由 root 逐项复核，不能当作 A0 通过。已允许 wrapper 增加有界自然结算观察，强制清理仍失败。
+
+技术决定：先核对官方稳定 1.1.4 候选的对应清单/协议/依赖，不立即进行无依据全面降级。如同类问题或降级代价明显，允许仅在实验构建做锁原 SHA 的确定性 Automatic-Module-Name 归一化；原缓存与生产工程不动，不入库派生 JAR。有签名则拒绝加工，不移除签名；其他 ZIP 条目原字节必须相同，记录原/派生 SHA 与许可证。即使派生镜像通过，也只能称为实验备选通过，不能称原始 SDK 的 JPMS 通过。A1 正式依赖策略待审查实际代价后决定。
+
+下一步：worker 修正状态工具的预览发送政策与末次 HTTP 期间取消/失效边界，完成新实验及受限打包备选；root 继续接收原件审核。
+
+## C5 修正版测试与派生镜像审查
+
+目标：确认 classpath 修复的实际结果，并区分构建成功与镜像内通信成功。root 已独立读取 campaign `agent-a0-adef00651c22448ebbf311d8085d57dc` 下 `d3d15f4a658741b791be98560d94186d` 的 result 与当前 XML：15 tests、0 failure/error/skipped，Gradle/runner exit 0；双流 EOF、读取线程结算、自然 Job 归零，未强制清理。新增覆盖发送权限撤销后的句柄、最终 HTTP 返回期间取消/失效、响应 body 停滞、多调用拒绝和截断保留。该结果不是正式应用测试或真实厂商兼容性结果。
+
+验证：派生镜像阶段 `6bc49cbdee8d487893758045ae517f3f` 的 jpackageImage exit 0，38.078 秒，无强制清理且双流结算。root 独立 Python 审计原始与派生归档，403/24 个 ZIP 条目中仅 manifest 的预期模块名替换有变化；派生 core SHA256 `106c827d5febfed18a73c6d7bd85ad2b1985175622ff52dc9897280a612c70ab`、json-jackson3 SHA256 `dc4f1b0e6079ebfc092612a3cb75d0e8e6a99c5423224bbad261198735611882`。独立回执 `build/agent-a0-root-d782370891fa45999a5ef4356394e4c6/sdk-transform-review.json` SHA256 `dbfd95ad7b41b945feb8a0e4ebcf6d09aeed3a32e446ad127de3f963f6617e2d`。原 SDK 的直接 JPMS 失败结论保持。
+
+失败/未验：首次派生构建 `04080d7bca5040418b807a8e70102f7a` 的可选 Reactor service 声明失败由 worker 保留；root 已读修正版仅排除两条生成 provides 的代码。首次 `standalone-image-probe` 实际 exit 1，因 merged module 缺 `uses JsonSchemaValidatorSupplier`，不能以镜像文件存在作为通信通过。首次生产副本 `d7151825c4434ad09228724af576486e` 的 createMergedModule 因三条重复 JavaFX requires 失败。均未放宽通过门槛。另一次只读审批服务超时后按工具指引重试成功，无待授权阻断。
+
+审查反馈：已要求探针和子 JVM 显式绑定 owned user.home/tmpdir；生产外置探针的子进程须保留相同模块解析参数；overlay/探针/fixture/classes 纳入原始输入哈希。正式生产文件继续不改。
+
+下一步：worker 在隔离实验内解决模块声明与探针运行问题，完成生产依赖共存，再冻结交接；root 审核原始证据并在新 UUID 环境复验。A0 当前仍 partial，A1 尚未实施。
