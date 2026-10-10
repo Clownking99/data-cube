@@ -103,3 +103,13 @@
 验证：当前是源码检查，worker 尚未提交冻结或新测试原件，不宣称通过。允许共享验证入口增加仅 targeted 使用的显式列表，绑定到冻结 InputSpec；默认过滤/skip/预算不改，须补列表准入与实际 XML 命中证据。root 不运行 Gradle。
 
 失败/未验：上述修正和恢复路径待新测试；源码尚在变化，最终审核以冻结字节为准。现有 FxTaskScope.close 只取消并抑制回调，不能当作文件物理停止；A1a.2 将采用服务保存/关闭结算边界，从 FX 线程外等待。下一步：审核修正版与 A1a.1 原始定向证据后推进界面。
+
+## C9 A1a.1 定向原件接受，进入配置界面
+
+目标/改动：root 已复核集合/空权限、URI ASCII 界限、未配对 surrogate、replace(null)、密钥不可用恢复与临时清理状态的修正。配置编解码反例明确确认输入变化，关闭竞态新增受控保存 gate 和有界未完成观察。新密钥门面与旧数据库兼容行为分离，生产依赖未增加。
+
+验证：worker campaign `agent-a1a-e014b57bde88415292031b8eec814d01` 的定向 stage `51c96add6d4b492880e7300bce329006`，root 独立重算 894 项工程原字节、12 工具 source/frozen SHA，七份当前 XML 合计 38 tests / 0 failure / 0 error / 0 skipped；五个实际命令过滤器与冻结列表一致。读取 Gradle 原日志、身份/退出事件与内外回执，实际退出均 0，Job 自然归零、双流 EOF、无强制终止；主源码与测试实际编译，test 实际执行。审查回执 `build/agent-a1a-root-review-853f4204c72c4b3da63136a4054fa630/review.json` SHA256 `4907e6e664d1882a3037fc3104b0bc838d3816eecc66a63b68928b0455108c5a`。定向过滤器 11 正负例也已读取源码及原件。
+
+失败/未验：过滤检查首试 StrictMode 空属性访问失败、首次复制 DSL cache 遭遇 Windows 长路径失败，均保留；改为新依赖缓存后首次产品定向通过。root 定位命令回执时用错文件名/通配路径的读取错误已纠正，实际文件为 request.json。A1a.2、clean 全量、强制 buildSrc、正式 image/linked 和 root 新环境复验尚未执行；38 项不等于完整 A1a 验收。
+
+下一步：worker 完成 A1a.1 紧凑归档与精确提交；root 已接受本切片接口与原件，按 [A1a.2](../plans/2026-10-10-agent-a1a-ui-task.md)接续配置界面，最终冻结后才完整验证与本地集成。根线程暂不运行 Gradle，开发所有权随后重新交给同一 worker。
