@@ -25,3 +25,15 @@
 失败/未验：这里只证明合成口径算术自洽，未执行模型/MCP/数据库，15 情景并未因此全部通过。开发报告候选 SDK 2.0.1 尚待解析。
 
 下一步：下发已固定的题库并审查 A0a/实验源码；核对真实依赖解析与 stdio 测试原件。
+
+## C2 契约与源码初稿预审
+
+目标：在实际工具链执行前找出契约和实现偏差。题库提交 `6ef2958b9cb0afa1b73152b59a2a2572d2c676bc`，已明确许可 worker cherry-pick；root 继续维护这两份基准。新增[集成决策](../../agent/integration-decisions.md)，核实参数化查询与 Schema Diff 的结构化 FK 已存在，A2 优先复用。
+
+改动/审查：root 独立阅读 worker contracts/build/ToolGate/run/McpFixture/ReportFixture 初稿，已下发具体纠正：缓存命中仍重验范围与发送政策；get_job_status 顶层不能丢失截断；两种数据发送政策分别检查；缺口径零查询；工具公布真实参数 schema；构造初始化失败也清理进程；运行器流异常/未 EOF/强制清理不能判成功；SDK 关闭与 harness 强杀分别记账。未冻结稿不是最终拒收结论。
+
+验证：只读代码审核。worker 报告官方 MCP 2.0.1 core/JSON 模块及源码已解析、Gradle 依赖阶段退出 0；root 尚未独立核对原件，因此不记录为受验通过。convenience sources JAR 的 404 由 worker 保留，不影响已解析模块的事实范围。
+
+失败/未验：运行器归属失败的初审意见经 root 阅读 OuterOwner.assign 后补正：共享实现已有直接进程 kill/wait，不要求重复实现；真实风险是 close 会终止余留成员后返回空，wrapper 必须检查终止前成员与流结算，不能以空 Job 反推自然退出。MCP/模型回路/打包仍待完整执行和复验。
+
+下一步：worker 修正并冻结实验，root 审核源码和原始日志/XML/依赖及镜像证据；不并行运行 Gradle。
