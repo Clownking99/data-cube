@@ -113,3 +113,5 @@
 失败/未验：过滤检查首试 StrictMode 空属性访问失败、首次复制 DSL cache 遭遇 Windows 长路径失败，均保留；改为新依赖缓存后首次产品定向通过。root 定位命令回执时用错文件名/通配路径的读取错误已纠正，实际文件为 request.json。A1a.2、clean 全量、强制 buildSrc、正式 image/linked 和 root 新环境复验尚未执行；38 项不等于完整 A1a 验收。
 
 下一步：worker 完成 A1a.1 紧凑归档与精确提交；root 已接受本切片接口与原件，按 [A1a.2](../plans/2026-10-10-agent-a1a-ui-task.md)接续配置界面，最终冻结后才完整验证与本地集成。根线程暂不运行 Gradle，开发所有权随后重新交给同一 worker。
+
+冻结补记：A1a.1 提交 `1e4d826caffe08d84cda1a4482c3cbe5232b26a0`，root 独立核对 21 个 payload 的 Git blob，归档 144 条目与原件全部一致（253,390 bytes，SHA256 `6ddfb07d4e296188551d6cc98d67f8a8d3bf18159402b3cfe694c3ffd775a93e`）。原件明确另列首次相对 spec 被准入拒绝，未启动产品进程。`service-commit-audit.json` 保存在上述 root 审查目录。A1a.2 已从 main 文档 `5495a31d` 下发，worker 确认正在同分支实施并重新独占 Gradle；本阶段生产源码尚未合 main。
