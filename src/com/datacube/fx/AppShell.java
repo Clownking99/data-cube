@@ -101,6 +101,18 @@ public final class AppShell {
             new SqlDraftUi(java.nio.file.Path.of(System.getProperty("user.home"), ".datacube", "sql-drafts"), contentTabs));
     private final LazyValue<UpdateService> updateService =
             new LazyValue<>(() -> new UpdateService(tasks::submit, Platform::runLater));
+    private final LazyValue<AgentModelConfigurations> agentModels = new LazyValue<>(() ->
+            new AgentModelConfigurations(() -> {
+                // Executed by the configuration worker on first open, never during AppShell assembly.
+                Path file=Path.of(System.getProperty("user.home"), ".datacube", "agent", "model.properties");
+                try { java.nio.file.Files.createDirectories(file.getParent()); }
+                catch (java.io.IOException failure) {
+                    throw new com.datacube.agent.config.AgentConfigurationException(
+                            com.datacube.agent.config.AgentConfigurationException.Code.CONFIG_IO);
+                }
+                return new com.datacube.agent.config.AgentConfigurationService(file,
+                        new com.datacube.config.WindowsModelSecretProtector());
+            },System.getProperty("os.name", "").toLowerCase(java.util.Locale.ROOT).startsWith("windows")));
     private final SqlHistoryStore sqlHistory = new SqlHistoryStore();
     private final ShortcutSettings shortcuts = new ShortcutSettings();
     private final TreeActions treeActions = new TreeActions();
@@ -239,7 +251,13 @@ public final class AppShell {
         });
         library.getItems().addAll(favorites,capture);
         library.setOnShowing(event -> capture.setDisable(selectedFavoriteText()==null));
-        MenuButton tools=SqlActionMenus.menu("工具","workspace-tools",migrationBtn,themeBtn,settingsBtn,aboutBtn);
+        Button agentModelBtn=new Button("Agent 模型配置…");
+        agentModelBtn.setId("agent-model-config");
+        agentModelBtn.setOnAction(event -> {
+            if (!root.isDisabled() && shutdownAttempt==null) agentModels.get().open(
+                    root.getScene()==null ? null : root.getScene().getWindow(),themeManager::applyTo);
+        });
+        MenuButton tools=SqlActionMenus.menu("工具","workspace-tools",migrationBtn,agentModelBtn,themeBtn,settingsBtn,aboutBtn);
         javafx.scene.layout.FlowPane bar = new javafx.scene.layout.FlowPane(8,6,
                 logo,connections,newSqlBtn,sqlFilesMenu,library,openTabsBtn,tools);
         bar.setAlignment(Pos.CENTER_LEFT);
@@ -275,6 +293,7 @@ public final class AppShell {
         if (shutdownAttempt != null) return shutdownAttempt.copy();
         tableExports.freeze();
         sqlFileEntry.suspend();
+        agentModels.peek().ifPresent(AgentModelConfigurations::suspend);
         var attempt = new java.util.concurrent.CompletableFuture<ShutdownOutcome>();
         shutdownAttempt = attempt;
         List<Runnable> releaseTransactions = ((TabPane) contentTabs.getNode()).getTabs().stream()
@@ -288,6 +307,7 @@ public final class AppShell {
             if (failure != null || outcome == ShutdownOutcome.CANCELLED) {
                 sqlFileEntry.resume();
                 tableExports.resume();
+                agentModels.peek().ifPresent(AgentModelConfigurations::resume);
                 shutdownAttempt = null;
             }
             if (failure != null) attempt.completeExceptionally(failure);
@@ -303,6 +323,13 @@ public final class AppShell {
     }
 
     private void shutdownRemaining() {
+        BestEffortCloseSequence.run(
+                () -> agentModels.peek().ifPresent(AgentModelConfigurations::closeFromBackground),
+                this::shutdownExistingResources);
+    }
+
+    private void shutdownExistingResources() {
+        // Preserve the export barrier: failure must not proceed into connection teardown.
         tableExports.stopAndAwait();
         BestEffortCloseSequence.run(
                 this::closeSqlFilesOnFx,

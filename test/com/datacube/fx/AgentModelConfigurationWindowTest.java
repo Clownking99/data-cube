@@ -1,0 +1,325 @@
+package com.datacube.fx;
+
+import com.datacube.agent.config.*;
+import javafx.application.Platform;
+import javafx.scene.Scene;
+import javafx.scene.control.*;
+import org.junit.jupiter.api.Test;
+import org.junit.jupiter.api.io.TempDir;
+
+import java.net.URI;
+import java.nio.file.Files;
+import java.nio.file.Path;
+import java.util.Arrays;
+import java.util.Set;
+import java.util.concurrent.*;
+import java.util.concurrent.atomic.AtomicInteger;
+import java.util.concurrent.atomic.AtomicReference;
+import java.util.function.BooleanSupplier;
+
+import static com.datacube.agent.config.AgentSettings.*;
+import static org.junit.jupiter.api.Assertions.*;
+
+/** Actual FX controls, synthetic files/protector only; never constructs default AppShell. */
+class AgentModelConfigurationWindowTest {
+    @FunctionalInterface interface FxAction { void run() throws Exception; }
+    private static final String KEY="SYNTHETIC-UI-ONLY-5198";
+    @TempDir Path directory;
+
+    static class Protector implements SecretProtector {
+        volatile boolean failProtect,failUnprotect;
+        volatile CountDownLatch entered,release;
+        final AtomicInteger calls=new AtomicInteger();
+        public String scheme() { return "synthetic-ui-only"; }
+        public byte[] protect(byte[] input) throws Exception {
+            calls.incrementAndGet();
+            if (entered!=null) { entered.countDown(); if (!release.await(5,TimeUnit.SECONDS)) throw new IllegalStateException("GATE_TIMEOUT"); }
+            if (failProtect) throw new IllegalStateException(KEY);
+            return xor(input);
+        }
+        public byte[] unprotect(byte[] input) { if (failUnprotect) throw new IllegalStateException(KEY); return xor(input); }
+        private byte[] xor(byte[] input) { byte[] copy=input.clone(); for(int i=0;i<copy.length;i++) copy[i]^=0x41; return copy; }
+    }
+    final class Harness implements AutoCloseable {
+        final Path file=directory.resolve("synthetic-model.properties");
+        final Protector protector;
+        final AtomicReference<AgentConfigurationService> service=new AtomicReference<>();
+        final AtomicInteger loads=new AtomicInteger();
+        final AgentModelConfigurations configs;
+        AgentModelConfigurationWindow window;
+        Harness(Protector protector,boolean persistent) {
+            this.protector=protector;
+            configs=new AgentModelConfigurations(() -> {
+                assertFalse(Platform.isFxApplicationThread()); loads.incrementAndGet();
+                var created=new AgentConfigurationService(file,protector); service.set(created); return created;
+            },persistent);
+        }
+        void open() throws Exception {
+            FxUiTestSupport.call(() -> { configs.open(null,AgentModelConfigurationWindowTest::theme); window=configs.window(); return null; });
+            settle();
+        }
+        void settle() throws Exception {
+            var operation=FxUiTestSupport.call(() -> window.operation()); operation.get(5,TimeUnit.SECONDS);
+            eventually(() -> !node("agent-reload",Button.class).isDisabled() || configs.session().state()!=AgentModelSession.State.ACTIVE || window.isDisposed());
+        }
+        <T> T node(String id,Class<T> type) { return type.cast(window.stage().getScene().lookup("#"+id)); }
+        void fx(FxAction action) throws Exception { FxUiTestSupport.call(() -> { action.run(); return null; }); }
+        void fill() throws Exception { fx(() -> {
+            node("agent-display-name",TextField.class).setText("Synthetic display");
+            node("agent-base-url",TextField.class).setText("https://synthetic.invalid/v1");
+            node("agent-model-name",TextField.class).setText("synthetic-model"); node("agent-key",PasswordField.class).setText(KEY);
+        }); }
+        void save() throws Exception { fx(() -> node("agent-save",Button.class).fire()); settle(); }
+        void select(String id,Object value) { node(id,ComboBox.class).setValue(value); }
+        void eventually(BooleanSupplier check) throws Exception {
+            long end=System.nanoTime()+TimeUnit.SECONDS.toNanos(5);
+            while (!FxUiTestSupport.call(check::getAsBoolean)) {
+                if (System.nanoTime()>end) fail("FX_SETTLEMENT_TIMEOUT"); Thread.sleep(10);
+            }
+        }
+        public void close() { if (protector.release!=null) protector.release.countDown(); configs.closeFromBackground(); }
+    }
+    private static void theme(Scene scene) {
+        scene.getStylesheets().setAll(AgentModelConfigurationWindowTest.class.getResource("theme-base.css").toExternalForm(),
+                AgentModelConfigurationWindowTest.class.getResource("theme-dark.css").toExternalForm());
+    }
+    private static AgentSettings settings(KeyMode mode) {
+        return new AgentSettings(new ModelConnection("existing","Synthetic",Protocol.CHAT_COMPLETIONS,URI.create("https://synthetic.invalid/v1"),"synthetic-model",Authentication.BEARER,30000),
+                new AgentProfile("existing-profile",Set.of(SyntheticTool.SEARCH_CATALOG),true,false,new Budget(13,999,1999,2999,3999,3,2,9999,777)),mode);
+    }
+    private void seed(Protector protector,KeyMode mode) {
+        try (var service=new AgentConfigurationService(directory.resolve("synthetic-model.properties"),protector); var change=SecretChange.replace(KEY.toCharArray())) {
+            service.save(service.view().revision(),settings(mode),change);
+        }
+    }
+
+    @Test void unconfiguredSaveReopenRetainsSessionWithoutKeyRefillAndDefaultsRevokePermissions() throws Exception {
+        try (var h=new Harness(new Protector(),false)) {
+            assertEquals(0,h.loads.get()); assertFalse(Files.exists(h.file)); h.open();
+            h.fx(() -> { assertEquals("",h.node("agent-base-url",TextField.class).getText()); assertEquals(KeyMode.SESSION,h.node("agent-key-mode",ComboBox.class).getValue());
+                assertEquals(1,h.node("agent-key-mode",ComboBox.class).getItems().size()); });
+            h.fill(); h.save(); var configured=h.service.get().view().settings().orElseThrow();
+            assertTrue(configured.profile().tools().isEmpty()); assertFalse(configured.profile().sendMetadata()); assertFalse(configured.profile().sendPreview());
+            assertFalse(Files.readString(h.file).contains(KEY));
+            h.fx(() -> h.node("agent-close",Button.class).fire()); h.window.disposal().get(5,TimeUnit.SECONDS); h.open();
+            assertEquals(1,h.loads.get()); char[] copy=h.service.get().snapshot().copyKey(); try { assertTrue(Arrays.equals(KEY.toCharArray(),copy)); } finally { Arrays.fill(copy,'\0'); }
+            h.fx(() -> { assertEquals("",h.node("agent-key",PasswordField.class).getText()); assertTrue(h.node("agent-key-status",Label.class).getText().contains("会话密钥可用"));
+                assertEquals("真实连接未验证",h.node("agent-connection-status",Label.class).getText()); });
+        }
+    }
+
+    @Test void endpointKeepFailurePreservesDraftAndReplacementWorksWithoutChangingProfile() throws Exception {
+        var protector=new Protector(); seed(protector,KeyMode.PERSISTENT);
+        try (var h=new Harness(protector,true)) {
+            h.open(); byte[] original=Files.readAllBytes(h.file);
+            h.fx(() -> h.node("agent-base-url",TextField.class).setText("https://another-synthetic.invalid/new")); h.save();
+            assertArrayEquals(original,Files.readAllBytes(h.file));
+            h.fx(() -> { assertTrue(h.node("agent-error",Label.class).getText().contains("替换或清除"));
+                assertEquals("https://another-synthetic.invalid/new",h.node("agent-base-url",TextField.class).getText());
+                h.select("agent-key-intent",AgentModelConfigurationWindow.Intent.REPLACE); h.node("agent-key",PasswordField.class).setText(KEY); });
+            h.save(); assertEquals(settings(KeyMode.PERSISTENT).profile(),h.service.get().view().settings().orElseThrow().profile());
+            assertEquals("another-synthetic.invalid",h.service.get().view().settings().orElseThrow().model().baseUri().getHost());
+        }
+    }
+
+    @Test void unavailablePersistentKeyCanBeExplicitlyClearedThenSessionReplaced() throws Exception {
+        var protector=new Protector(); seed(protector,KeyMode.PERSISTENT); protector.failUnprotect=true;
+        try (var h=new Harness(protector,true)) {
+            h.open(); h.fx(() -> { assertTrue(h.node("agent-key-status",Label.class).getText().contains("不可用"));
+                h.select("agent-key-intent",AgentModelConfigurationWindow.Intent.CLEAR); }); h.save();
+            assertEquals(KeyMode.NONE,h.service.get().view().settings().orElseThrow().keyMode());
+            h.fx(() -> { h.select("agent-key-intent",AgentModelConfigurationWindow.Intent.REPLACE); h.select("agent-key-mode",KeyMode.SESSION); h.node("agent-key",PasswordField.class).setText(KEY); }); h.save();
+            assertTrue(h.service.get().view().keyAvailable()); assertEquals(KeyMode.SESSION,h.service.get().view().settings().orElseThrow().keyMode());
+        }
+    }
+
+    @Test void corruptConfigurationBlocksOverwriteAndReloadCanRecover() throws Exception {
+        try (var h=new Harness(new Protector(),true)) {
+            Files.writeString(h.file,"broken=true"); h.open();
+            h.fx(() -> { assertTrue(h.node("agent-save",Button.class).isDisabled()); assertTrue(h.node("agent-error",Label.class).getText().contains("禁止覆盖")); });
+            assertEquals("broken=true",Files.readString(h.file));
+            Files.delete(h.file); h.fx(() -> { h.window.confirmReloadWith(() -> true); h.node("agent-reload",Button.class).fire(); }); h.settle(); h.fill(); h.save();
+            assertTrue(h.service.get().view().keyAvailable());
+        }
+    }
+
+    @Test void protectionFailurePreservesInputForCorrectableRetryAndNeverShowsBackendSecret() throws Exception {
+        var protector=new Protector(); protector.failProtect=true;
+        try (var h=new Harness(protector,true)) {
+            h.open(); h.fill(); h.fx(() -> h.select("agent-key-mode",KeyMode.PERSISTENT)); h.save();
+            assertFalse(Files.exists(h.file)); h.fx(() -> {
+                assertTrue(KEY.equals(h.node("agent-key",PasswordField.class).getText()));
+                assertEquals("Synthetic display",h.node("agent-display-name",TextField.class).getText());
+                assertFalse(h.node("agent-error",Label.class).getText().contains(KEY)); assertFalse(h.node("agent-save",Button.class).isDisabled());
+            }); protector.failProtect=false; h.save(); assertTrue(Files.exists(h.file));
+            h.fx(() -> assertEquals("",h.node("agent-key",PasswordField.class).getText()));
+        }
+    }
+
+    @Test void slowSaveDisablesDuplicatesAndOrdinaryCloseWaitsForPhysicalCommit() throws Exception {
+        var protector=new Protector(); protector.entered=new CountDownLatch(1); protector.release=new CountDownLatch(1);
+        try (var h=new Harness(protector,true)) {
+            h.open(); h.fill(); h.fx(() -> { h.select("agent-key-mode",KeyMode.PERSISTENT); h.node("agent-save",Button.class).fire(); });
+            assertTrue(protector.entered.await(5,TimeUnit.SECONDS));
+            h.fx(() -> { assertTrue(h.node("agent-save",Button.class).isDisabled()); h.node("agent-save",Button.class).fire(); h.node("agent-close",Button.class).fire(); assertTrue(h.window.stage().isShowing()); });
+            assertFalse(Files.exists(h.file)); assertFalse(h.window.disposal().isDone()); protector.release.countDown();
+            h.window.disposal().get(5,TimeUnit.SECONDS); assertTrue(Files.exists(h.file)); assertEquals(1,protector.calls.get());
+            assertTrue(h.configs.session().lastSaveResult().succeeded()); assertEquals(AgentModelSession.State.ACTIVE,h.configs.session().state());
+        }
+    }
+
+    @Test void explicitReloadInvalidatesSnapshotAndDropsSessionKey() throws Exception {
+        try (var h=new Harness(new Protector(),true)) {
+            h.open(); h.fill(); h.save(); var snapshot=h.service.get().snapshot();
+            h.fx(() -> { h.window.confirmReloadWith(() -> true); h.node("agent-reload",Button.class).fire(); }); h.settle();
+            assertFalse(snapshot.isCurrent()); assertThrows(AgentConfigurationException.class,snapshot::copyKey);
+            h.fx(() -> assertTrue(h.node("agent-key-status",Label.class).getText().contains("重新输入")));
+        }
+    }
+
+    @Test void failedSlowSaveCancelsPendingCloseAndPreservesCorrectableDraft() throws Exception {
+        var protector=new Protector(); protector.failProtect=true; protector.entered=new CountDownLatch(1); protector.release=new CountDownLatch(1);
+        try (var h=new Harness(protector,true)) {
+            h.open(); h.fill(); h.fx(() -> { h.select("agent-key-mode",KeyMode.PERSISTENT); h.node("agent-save",Button.class).fire(); });
+            assertTrue(protector.entered.await(5,TimeUnit.SECONDS)); h.fx(() -> h.node("agent-close",Button.class).fire());
+            protector.release.countDown(); h.settle();
+            h.fx(() -> { assertTrue(h.window.stage().isShowing()); assertFalse(h.window.isDisposed());
+                assertTrue(KEY.equals(h.node("agent-key",PasswordField.class).getText())); assertFalse(h.node("agent-error",Label.class).getText().isEmpty()); });
+            protector.failProtect=false; h.save(); assertTrue(Files.exists(h.file));
+            h.fx(() -> assertTrue(h.window.stage().isShowing()));
+        }
+    }
+
+    @Test void inputLimitsRejectOversizedPasteBeforeSave() throws Exception {
+        try (var h=new Harness(new Protector(),false)) {
+            h.open(); h.fx(() -> {
+                h.node("agent-key",PasswordField.class).setText("x".repeat(4097)); assertTrue(h.node("agent-key",PasswordField.class).getText().isEmpty());
+                h.node("agent-display-name",TextField.class).setText("x".repeat(129)); assertTrue(h.node("agent-display-name",TextField.class).getText().isEmpty());
+                h.node("agent-base-url",TextField.class).setText("x".repeat(2049)); assertTrue(h.node("agent-base-url",TextField.class).getText().isEmpty());
+            }); assertFalse(Files.exists(h.file));
+        }
+    }
+
+    @Test void cancelledApplicationQuitResumesControlsAndKeepsSessionKey() throws Exception {
+        try (var h=new Harness(new Protector(),true)) {
+            h.open(); h.fill(); h.save(); var snapshot=h.service.get().snapshot(); var tabClose=new CompletableFuture<TabCloseOutcome>();
+            var coordinator=new AsyncShutdownCoordinator(() -> tabClose,Thread::startVirtualThread,h.configs::closeFromBackground,f -> fail("UNEXPECTED_SHUTDOWN_FAILURE"));
+            h.fx(h.configs::suspend); h.eventually(() -> h.node("agent-save",Button.class).isDisabled());
+            var outcome=coordinator.shutdown(); tabClose.complete(TabCloseOutcome.CANCELLED); assertEquals(ShutdownOutcome.CANCELLED,outcome.toCompletableFuture().get(5,TimeUnit.SECONDS));
+            h.fx(h.configs::resume); h.eventually(() -> !h.node("agent-save",Button.class).isDisabled()); assertTrue(snapshot.isCurrent());
+            h.fx(() -> h.node("agent-display-name",TextField.class).setText("After cancelled quit")); h.save(); assertTrue(h.service.get().view().keyAvailable());
+        }
+    }
+
+    @Test void applicationQuitWaitsForSaveWithoutNeedingFxCallbackToSettleService() throws Exception {
+        var protector=new Protector(); protector.entered=new CountDownLatch(1); protector.release=new CountDownLatch(1);
+        try (var h=new Harness(protector,true)) {
+            h.open(); h.fill(); h.fx(() -> { h.select("agent-key-mode",KeyMode.PERSISTENT); h.node("agent-save",Button.class).fire(); });
+            assertTrue(protector.entered.await(5,TimeUnit.SECONDS));
+            var fxBlocked=new CountDownLatch(1); var releaseFx=new CountDownLatch(1);
+            Platform.runLater(() -> { fxBlocked.countDown(); try { releaseFx.await(5,TimeUnit.SECONDS); } catch (InterruptedException e) { Thread.currentThread().interrupt(); } });
+            assertTrue(fxBlocked.await(5,TimeUnit.SECONDS));
+            var closing=CompletableFuture.runAsync(h.configs::closeFromBackground);
+            try {
+                assertThrows(TimeoutException.class,() -> closing.get(100,TimeUnit.MILLISECONDS)); protector.release.countDown();
+                long end=System.nanoTime()+TimeUnit.SECONDS.toNanos(5);
+                while(h.configs.session().state()!=AgentModelSession.State.CLOSED && System.nanoTime()<end) Thread.sleep(5);
+                assertEquals(AgentModelSession.State.CLOSED,h.configs.session().state());
+                assertTrue(h.configs.session().lastSaveResult().succeeded()); assertTrue(Files.exists(h.file)); assertFalse(closing.isDone());
+                assertThrows(AgentConfigurationException.class,() -> h.service.get().snapshot());
+            } finally { releaseFx.countDown(); }
+            closing.get(5,TimeUnit.SECONDS); assertTrue(h.window.isDisposed());
+        }
+    }
+
+    @Test void narrowWindowBothThemesKeepFooterVisibleAndFieldsScrollable() throws Exception {
+        try (var h=new Harness(new Protector(),true)) {
+            h.open(); h.save();
+            h.fx(() -> { h.window.stage().setWidth(340); h.window.stage().setHeight(450); });
+            h.eventually(() -> h.window.stage().getScene().getWidth()<340 && h.window.stage().getScene().getHeight()<450);
+            h.fx(() -> {
+                assertFalse(h.node("agent-error",Label.class).getText().isEmpty());
+                for(String skin:new String[]{"dark","light"}) {
+                    h.window.stage().getScene().getStylesheets().set(1,getClass().getResource("theme-"+skin+".css").toExternalForm());
+                    var scene=h.window.stage().getScene(); scene.getRoot().applyCss(); scene.getRoot().layout();
+                    var scroll=(ScrollPane)scene.lookup(".scroll-pane");
+                    assertTrue(scroll.isFitToWidth()); assertTrue(scroll.getContent().getLayoutBounds().getHeight()>scroll.getViewportBounds().getHeight());
+                    for(String id:new String[]{"agent-save","agent-reload","agent-close","agent-error","agent-connection-status"}) {
+                        var control=scene.lookup("#"+id); var bounds=control.localToScene(control.getBoundsInLocal());
+                        assertTrue(bounds.getMinX()>=0); assertTrue(bounds.getMaxX()<=scene.getWidth()+1); assertTrue(bounds.getMaxY()<=scene.getHeight()+1);
+                    }
+                    var pixels=scene.snapshot(null);
+                    var png=new java.awt.image.BufferedImage((int)pixels.getWidth(),(int)pixels.getHeight(),java.awt.image.BufferedImage.TYPE_INT_ARGB);
+                    for(int y=0;y<png.getHeight();y++) for(int x=0;x<png.getWidth();x++) png.setRGB(x,y,pixels.getPixelReader().getArgb(x,y));
+                    try { assertTrue(javax.imageio.ImageIO.write(png,"png",Path.of(System.getProperty("java.io.tmpdir"),"agent-config-narrow-"+skin+".png").toFile())); }
+                    catch(java.io.IOException failure) { throw new AssertionError("SYNTHETIC_SNAPSHOT_WRITE_FAILED"); }
+                }
+            });
+        }
+    }
+
+    @Test void actualAppShellMenuQuitCancellationAndIrreversibleCleanupUseInjectedSession() throws Exception {
+        AppShellWorkspaceShutdownTest.preloadFxNatives();
+        try (var f=new AppShellWorkspaceShutdownTest.Fixture(); var h=new Harness(new Protector(),false)) {
+            assertFalse(Files.exists(f.root.resolve(".datacube/agent")));
+            h.fx(() -> {
+                AppShellWorkspaceShutdownTest.set(f.shell,"agentModels",new LazyValue<>(() -> h.configs));
+                var tools=(MenuButton)f.shell.getRoot().lookup("#workspace-tools");
+                tools.getItems().stream().filter(item -> "agent-model-config".equals(item.getId())).findFirst().orElseThrow().fire();
+                h.window=h.configs.window();
+            }); h.settle(); h.fill(); h.save(); var snapshot=h.service.get().snapshot();
+            // Close the model modal to admit the guarded application tab workflow.
+            h.fx(() -> h.node("agent-close",Button.class).fire());
+            var tab=f.open("agent-quit.sql","select 1;"); f.checkpoint(tab); f.seed(f.capture());
+            var pane=f.pane(tab); var original=AppShellWorkspaceShutdownTest.get(pane,"mandatoryCloseGuard");
+            var guard=new CompletableFuture<CloseGuardOutcome>();
+            h.fx(() -> AppShellWorkspaceShutdownTest.set(pane,"mandatoryCloseGuard",(AsyncTabCloseGuard)() -> guard));
+            var outcome=FxUiTestSupport.call(f.shell::shutdownAsync).toCompletableFuture();
+            assertEquals(AgentModelSession.State.SUSPENDED,h.configs.session().state());
+            h.fx(() -> { var old=h.configs.window(); h.configs.open(f.stage,AgentModelConfigurationWindowTest::theme); assertSame(old,h.configs.window()); });
+            guard.complete(CloseGuardOutcome.REJECTED); assertEquals(ShutdownOutcome.CANCELLED,outcome.get(5,TimeUnit.SECONDS));
+            assertEquals(AgentModelSession.State.ACTIVE,h.configs.session().state()); assertTrue(snapshot.isCurrent());
+            h.open(); h.fx(() -> h.node("agent-display-name",TextField.class).setText("After actual AppShell cancel")); h.save();
+            h.fx(() -> { h.node("agent-close",Button.class).fire(); AppShellWorkspaceShutdownTest.set(pane,"mandatoryCloseGuard",original); });
+            assertEquals(ShutdownOutcome.COMPLETED,f.shutdown().get(10,TimeUnit.SECONDS)); f.assertCompleted();
+            assertEquals(AgentModelSession.State.CLOSED,h.configs.session().state()); assertThrows(AgentConfigurationException.class,snapshot::copyKey);
+            assertFalse(Files.exists(f.root.resolve(".datacube/agent"))); assertEquals(0,f.providerRequests.get());
+        }
+    }
+
+    @Test void actualAppShellExportBarrierFailureDoesNotReachOriginalConnectionCleanup() throws Exception {
+        AppShellWorkspaceShutdownTest.preloadFxNatives();
+        try (var f=new AppShellWorkspaceShutdownTest.Fixture(); var h=new Harness(new Protector(),false)) {
+            var tab=f.open("agent-barrier.sql","select 1;"); f.checkpoint(tab); f.seed(f.capture());
+            h.fx(() -> AppShellWorkspaceShutdownTest.set(f.shell,"agentModels",new LazyValue<>(() -> h.configs)));
+            // Initialize the injected owner without opening a default model path.
+            FxUiTestSupport.call(() -> ((LazyValue<?>)AppShellWorkspaceShutdownTest.get(f.shell,"agentModels")).get());
+            h.open(); h.fill(); h.save();
+            var calls=new AtomicInteger(); var manager=AppShellWorkspaceShutdownTest.get(f.shell,"connMgr");
+            var live=(java.util.Map<String,java.sql.Connection>)AppShellWorkspaceShutdownTest.get(manager,"live");
+            var connection=(java.sql.Connection)java.lang.reflect.Proxy.newProxyInstance(getClass().getClassLoader(),new Class[]{java.sql.Connection.class},(proxy,method,args) -> {
+                if(method.getName().equals("close")) { calls.incrementAndGet(); return null; }
+                if(method.getName().equals("isClosed")) return false;
+                throw new AssertionError("UNEXPECTED_CONNECTION_CALL");
+            }); live.put("synthetic-barrier",connection);
+            var tasks=(TableExportTasks)AppShellWorkspaceShutdownTest.get(f.shell,"tableExports");
+            var owned=(Set<ExportDialog.ExportTask>)AppShellWorkspaceShutdownTest.get(tasks,"tasks");
+            var constructor=ExportDialog.ExportTask.class.getDeclaredConstructors()[0]; constructor.setAccessible(true);
+            var runner=(com.datacube.fx.task.FxTaskRunner)AppShellWorkspaceShutdownTest.get(f.shell,"tasks");
+            var export=(ExportDialog.ExportTask)constructor.newInstance(runner.scope(),new AppShellTableExportShutdownTest.Ui(),new com.datacube.export.ResultExportOperation(),(Runnable)() -> {});
+            export.physicalCompletion.completeExceptionally(new IllegalStateException("SYNTHETIC_EXPORT_SETTLEMENT_FAILURE"));
+            owned.add(export); // Explicit synthetic failed physical receipt; bypass successful completion auto-removal.
+            try {
+                var method=AppShell.class.getDeclaredMethod("shutdownRemaining"); method.setAccessible(true);
+                var result=CompletableFuture.runAsync(() -> {
+                    try { method.invoke(f.shell); throw new AssertionError("EXPECTED_TEARDOWN_FAILURE"); }
+                    catch(java.lang.reflect.InvocationTargetException expected) { assertTrue(expected.getCause() instanceof PartialCloseException); }
+                    catch(IllegalAccessException failure) { throw new AssertionError(failure); }
+                }); result.get(5,TimeUnit.SECONDS);
+                assertEquals(0,calls.get()); assertTrue(live.containsKey("synthetic-barrier")); assertEquals(0,f.dispatcher.closes.get());
+                assertEquals(AgentModelSession.State.CLOSED,h.configs.session().state());
+            } finally { owned.remove(export); live.remove("synthetic-barrier"); }
+            // Restore only fixture admission for normal fixture cleanup after the deliberately failed barrier.
+        }
+    }
+}
