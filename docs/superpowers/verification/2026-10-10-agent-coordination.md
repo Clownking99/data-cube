@@ -127,3 +127,13 @@
 失败/未验：最终定向、clean 全量、强制 buildSrc、image/linked/外置探针、独立 root 与 main 复验仍待执行。root 新隔离依赖缓存准备首次因 Windows 长路径失败，旧部分目录保留未使用；改用较短 UUID 目录并仅复制公开 modules-2 与 Gradle 发行物成功（`build/a1r-0f1024b5e9af4760b29fd55303604ffb/environment.json`），未启动 Gradle。桌面人工操作、真实模型和数据库依然未验。
 
 下一步：worker 完成上述回归后冻结源码，跑本切片完整验证链路、归档并交还 Gradle；root 依据冻结原件审查及新环境复验后才本地集成。A1b/A1c 暂未进入。
+
+## C11 A1a.2 冻结定向通过；全量环境失败待重验
+
+目标/改动：实际 AppShell 的菜单装配、退出取消/恢复、不可逆收尾和导出屏障异常顺序已补回归。窄窗先触发非空校验错误，再检查两主题布局；root 已直接查看两份 FX 场景 PNG，字段可滚动，错误及三项操作可见。root 新增模型配置使用说明，main 文档提交 `5c3ab9ac`。生产源码冻结，未扩展聊天/MCP/数据库范围。
+
+验证：root 独立检查 debug3 23 份 XML 共 153 tests，failure/error/skipped 均 0；逐 case 身份、899 输入当前/前后原字节、12 工具以及 10 个进程原始身份/退出/流哈希与外层结算均一致。回执 `build/agent-a1a-root-review-853f4204c72c4b3da63136a4054fa630/ui-debug3-audit-case-identity.json`。冻结后的正式定向 worker 也报告 153/0/0/0，最终整体审核尚待。
+
+失败/限制：root 从实际 argv 发现 worker 已启动串行链外层使用 `python -B`，缺 `-I -S`；内部隔离不替代外层，保留命令如实归因，root main 新环境完整复验补足。首次 clean 全量为 4785 tests / 6 failures / 0 errors / 3 skipped；6 条 PortableUpdateHelper 参数用例原始 stderr 中状态文件路径为 260/261 字符，root 解码原件独立核实（`ui-full-failure-audit.json`）。不得把这次失败记为通过，也不更改更新助手产品范围或跳过策略。此轮不会宣称旧接口长路径限制已修复。
+
+下一步：保持 899 项生产/测试/工具输入冻结，worker 改用新的更短专用 runtime parent、正确的隔离启动重跑 full，并接强制 buildSrc/image/linked/配置探针。已通过的定向不用因环境调整无条件重复。通过后再归档、交还 Gradle并审查集成。人工桌面、真实模型与数据库仍未验。
