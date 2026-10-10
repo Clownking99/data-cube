@@ -93,3 +93,13 @@
 验证：本轮只完成实际 Git、计划、配置/UI/保护器源码核对，尚无 A1 新测试或功能通过。一次搜索把通配路径作为 Windows 字面量导致检索报错，随后用明确 src 范围重新检索成功；预期的 scripts/verification/README.md 不存在，直接查阅实际 run-stage.ps1 与 isolated.gradle，没有假称文档存在。
 
 失败/未验：A1a.1 尚未实施，A1a.2/A1b/A1c 尚未验；A0 的 SDK、真实厂商、数据库与桌面局限不变。下一步：以包含本计划的 main 下发同一个 sol 线程，新建 A1a 分支；worker 独占 Gradle，root 先审查服务源码与新定向原件，再接配置界面与完整验收。
+
+## C8 A1a.1 首轮源码审查（未验收）
+
+目标：审查新配置/仓库/受控密钥接口。任务已从 main `525cd72c9e932c74e79cbdfacd1fa53fc0e52378` 下发，worker 在 aed5 创建 `codex/agent-a1a-config-20261010`，A0 分支保留。root 补充提交 `81e909ad` 将密钥绑定完整规范化 base URI，端点变化须清除或明确替换。
+
+改动/发现：已阅读新 AgentSettings、SecretChange、SecretEnvelope、WindowsModelSecretProtector、ConfigurationCodec、AtomicConfigurationStore、AgentConfigurationService 草稿。密钥走独立 DPAPI 门面，没有调用原 AES 回退；仓库使用有界严格 UTF-8 Properties 与原子替换。发现合法 Set.of 集合在 contains(null) 校验处会抛异常，已返工；空工具列表应可表示无权限。另要求合法配置但密钥不可解时保留公开设置和安全错误，允许明确换 key/清除；损坏配置仍不可覆盖。临时清理失败须保留状态。
+
+验证：当前是源码检查，worker 尚未提交冻结或新测试原件，不宣称通过。允许共享验证入口增加仅 targeted 使用的显式列表，绑定到冻结 InputSpec；默认过滤/skip/预算不改，须补列表准入与实际 XML 命中证据。root 不运行 Gradle。
+
+失败/未验：上述修正和恢复路径待新测试；源码尚在变化，最终审核以冻结字节为准。现有 FxTaskScope.close 只取消并抑制回调，不能当作文件物理停止；A1a.2 将采用服务保存/关闭结算边界，从 FX 线程外等待。下一步：审核修正版与 A1a.1 原始定向证据后推进界面。
