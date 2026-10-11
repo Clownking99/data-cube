@@ -278,3 +278,32 @@ main归档1686条目、3617842 bytes、SHA `ea085ad2658619afa0ac581cbbd52ac5e603
 已阅读当前runtime/protocol/config/session/标签关闭接口；现有Input每run只有新用户输入，没有跨用户续聊与传输尝试证据，因此不直接把窗口套在start上冒充完成对话。真实body、传输尝试与响应观测分别记录；成功历史与失败尝试分开，配置变化不可把旧内容发到新目标。生产不注入合成或数据库工具。
 
 验证：本次为只读基线/计划检查，尚未执行新测试；无新增依赖。失败/未验：源码检索中一个不存在的src/main/java路径已纠正为项目实际src/com，不影响工程；真实模型/DB/人工桌面仍未验。下一步将本计划提交后下发同一GPT-6.1-sol线程，仅先实施A1c.1，开发独占Gradle；root继续独立审查设计。禁止读取原有配置和禁区、不push/tag/发布、不进入A2。
+
+
+### C26.1 设计审查
+
+worker已在授权worktree建分支并写a1c-conversation-design.md。root完整读取后接受方向：复用ProtocolCodec.historyAfter，runtime签发私有会话/token，成功且物理结束才提交前缀；同一runtime槽位跨clear/close保持；真实encode字节和传输尝试分层，20尝试/64KiB草稿/4MiB证据和内容/128记录等上限明确。原stream Event无轮身份，已要求在入队时绑定run/round；配置串行队列须以页面确认revision/会话在实际入场再校验。
+
+另要求检查旧run对候选/完整历史的保留，区分UTF-8逻辑预算与堆占用；配置关闭不依赖向已满工作队列再提交。root访问已授权worktree首次受沙箱拒绝，改用限定路径只读提升后成功，未扩大文件范围。当前只有设计和静态审查，没有新测试通过结论。worker继续.1，root不并发运行Gradle；.2仍待冻结源码与定向证据接受。
+
+
+### C26.2 进行中实现审查与恢复
+
+root逐段读取尚未冻结的runtime/session/transport增量，发现checkAdmission与sendDraft之间可能在关闭/暂停后仍启动请求，已下发短临界区入场及屏障回归；还要求区分跨用户已接受前缀与当前工具续接、按round绑定失败、直接runtime.close也失效/清理conversation。worker开始修正，RunSnapshot新增只比较owner身份的belongsTo，不读取秘密。
+
+root在独占build目录agent-a1c-root-9a860023b18b49d18fb68711e476f6c4准备五场景独立HTTP探针及owned入口，尚未编译/运行。worker的ConversationTest已写，仍无新的实际测试通过证据。wait_threads报告原turn interrupted，后续turn已active；root下发恢复提示，要求保留既有分支/工作区改动并接续返工，不重复建分支或重置。本轮尚未形成可接受的工程结果，不宣称通过，.2仍未放行。
+
+### C26.3 首轮冻结独立验收与补充回归
+
+root核对source 32efce9721156a3ee0f827d2edbfb48318094e8d、报告aaf44f7ded334c0d23520eb007524ec27fcfde28：11个提交文件与磁盘逐字节相同，其中10工程变化匹配成功定向925输入。独立重数239 tests /0 failure /0 error /0 skipped，12工具和10实际进程身份、退出、流SHA、Job自然结算均通过。早期cache/JDK链接/daemon/编译失败只作失败证据，未计通过。
+
+root独占探针实际6场景通过，覆盖两协议success-failure-next-success实际body和证据逐字节一致、旧/跨会话token、UTF8草稿及尝试上限、同名scope替换、revision和direct runtime.close失效、忽略interrupt工具UNKNOWN占位。scope为g11-p3-a1c-root-4e70e84c31ce4417a17fe0a3bceda3fe-runtime/36d95dbab8b74b6ea46a3e25dcfa6822；925输入前后与受验target相同、104个Agent class及3JAR不变，8进程真实exit0、外层Job自然为空；独立audit在root build/agent-a1c-root-9a860023b18b49d18fb68711e476f6c4/conversation-probe-audit.json。无Gradle并发或真实服务。
+
+未验/下一步：.1尚未最终接受，root要求补队列满时拒绝/SecretChange清理/独立关闭、排队save后旧revision零HTTP、首个open在suspend/close屏障不发布等回归，再新定向并冻结紧凑ZIP和逐条manifest。worker继续.1；239和root6项只绑定上述旧冻结输入，不能冒充随后变化的最终验收。A1c.2/UI、全量/镜像及main新复验仍未做。
+## C27 A1c.1 接受，进入对话页面
+
+root接受worker交付f51d87e35a979013d225929d1278259f37d5417f，最终受验工程3506a79171d59278245a8338bcfa2c11a4ce1b8d。独立阅读新增5项latch回归；新定向244/0/0/0、925当前输入、12工具及10实际进程再次逐项通过。相比32efce97仅改AgentModelSessionTest；新增文件blob/磁盘/受验快照完全一致，root此前6场景探针仍明确绑定未变生产代码，不称重新执行。
+
+929个ZIP条目全部重读并与原件逐字节匹配，2,006,634 bytes，SHA 5a7e003801ec02dba8d6577317ec679f707ab6efc9057c71afb1b10dfe5e6b22。ZIP和ignore的Git blob原字节一致；报告/manifest/audit因Git文本行尾规范化与磁盘SHA不同，已独立证明只有CRLF/LF变化并分别记录，未放宽任何工程输入或归档原件校验。root首两版审计在上述文档比对处失败并保留，v3完成；raw manifest SHA30d6f26c与Git cbd377af分别记录，不混用。归档中的报告以封存时间为准，后续正文修订不改旧归档。
+
+下一步：同一sol线程实施A1c.2实际JavaFX控件、单个受管标签、共享配置生命周期和请求查看器；生产HostTools保持空。root独立审核实际Scene交互与源码后才放行.3完整链路，main尚未合A1c生产代码。A1c全量/buildSrc/image/linked及main新验证仍待完成；真实模型/DB/MCP、人工桌面和发布验收未做。上述状态不代表A1或A1c整体交付。
