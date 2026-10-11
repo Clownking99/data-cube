@@ -195,3 +195,27 @@ root 接受修正提交 `3cdfca759ec926e4f5d6f0014e7fd75c78393213`：7 个 Git �
 验证：独立读取 A0 冻结锁、原 ZIP 的依赖/许可条目及当前正式依赖；核对官方流式/续接/HTTP 生命周期资料。旧哈希只是新解析候选基线。部分 raw/Markdown/POM 浏览失败，使用已成功打开的官方 HTML，不把失败算通过。没有运行本轮 Gradle/模型/数据库，A1b 的源码和新验证均待开发。
 
 下一步：提交本轮文档并下发同一 sol 线程在原 worktree 创建 A1b 分支，开发独占 Gradle；root 独立准备验收案例并审查首段。安全边界和外部待验不变。
+
+## C19 A1b.1 开发与独立预审
+
+当前目标：纯协议/依赖切片尚未完成。任务提交 `f9ac29796cf3d42fc66cbfea397475426211e280` 已下发既有线程，worker 在原 worktree 建 `codex/agent-a1b-runtime-20261011`；root 未运行 Gradle，未合产品或启动 A1b.2。
+
+实质审查：root 阅读了 StrictJson、SseDecoder、协议数据/请求编码及两适配器初稿。发现并下发两项修正：CRLF 的 LF 漏计单事件原始字节；工具续接接口强制追加 UserInput，导致已存用户任务重复。worker 已分别修改 CR 分派计量和显式 continuation request，回归仍待冻结原件验收，代码变化本身不算通过。
+
+独立准备/验证：root 新目录 `build/agent-a1b-root-56dc6bc6c12d4f2b9275b9931ee77c8d` 保存 21 组手写协议向量、外置 Java 探针与 owned 包装器；包括分片、参数/ID 冲突、终态、精确数值/usage、原生续接及工具结果完整性。仅包装器语法已检查，产品探针未执行。向量 SHA `85b0c3c1024611a3eb7282addb72117288dbab0879733e1d9d3c136f2dc8535e`。R08 在执行前澄清为空 output 返回 INCOMPLETE 也符合“不成功完成”，并非必须抛异常；原误用 structuredClone 的向量生成在写入前失败，随后改为 JSON fixture 克隆。
+
+root 独立重新计算 worker 新下载的三个 Jackson JAR，全部与候选哈希匹配，共 2,621,345 bytes，模块描述符及原 LICENSE/NOTICE 齐全；解析图/镜像仍待验。另在独占合成目录确认新 lock 未登记或字节变化均被输入核对拒绝，脚本仅增加根 gradle.lockfile 入场；初次 root 文本比较因错误假设插入位置而失败，直接 diff 后修正，未改变工具或放宽输入哈希。上述 raw 回执均在 root 目录。
+
+失败/未验：root 直接读取首轮 debug1 当前 XML，212 tests / 1 failure / 0 error / 0 skip；失败是 CHAT_COMPLETIONS 的非法参数测试没有命中分片报文，assertThrows 实际没有抛出。对照固定 fixture 证实原替换目标跨了两个 data 块；该 XML SHA 和诊断保留于 debug1-failure-review.json。不是非法工具执行通过的证据，也不能把该失败记成通过。worker 首次依赖锁 API、父元数据及外层观察器失败另见其报告，不覆盖原件。
+
+下一步：继续审查修正后定向、依赖校验、最小 image/linked 和完整输入/进程原件，冻结后运行 root 独立探针。A1b.1 接受之后才接续 A1b.2；人工桌面/真实模型/DB/MCP/安装发布未验边界保持。
+
+## C20 A1b.1 接受，接续运行时
+
+root 独立接受 worker 冻结提交 `deb1b169f65efdf0a5b8f9ea87dc587b876ca526` 的纯协议/依赖切片。已阅读八个生产类、固定fixture及构建变化，验证本轮21个Git文件与20项payload和磁盘逐字节匹配。912项当前工程输入、每阶段12工具与前后快照一致；最终定向857 tests / 0 failures / 0 errors / 0 skipped（协议77项），image/linked实际退出、进程身份、流SHA和自然结算均独立核对。九份许可从实际三个JAR到镜像提取内容完全一致；镜像183文件，modules SHA `7c34853384f63831e2a51d9e56c5c423fbc43ffe718943b0096485f9b392b567`。
+
+root 在新owned scope运行独立21组、56次协议探针，通过文本分片、身份/参数冲突、缺终态、精确数值/usage及原生续接；原用户任务只一次、宿主TRUNCATED事实与调用结果配对保持。编译/运行/镜像前后核验实际exit0，外层Job自然为空，183文件前后与受验基线一致；没有模型/数据库调用。回执及原件入口在 `build/agent-a1b-root-56dc6bc6c12d4f2b9275b9931ee77c8d/probes-archive-audit.json`，新scope为 `g11-p3-a1b-root-1264b5f2afc048dc90ec479fd12a3b26-probe/521fde0f2ca94b0b82450e5bc01b43ca`。
+
+最终worker归档1090条目逐条解读重算并与原件匹配，2721722 bytes，SHA `968327e3e569e63b2cbb283519b73eba075b2116633a55f85cd84618eaada6c3`。失败保留：root 首次归档审计遇到worker正在迁移的未冻结旧manifest而FileNotFound，原脚本未覆盖，按实际冻结新路径核验通过，未重跑产品。一次跨worktree Git -C读取被权限拒绝，改从main读取共享明确分支。worker全部912暂存原字节断言失败：788项继承文件仅行尾不同，未批量重暂存；仅本轮变化blob原字节接受，测试仍绑定实际磁盘912输入，最终main须按自己的实际字节全量复验。
+
+下一步：同一worker在当前分支启动A1b.2，独占Gradle；root准备独立传输/配置失效/工具门禁反例并持续审查。重点处理延迟配置通知误取消新run、同轮第二坏调用零执行、上下文/结果分别授权、停流超时与实际任务结算、串行工具间取消、迟到结果和有界事件交付。此时不合main，不把最小image当A1b.3全链，不自动进入UI/数据库。

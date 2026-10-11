@@ -12,7 +12,7 @@ A0 已本地集成 `e56c2b9679ab251941bae7a3f6e0465041183458`。root 新隔离 1
 
 A1a 服务/UI 及 main 验收中发现的 scratch 归属修复已集成，受验 main 为 `6c05eb0342777903a702dda2d4a5259360553174`。root 新 UUID 环境 D: 清理 40 项、C: A1a/导出 231 项、full 4795 通过/3 live 跳过、buildSrc 8 项、jpackageImage/linked/独立配置探针全部通过；183 文件镜像前后相同，2148 条 main 原件已归档。此前缺依赖、长路径、旧 full 4 失败、探针封装和审计纠正记录均保留，不能用后续通过替代。见[main 验收报告](../superpowers/verification/2026-10-11-agent-a1a-main.md)及[配置说明](../agent/model-configuration.md)。本轮开发/验收均已停止，不推送、打 tag 或启动 A1b/A1c。下一切片是 A1b 模型通信与可取消运行；旧单次 PgDump 收尾超时、长路径限制、原生桌面/真实模型/数据库仍待验。
 
-维护者随后要求“持续推进”，root 从干净 main `2fb1395a` 启动 [A1b](../superpowers/plans/2026-10-11-agent-a1b-task.md)。采用 JDK HTTP 和固定 Jackson3，先协议/依赖最小打包，再传输/串行工具循环与取消，最终完整验收；沿用既有 sol 线程开发。当前尚无 A1b 新测试通过证据，A1a 的完成不等于 A1 整体完成。本轮不访问真实服务，不推送/tag/发布；A1c 和数据库接入仍未启动。
+维护者随后要求“持续推进”，root 从干净 main `2fb1395a` 启动 [A1b](../superpowers/plans/2026-10-11-agent-a1b-task.md)。A1b.1 冻结提交 `deb1b169` 已获独立审查接受：定向857项零失败/跳过，最小镜像/linked及root独立21组56次协议探针通过，尚未合main。现在由既有sol线程接续A1b.2传输、串行工具门禁、预算和取消；之后仍须A1b.3完整验收与新main复验。A1a或A1b.1完成不等于A1整体完成。本轮不访问真实服务，不推送/tag/发布；A1c和数据库接入仍未启动。
 
 ## 当前发布修复（本地通过，远端发布待回执）
 
