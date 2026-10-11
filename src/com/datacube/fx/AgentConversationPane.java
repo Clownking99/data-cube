@@ -30,6 +30,7 @@ final class AgentConversationPane {
     private final Label model=label("agent-chat-model","正在读取模型设置…"),status=label("agent-chat-status","准备中"),error=label("agent-chat-error","");
     private final TextArea draft=new TextArea();
     private final Button send=new Button("发送"),cancel=new Button("取消"),fresh=new Button("新对话"),settings=new Button("模型配置…");
+    private final CheckBox streaming=new CheckBox("流式回答");
     private final ComboBox<RequestRef> requests=new ComboBox<>();
     private final TextArea body=plain("agent-request-body"),provenance=plain("agent-request-source");
     private final TitledPane details=new TitledPane();
@@ -73,7 +74,8 @@ final class AgentConversationPane {
         send.setId("agent-chat-send");cancel.setId("agent-chat-cancel");fresh.setId("agent-chat-new");
         send.setOnAction(e -> send());cancel.setOnAction(e -> {if(ownedId!=null)session.cancelConversation(ownedId);pulse();});fresh.setOnAction(e -> newConversation());
         error.getStyleClass().add("error-label");
-        FlowPane actions=new FlowPane(8,8,send,cancel,fresh);
+        streaming.setId("agent-chat-stream");streaming.setSelected(true);
+        FlowPane actions=new FlowPane(8,8,send,cancel,fresh,streaming);
         requests.setId("agent-request-select");requests.setMaxWidth(Double.MAX_VALUE);
         requests.valueProperty().addListener((o,a,b) -> showEvidence());
         VBox evidence=new VBox(8,requests,label(null,"实际请求正文（UTF-8）；续接数据不是推理说明"),body,label(null,"内容类别与来源"),provenance);
@@ -121,7 +123,7 @@ final class AgentConversationPane {
         requireFx();if(send.isDisabled())return;
         try{
             session.draft(ownedId,draft.getText());view=session.conversationView().orElseThrow();draftVersion=view.draftVersion();
-            error.setText("");begin(Operation.SEND,session.sendConversation(ownedId,view.configurationRevision(),view.draftVersion(),true));
+            error.setText("");begin(Operation.SEND,session.sendConversation(ownedId,view.configurationRevision(),view.draftVersion(),streaming.isSelected()));
         }catch(RuntimeException invalid){error.setText("消息未提交，草稿已保留。请检查模型配置或新建对话。");}
     }
     private void newConversation(){
@@ -151,11 +153,12 @@ final class AgentConversationPane {
     private void controls(){
         boolean active=!closing&&!disposed&&session.state()==AgentModelSession.State.ACTIVE;
         boolean busy=operation!=null||unsettled();
+        streaming.setDisable(!active||busy);
         send.setDisable(!active||busy||!ready()||view==null||!view.current()||draft.getText().isBlank()||view.attempts().size()>=20);
         cancel.setDisable(!unsettled()||disposed);
         fresh.setDisable(!active||busy||!ready());settings.setDisable(!active||operation!=null);
         draft.setDisable(!active);
-        if(view==null)status.setText(ready()?"准备本地对话…":"请先配置模型和密钥。不会自动连接服务。");
+        if(view==null)status.setText(ready()?(operation==null?"请点击新对话开始。":"准备本地对话…"):"请先配置模型和密钥。不会自动连接服务。");
         else if(!view.current()&&!closing)status.setText("模型设置已变化。请新建对话；旧内容不会自动发送到新服务。");
         else if(view.attempts().isEmpty())status.setText("就绪 · 仅发送本页输入和本会话已接受的历史");
         else status.setText(state(view.attempts().getLast().run()));

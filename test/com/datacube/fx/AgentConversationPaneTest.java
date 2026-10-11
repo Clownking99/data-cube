@@ -117,9 +117,23 @@ class AgentConversationPaneTest {
             h.fx(() -> {assertTrue(h.visible().contains(expected));assertFalse(h.visible().contains("每轮上限 4096"));});
         }
     }
+    @ParameterizedTest @EnumSource(Protocol.class)
+    void nonStreamingSwitchUsesJsonAndReportedUsageStaysSeparateFromEstimate(Protocol protocol)throws Exception{
+        try(var model=new Model((r,n) -> new Reply(SceneReplies.answer(protocol,false,false,"","","json answer",true),false));var h=new Harness(settings(model.uri(),protocol,false))){
+            h.fx(() -> {var choice=h.node("agent-chat-stream",CheckBox.class);assertTrue(choice.isSelected());choice.fire();assertFalse(choice.isSelected());});
+            h.send("explicit JSON request");h.settled(1);assertTrue(h.session.conversationView().orElseThrow().attempts().getFirst().historyAccepted());assertFalse(JSON.readTree(model.requests.getFirst()).get("stream").asBoolean());
+            h.fx(() -> {String shown=h.visible();assertTrue(shown.contains("json answer"),shown);assertTrue(shown.contains("服务商 token：输入 10 / 输出 3 / 总计 13"),shown);assertTrue(shown.contains("本地估算："),shown);});
+        }
+    }
+    @Test void streamContentTypeMismatchRemainsRejectedAndUnaccepted()throws Exception{
+        try(var model=new Model((r,n) -> answer(Protocol.RESPONSES,false,"must not display as answer"));var h=new Harness(settings(model.uri(),Protocol.RESPONSES,false))){
+            h.send("SSE expected");h.settled(1);var attempt=h.session.conversationView().orElseThrow().attempts().getFirst();assertFalse(attempt.historyAccepted());assertEquals(Optional.of(RuntimeFailure.Code.CONTENT_TYPE),attempt.run().failure());assertTrue(attempt.run().models().isEmpty());
+            h.fx(() -> {assertTrue(h.visible().contains("CONTENT_TYPE"));assertFalse(h.visible().contains("must not display as answer"));});
+        }
+    }
     @Test void truncatedHostSuccessRemainsVisiblyIncompleteDespiteModelSuccessClaim()throws Exception{
         var tools=new HostTools(Map.of(SyntheticTool.SEARCH_CATALOG,(HostTools.Tool)i -> new ToolOutput(new Source(i.binding().scope(),i.binding().revision(),Instant.now(),Sensitivity.METADATA,Completeness.TRUNCATED),FactStatus.SUCCESS,StrictJson.parse(bytes("{}"),256),List.of())),Set.of());
-        try(var model=new Model((r,n) -> n==1?tool(Protocol.CHAT_COMPLETIONS,r,false):answer(Protocol.CHAT_COMPLETIONS,false,"全部成功"));var h=new Harness(settings(model.uri(),Protocol.CHAT_COMPLETIONS,true),tools,null)){
+        try(var model=new Model((r,n) -> n==1?tool(Protocol.CHAT_COMPLETIONS,r,true):answer(Protocol.CHAT_COMPLETIONS,true,"全部成功"));var h=new Harness(settings(model.uri(),Protocol.CHAT_COMPLETIONS,true),tools,null)){
             h.send("truncated fact");h.settled(1);assertFalse(h.session.conversationView().orElseThrow().attempts().getFirst().historyAccepted());
             h.fx(() -> {String shown=h.visible();assertTrue(shown.contains("全部成功"),shown);assertTrue(shown.contains("宿主工具 · search_catalog · 成功 · 截断结果"),shown);assertTrue(shown.contains("本次未纳入后续历史"),shown);});
         }
@@ -155,16 +169,16 @@ class AgentConversationPaneTest {
         }
     }
     @Test void singletonRefusedCloseAndNewConversationPreserveSharedKey()throws Exception{
-        try(var model=new Model((r,n) -> answer(Protocol.CHAT_COMPLETIONS,false,"answer"));var h=new Harness(settings(model.uri(),Protocol.CHAT_COMPLETIONS,false))){
-            h.send("old history");h.settled(1);UUID old=h.session.conversationView().orElseThrow().conversationId();
+        try(var model=new Model((r,n) -> answer(Protocol.CHAT_COMPLETIONS,true,"answer"));var h=new Harness(settings(model.uri(),Protocol.CHAT_COMPLETIONS,false))){
+            h.send("old history");h.settled(1);assertTrue(h.session.conversationView().orElseThrow().attempts().getFirst().historyAccepted());UUID old=h.session.conversationView().orElseThrow().conversationId();
             h.fx(() -> {assertSame(h.tab,h.agent.open());assertEquals(1,((TabPane)h.tabs.getNode()).getTabs().size());h.pane.confirmCloseWith(() -> false);Event.fireEvent(h.tab,new Event(Tab.TAB_CLOSE_REQUEST_EVENT));});
             h.eventually(() -> !h.tab.isDisabled());assertFalse(h.pane.disposed());assertEquals(old,h.session.conversationView().orElseThrow().conversationId());
             h.fx(() -> h.button("agent-chat-new").fire());h.eventually(() -> !h.session.conversationView().orElseThrow().conversationId().equals(old));h.eventually(() -> !h.button("agent-chat-new").isDisabled());assertTrue(h.session.conversationView().orElseThrow().attempts().isEmpty());assertTrue(h.service.view().keyAvailable());h.send("fresh user");h.settled(1);assertFalse(new String(model.requests.getLast(),StandardCharsets.UTF_8).contains("old history"));
         }
     }
     @Test void configurationSwitchRequiresExplicitNewConversationAndNeverRetargetsOldDraft()throws Exception{
-        try(var first=new Model((r,n) -> answer(Protocol.RESPONSES,false,"first"));var second=new Model((r,n) -> answer(Protocol.CHAT_COMPLETIONS,false,"second"));var h=new Harness(settings(first.uri(),Protocol.RESPONSES,false))){
-            h.send("private old input");h.settled(1);h.fx(() -> h.draft().setText("private draft"));
+        try(var first=new Model((r,n) -> answer(Protocol.RESPONSES,true,"first"));var second=new Model((r,n) -> answer(Protocol.CHAT_COMPLETIONS,true,"second"));var h=new Harness(settings(first.uri(),Protocol.RESPONSES,false))){
+            h.send("private old input");h.settled(1);assertTrue(h.session.conversationView().orElseThrow().attempts().getFirst().historyAccepted());h.fx(() -> h.draft().setText("private draft"));
             assertTrue(h.session.save(h.service.view().revision(),settings(second.uri(),Protocol.CHAT_COMPLETIONS,false),SecretChange.replace(KEY.toCharArray())).get().succeeded());
             h.eventually(() -> h.label("agent-chat-status").getText().contains("设置已变化"));h.fx(() -> {assertTrue(h.button("agent-chat-send").isDisabled());assertEquals("private draft",h.draft().getText());});assertTrue(second.requests.isEmpty());
             h.fx(() -> h.button("agent-chat-new").fire());h.eventually(() -> !h.button("agent-chat-new").isDisabled());h.fx(() -> assertEquals("",h.draft().getText()));h.send("explicit new input");h.settled(1);String wire=new String(second.requests.getFirst(),StandardCharsets.UTF_8);assertFalse(wire.contains("private"));assertTrue(wire.contains("explicit new input"));
@@ -174,13 +188,17 @@ class AgentConversationPaneTest {
     void incompleteResultsNeverClaimAcceptedHistoryOrSuccessfulToolFact(String kind)throws Exception{
         var tools=new HostTools(Map.of(SyntheticTool.SEARCH_CATALOG,(HostTools.Tool)i -> output(i,FactStatus.NEEDS_CLARIFICATION)),Set.of());
         try(var model=new Model((r,n) -> {
-            if(kind.equals("clarification"))return tool(Protocol.RESPONSES,r,false);
-            String raw=SceneReplies.answer(Protocol.RESPONSES,false,false,"","","partial",false);
-            if(kind.equals("incomplete"))raw=raw.replace("\"status\":\"completed\"","\"status\":\"incomplete\"");
-            if(kind.equals("refused"))raw=raw.replace("\"type\":\"output_text\",\"text\":\"partial\",\"annotations\":[]","\"type\":\"refusal\",\"refusal\":\"no\"");
-            return new Reply(kind.equals("http")?"arbitrary-error-body":raw,false,kind.equals("http")?503:200,()->{});
+            if(kind.equals("clarification"))return tool(Protocol.RESPONSES,r,true);
+            String raw=SceneReplies.answer(Protocol.RESPONSES,true,false,"","","partial",false);
+            if(kind.equals("incomplete")){int at=raw.lastIndexOf("data: ");raw=raw.substring(0,at)+raw.substring(at).replace("response.completed","response.incomplete").replaceFirst("\"status\":\"completed\"","\"status\":\"incomplete\"");}
+            if(kind.equals("refused"))raw=raw.replace("response.output_text","response.refusal").replace("\"output_text\"","\"refusal\"").replace("\"text\":","\"refusal\":").replace("\"partial\"","\"no\"");
+            return new Reply(kind.equals("http")?"arbitrary-error-body":raw,true,kind.equals("http")?503:200,()->{});
         });var h=new Harness(settings(model.uri(),Protocol.RESPONSES,kind.equals("clarification")),tools,null)){
-            h.send("failed user");h.settled(1);assertFalse(h.session.conversationView().orElseThrow().attempts().getFirst().historyAccepted());
+            h.send("failed user");h.settled(1);var result=h.session.conversationView().orElseThrow().attempts().getFirst();assertFalse(result.historyAccepted());
+            if(kind.equals("incomplete"))assertEquals(Optional.of(RuntimeFailure.Code.INCOMPLETE),result.run().failure());
+            if(kind.equals("http"))assertEquals(Optional.of(RuntimeFailure.Code.SERVER),result.run().failure());
+            if(kind.equals("clarification"))assertEquals(State.NEEDS_CLARIFICATION,result.run().state());
+            if(kind.equals("refused"))assertEquals(Outcome.REFUSED,result.run().model().orElseThrow().outcome());
             h.fx(() -> {String shown=h.visible();assertTrue(shown.contains("本次未纳入后续历史"),shown);if(kind.equals("clarification")){assertTrue(shown.contains("宿主工具 · search_catalog · 等待补充"),shown);assertTrue(shown.contains("不会恢复本次工具执行"),shown);}if(kind.equals("refused"))assertTrue(shown.contains("模型拒答"),shown);assertFalse(shown.contains("arbitrary-error-body"),shown);});
         }
     }
@@ -194,8 +212,8 @@ class AgentConversationPaneTest {
     }
     @ParameterizedTest @ValueSource(strings={"light","dark"})
     void narrowAndWideThemeScenesKeepPrimaryControlsInsideViewport(String palette)throws Exception{
-        try(var model=new Model((r,n) -> answer(Protocol.RESPONSES,false,"plain <script>no execution</script>"));var h=new Harness(settings(model.uri(),Protocol.RESPONSES,false))){
-            h.send("plain input");h.settled(1);
+        try(var model=new Model((r,n) -> answer(Protocol.RESPONSES,true,"plain <script>no execution</script>"));var h=new Harness(settings(model.uri(),Protocol.RESPONSES,false))){
+            h.send("plain input");h.settled(1);assertTrue(h.session.conversationView().orElseThrow().attempts().getFirst().historyAccepted());
             h.fx(() -> {theme(h.scene,palette);h.node("agent-request-details",TitledPane.class).setExpanded(true);for(int width:new int[]{360,1100}){h.scene.getRoot().resize(width,600);h.scene.getRoot().applyCss();h.scene.getRoot().layout();for(String id:List.of("agent-chat-send","agent-chat-cancel","agent-chat-new","agent-chat-config")){var b=h.button(id);var bounds=b.localToScene(b.getBoundsInLocal());assertTrue(bounds.getMinX()>=0&&bounds.getMaxX()<=width,id+" width "+width);assertTrue(bounds.getMinY()>=0&&bounds.getMaxY()<=600,id+" vertical");}String shown=h.visible();assertTrue(shown.contains("<script>no execution</script>"),shown);assertTrue(h.scene.getRoot().lookupAll("WebView").isEmpty());}});
         }
     }

@@ -8,7 +8,7 @@
 
 所有 load/save/snapshot/key/network/await 都留在后台。session 仅发布不含 key 的最新配置 View，页面读取此内存镜像检测 revision，旧会话失效后要求用户明确新对话，不自动把旧内容换目标发送。页面每 80ms 最多消费 64 个已有有界事件并重读内存 View；异步操作最多一个未消费 completion，completion 在同一 Timeline 中处理，没有每字节 runLater。暂停/关闭时仍观察收尾。新对话只在无未结算 run 时入场，不能隐藏 UNKNOWN。
 
-按 runId/modelRound 归属 delta；runtime 同时保留每个已观察的完整模型轮 Response，页面用它替换该轮临时增量，避免快速工具续轮或 JSON 回退丢失/混合文本。此列表受 profile maxModelTurns/累计响应预算约束，沿用不可变 Response，不重建协议。工具参数 delta 仅显示“参数接收中，尚未执行”，宿主事实状态、来源/时间/敏感性/完整性独立显示；模型文字永不改变工具状态。
+按 runId/modelRound 归属 delta；runtime 同时保留每个已观察的完整模型轮 Response，页面用它替换该轮临时增量，避免快速工具续轮或非流式 JSON 回答丢失/混合文本。底部“流式回答”默认开启，每次提交绑定该选择，流式严格要求 SSE，关闭后使用 JSON；不做 Content-Type 回退。此列表受 profile maxModelTurns/累计响应预算约束，沿用不可变 Response，不重建协议。工具参数 delta 仅显示“参数接收中，尚未执行”，宿主事实状态、来源/时间/敏感性/完整性独立显示；模型文字永不改变工具状态。预算来自原始 run 的不可变 View，累计响应上限为每轮上限×允许轮数，当前会话历史另列；工具结果完整性直接出现在可见标题。请求详情位于主区滚动内容，操作栏固定在底部。
 
 页面最多 20 尝试、每尝试最多 profile 轮数；事件文本总计不超过 4MiB，草稿严格 UTF-8 64KiB，证据/历史沿用 .1 的 4MiB/profile 限额。使用有限卡片，只在变化时更新文本；查看器一次只保留一个选中请求 body 和来源详情，关闭或换会话清除。usage 每轮缺失显示未知，服务商 token 与本地估算分列，预算显示使用量/上限。失败、取消、拒答、截断、等待补充或未结算均提示 historyAccepted=false；澄清明确需新请求，不承诺恢复工具。
 
