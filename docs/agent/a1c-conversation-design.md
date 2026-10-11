@@ -1,0 +1,55 @@
+# A1c.1 会话与请求证据设计
+
+2026-10-11，基线 `4e889cfbe09246a40224585e64012ea5be9d125a`，分支 `codex/agent-a1c-conversation-20261011`。本切片只做会话、请求证据和后台共享服务桥接；FX 控件/标签留给 .2，完整工程和镜像留给 .3。没有新增依赖、真实服务或生产业务工具。
+
+## 接口与可信历史
+
+- `AgentRuntime.start(Input)` 保留独立 run 语义。新增 `openConversation(Binding, ScopeAuthority[, ConversationLimits])`，返回由该 runtime 签发的 `Conversation`，绑定配置 snapshot/revision、宿主 scope lease 和私有身份。
+- `Conversation.send(UserInput, stream)` 自动使用最后已接受前缀；显式 token 重载只接受本会话当前签发的 `Continuation`。token 构造私有，不暴露或接受任意 `History`。跨 runtime/会话、旧 token、配置或 scope 身份变动均拒绝；同标签 scope 替换仍失效。
+- 优先复用 `ProtocolCodec.historyAfter` 和现有 `Request`：完整无工具回答可生成非 awaitingModel 历史，下一用户轮追加一个新输入；工具轮和 Responses reasoning/encrypted continuation 保留原生项与配对，既不重放原用户消息，也不伪造 continue。
+- 完成响应只产生候选历史。必须 `Settlement.COMPLETE`，实际 task/client/executor 都结束、run 无 failure、最终模型 outcome 为 COMPLETED，且没有不确定/需澄清/失败工具结果，才提交当前 token。拒答、失败、取消、截断、半轮或 UNKNOWN 均不自动提交；下一次使用最后成功前缀。历史超限使该轮失败，不裁剪配对。
+- 新用户轮重新创建 Run 的调用重放集合与宿主 resultHandles 集合。历史中的工具句柄只是已观察的数据，不能授予本轮 preview/job 权限。
+
+## 有界数据与事件
+
+`ConversationLimits` 只允许收紧硬上限，便于精确边界测试。默认上限为20次已入场用户尝试、草稿64 KiB UTF-8、请求证据累计4 MiB/128条、会话内容累计4 MiB。会话内容计量包括用户输入、实际收到的响应字节和保留的工具信封；失败尝试不返还计数。已接受历史还受当前 profile.maxHistoryBytes 限制。runtime 原有各轮 request/response/rows/rowBytes/calls/turns/token/期限预算继续独立生效。
+
+草稿在实际调用传输层时才清除，且必须仍是提交时的草稿版本；编码/认证/入场前失败和用户已编辑的新稿保留。尝试保留身份、用户输入、当前/最终 View 与请求证据，最多20个。成功前缀仅保留当前可信历史；token只含身份，不含旧前缀。已结算的尝试转为有限 View/请求证据快照并释放 RunHandle，Run 释放 initial/candidate History。当前历史与最多一个未收尾候选分别受 profile 历史预算/256项约束。逻辑UTF-8预算不是精确JVM堆占用；JSON节点、元数据和数组有有限条数及固定复制开销，不为每次尝试保留整份旧前缀。历史和 JSON 节点不可变，不能通过外部数组或源集合修改证据。清空/关闭在未物理收尾时不删除所有权，必须保留结算观察；正常结算后新对话才可释放旧记录并重置本页预算。
+
+运行事件保留模型轮序号，单队列最多64项且UTF-8累计64 KiB；出队扣减字节，超限明确 EVENT_BACKPRESSURE。旧 pollEvents 接口继续可用，新带轮号接口供 .2 节流轮询。没有逐字节 UI 回调或不受控 pending runnable；.2只保留一个刷新待投递。
+
+## 实际请求证据
+
+每轮保留这次 `ProtocolCodec.encode` 的原 body 字节、协议/模型、配置 revision、轮序号、长度和内容分类位置。来源分类区分历史、新用户输入、上下文及其 Source、工具定义、控制字段与不透明原生 reasoning；分类是实际 body 的定位信息，不另造近似正文。查看器在 .2按实际字节显示，并明确不透明续接不是推理说明。
+
+状态单调为 NOT_PREPARED → PREPARED → TRANSPORT_ATTEMPTED → RESPONSE_OBSERVED：
+
+1. 编码失败保留有限的未准备记录及安全失败分类。证据容量不足时不调用传输，不用重建或截断 body 冒充实际请求。
+2. 编码成功且证据预算允许后存 PREPARED；认证失败或发送前失效仍是未发送。
+3. 在实际调用 sendAsync 的边界记 TRANSPORT_ATTEMPTED，含同步抛错情形。只表示“已调用传输层，送达未确认”，不证明服务收到全 body。
+4. ResponseInfo 回调被实际观察时记 RESPONSE_OBSERVED，包含错误 HTTP 状态；不保存任意响应头、错误 body 或异常 cause。迟到回调仅更新所属旧尝试，不改变取消/失败终态，也不发布到新会话。
+
+证据从不保存 HttpRequest、Authorization、key、系统环境或 endpoint URI。body本身是用户明确发送的数据，不能承诺自动通用脱敏；代码不把认证材料拼入 body。getter 的 byte[] 是副本，默认 toString 不回显内容。
+
+## 所有权、取消和共享 session
+
+同一 AgentRuntime 仍只有一个物理未结算 run，所有 Conversation 共用该槽位。关闭 Conversation 会拒绝新发送并请求取消；close/clear/open不会创建第二个 runtime，UNKNOWN继续占名额。新会话签发新身份，旧 token/事件不可能归入新会话。
+
+`AgentModelSession` 继续是应用共享配置 owner；增加有界后台 conversation 命令。生产构造只提供空 HostTools，显式测试构造才可注入合成工具。配置 load/save/snapshot/key、网络及等待只在后台；FX 可读取有界内存视图，不能同步触发配置 IO。
+
+配置操作队列改为有界并处理拒绝提交，拒绝时释放转移的 SecretChange。closeAsync 先关闭入场并通知，再由自有后台收尾等待已入场配置工作、停止并观察 runtime，最后关闭配置服务；不能在 run仍UNKNOWN时先关配置并宣称session CLOSED。观察者 future 的取消不取消真实收尾。回调在锁外运行；suspend/resume用于应用关闭被其他标签取消，只恢复新入场，不能复活已取消 run。取消意图与实际 interrupt/等待分开，FX不进入可能阻塞的 FutureTask 中断握手。
+
+后台打开/发送必须传入页面最后明确确认的 configuration revision 和会话身份。save/reload 排在发送前、或提交后尚未执行时发生 revision 变化，实际后台 snapshot 必须拒绝，不静默切到新配置；提交前失败不清草稿。事件在runtime入队时固定 run UUID/model-round，不能在UI出队后用最新 rounds() 回填。关闭结果保留 CLOSING/UNKNOWN 与物理 CLOSED 的区别，为 .2 的 AsyncTabCloseGuard 预留真实结算判断；其他标签否决只恢复入场。
+
+## .1 定向验收
+
+| 要求 | 计划证据 |
+| --- | --- |
+| 两协议至少两用户轮，工具后继续聊天 | 独立 loopback 捕获原生 history/call/result/reasoning，逐条用户只一次 |
+| 成功且物理结束才提交；失败/取消/截断/澄清不提交 | 有 gate 的 UNKNOWN/BUSY、完成/失败交错及旧成功前缀断言 |
+| 跨会话/revision/scope/token与旧宿主句柄拒绝 | 新身份/同标签替换/配置和key变化；新run job句柄未签发仍拒绝 |
+| body与传输状态准确且不可变 | loopback逐字节比较；缺认证零HTTP；连接失败/错误响应/发送前拒绝；数组修改不影响原件 |
+| 所有尝试/草稿/历史/证据/事件有界 | exact/over-one UTF-8及条目边界，失败不退还计量，超限零后续HTTP |
+| 关闭和后台桥接 | 拒绝提交、取消观察者、关闭/发送竞态、配置先后顺序、暂停恢复、关闭重开不能绕过UNKNOWN |
+
+使用 scripts/verification owned 入口和独占 UUID/已验证 C: 短别名，只运行本切片当前定向；执行期间冻结所有受验输入。失败先定位并保留原件。报告 `a1c-worker-report.md` 绑定真实命令/退出、当前XML、源输入/工具SHA和紧凑原件；root独立接受 .1 后才进入 .2。

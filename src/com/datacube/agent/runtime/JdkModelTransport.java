@@ -17,7 +17,7 @@ import static com.datacube.agent.runtime.RuntimeFailure.Code.*;
 
 /** One run owns this client and bounded executor. No stream is handed to unowned readers. */
 final class JdkModelTransport {
-    interface Control { void check(); void received(int bytes); void events(List<Event> events); }
+    interface Control { void check(); void received(int bytes); void events(List<Event> events);void transportAttempted();void responseObserved(); }
     private static final ProxySelector DIRECT=new ProxySelector() {
         @Override public List<Proxy> select(URI uri) { return List.of(Proxy.NO_PROXY); }
         @Override public void connectFailed(URI uri,SocketAddress address,IOException failure) { }
@@ -50,10 +50,13 @@ final class JdkModelTransport {
                 }finally{Arrays.fill(key,'\0');key=null;}
             }
             control.check();var message=builder.build();
+            control.transportAttempted();
             CompletableFuture<HttpResponse<Response>> future=client.sendAsync(message,info->{
-                control.check();var subscriber=new Body(request,control);body=subscriber;
-                try{headers(info,request);}catch(RuntimeFailure safe){subscriber.abort(safe);}
-                return subscriber;
+                callbacks.incrementAndGet();try{
+                    control.responseObserved();control.check();var subscriber=new Body(request,control);body=subscriber;
+                    try{headers(info,request);}catch(RuntimeFailure safe){subscriber.abort(safe);}
+                    return subscriber;
+                }finally{callbacks.decrementAndGet();}
             });
             pending=future;control.check();long remaining=deadline-System.nanoTime();if(remaining<=0)throw new RuntimeFailure(TIMEOUT);
             return future.get(remaining,TimeUnit.NANOSECONDS).body();
