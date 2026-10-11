@@ -1,3 +1,59 @@
+# A1b worker 分段交付
+
+2026-10-11 当前检查点：A1b.2 已完成并冻结磁盘输入，root 已报告14项独立公开 API 探针通过，等待正式验收/.3放行；没有执行 A1b.3。父冻结提交为 `deb1b169f65efdf0a5b8f9ea87dc587b876ca526`，分支仍为 `codex/agent-a1b-runtime-20261011`；本段在既有分支本地冻结提交，实际ID由提交后回执绑定，报告和payload不自引用。下方完整保留 A1b.1 历史报告。当前定向及所有工程进程结束，Gradle 已交回 root。
+
+## A1b.2 传输、运行及工具门禁
+
+[设计](a1b-runtime-design.md)已先交 root 审阅。新增 runtime 包5个生产文件、6个测试文件；另修改 AgentConfigurationService 和 StrictJson，合计13项工程文件。没有接 UI、真实模型/DB、正式 MCP，也没有生产合成业务实现。HostTools 仅执行宿主显式注入的五个固定契约工具，preview_query 仅接受宿主批准 query_id；get_job_status 还须同时授权 metadata/preview，句柄只能来自当前 run 已登记的宿主结果。模型参数、文本和历史不能授予权限。
+
+运行持有 A1a snapshot、宿主 scope 身份 lease 和独立 UUID。整轮先核全部工具/参数/范围/ID重放/调用预算，再按稳定顺序串行进入；每次实际入口和结果发送前重查。注册在实际 worker 的 try/finally 内，拒绝提交不遗留监听，注册前后重查。旧配置通知只失效所属 run，不操作新的活动 run。Source 的 revision/时间/敏感类别/完整性保留，TRUNCATED/UNKNOWN 产生 complete=false；工具事实、模型总结、provider usage 和 Estimate 分开。
+
+每个 owner 最多一个物理未结算 run，HTTP client 和固定2线程/64队列 executor 由该 run 拥有。请求、响应、历史、信封、累计行数及序列化 rows 数组字节、calls、turns、估算 token、请求及总运行 monotonic 期限分别核预算。累计 row bytes 包含各数组括号、逗号、null、Unicode UTF-8 和转义，不能每个结果重新使用整份预算。超历史预算的结果在保存 payload/句柄前拒绝，View 不保留超限输出。事件仅有界轮询队列，无用户监听回调；慢消费者明确失败。
+
+JDK HTTP 显式 DIRECT/Redirect.NEVER/正常 TLS，无默认 Authenticator/CookieHandler；Base URL 保留 API 前缀。两协议支持明确完整 JSON 和默认流式。headers/body/停流期限均覆盖；实际接收字节在复制/协议累积前核上限。401/403、429、5xx、3xx 等安全分类不收集错误 body、不回显任意头/URL/cause，无自动重试。bearer char[] 在请求头构造后立即擦除；JDK 内部 String 无法保证擦除的局限保留。当前快照缺 key/绑定错误归 AUTHENTICATION；仅 CLOSED/STALE_RUN 等实际失效归 CONFIG_CHANGED。Authentication.NONE 不解引用 key。
+
+取消经所属 FutureTask 的中断握手，避免保存 Thread 后迟到中断进入复用 worker 的下一 run。Future.cancel/isDone 都不是物理完成证据；work.run 实际返回后外层清中断、记录 taskEnded，另观察 client/executor termination。阻塞工具/未完成取消握手超过收尾期限为 UNKNOWN 且占名额，迟到结果不能覆盖取消/超时为成功。旧 run 的迟到 settled 也不能关闭新 run 的期限监视器。未经处理的宿主 Throwable 只转安全分类，所有退出路径不会永久留下 RUNNING 事实。
+
+StrictJson 新不可变树构造与访问接口保持精确整数。树构造同样核深度32、字符串262144、字段名256，不能绕过解析边界；没有打开多态、模块扫描或新增 JSON 依赖。
+
+## 本检查点验证
+
+实际当前定向：**947 tests，0 failures，0 errors，0 skipped** = 当前 A1a 780 + A1b.1 协议77 + runtime90。runtime 分为 AgentRuntimeTest57、HostToolsTest14、RuntimeLifecycleTest19；两个独立随机 numeric-loopback 模拟器使用独立出站 JSON 断言及手写 provider fixture。所有模拟器关闭并观察自有 handler/executor 或 accept thread/socket 结算。
+
+| 验证组 | 当前证据 |
+| --- | --- |
+| 两协议 × full/stream × 两独立 HTTP 实现 | 8个真实工具回路：两个正常调用顺序、用户仅一次、native calls/result 配对、metadata provenance、error/TRUNCATED 不被模型总结改写、逐轮已知/未知 usage、累计响应及独立 Estimate |
+| 整轮门禁/权限/归属 | 第二坏调用导致宿主0执行；跨轮重放、未授权上下文0HTTP、缺口径停止第二调用；host-issued preview/job，跨run句柄及历史/事实隔离，不能降敏感类别 |
+| 各预算 | request/response/history/envelope/rows/row bytes/calls/turns/tokens分别失败；行数组 UTF-8 精确及相邻边界，跨结果累计；慢消费者有界背压 |
+| HTTP异常 | 401/403/429/503/418，301/302/303/307/308第二loopback0请求；类型/压缩/UTF-8/JSON/参数/终止缺失；慢头、已收部分body及已开始stream停流超时 |
+| 生命周期与竞态 | 执行中取消/scope同标签替换/config变化/close；总run期限在HTTP已结束、工具忽略interrupt时独立触发TIMEOUT；UNKNOWN占名额直到实际结束；迟到旧配置通知不取消新run |
+| 启动/收尾所有权 | worker/timer拒绝与close提交屏障均无监听泄漏；旧settled不关新timer；取消中断投递暂停时Future已done仍UNKNOWN/BUSY，握手完成后新run无旧中断；host Error安全分类 |
+| 认证和严格树 | 当前snapshot缺SESSION key→AUTHENTICATION、0HTTP；NONE无可复制key仍成功且无Authorization；不可变访问、精确数值、树构造深度/字符串/字段名边界 |
+
+最终 tag `g11-p3-a1b2-29a2a86ce501411db845c5708f9297f5-delivery-final-targeted`，owned UUID `51720d16fecc468f9df4097d50a434d1`；outer/host/root 实际 exit 都为0，双流 EOF/长度/SHA、12份工具 source/frozen、923项工程输入 before/after/当前磁盘一致，55份 XML 重解析通过。61份当前 XML/工程双流扫描没有精确本轮受控假 key。所有捕获后代均观察退出；负例 helper 允许预期非零退出，不宣称所有后代 exit0。无外层/本阶段 owner 强制终止。详见归档中的 `checkpoint-audit-delivery.json` 与完整原件。
+
+campaign `build/a1b2-44b5fa812ea343e3b04dd18b1532ceae`，runtime parent `build/ab2-1532ceae`，runtime-proof 记录 GetShortPathNameW 实际别名及 samefile 验证；所有 Python -I -S -B。仅复用 owned c2 公共缓存，不能称为空缓存验证。依赖/锁/模块配置没有升级或放宽，每次编译仍先执行固定 Jackson 原件验证；新镜像/许可/差额复验属于 .3。
+
+923项绑定是当前磁盘输入，不是923项原Git blob一致的声明；父提交与未提交工程文件原SHA分别绑定，未重暂存/规范化历史输入。ignore 仅新增本轮精确 owned 根及 root 明确批准的独立探针目录；原 ignore 前缀字节保留。root 独立目录未读写/归档。
+
+## 保留的开发失败和后续修正
+
+debug1：Gradle 客户端无法连接本次 daemon，未到编译/无测试XML；沙箱外随后可运行，不据此单独断言唯一系统根因。原 outer/stage实际exit1及owned结算保留；外层回执辅助脚本对 tool-failure 误取 tests 又KeyError，v2改为记录无计数结果，未改正式验证工具。
+
+debug2：compileJava因 java.net 与项目 ProtocolException 重名、Jackson3 textNode弃用被 -Werror 拒绝。改明确导入和本机固定JAR核对的stringNode，未关闭严格编译。之后历史936/940/941/945/946各轮成功有各自输入；不拿旧计数冒充当前代码证据。最终并发自审集中后，agent config/protocol/runtime 开发定向192/0/0/0，再做当前947项完整定向。
+
+后续修正均保留来源：总run期限独立测试；实际task结束移到运行包装层；迟到响应保存与终态检查原子化；宿主JSON树边界；root指出当前密钥不可用误分类；旧settled关闭新timer条件；迟到Thread中断改FutureTask握手。一次apply_patch预期行不符被拒绝，未修改文件。汇总审计v1错误要求全部捕获后代exit0，v2误从scope取toolBinding；失败脚本和transcript来源说明保留，最终v5使用真实stage binding、实际观察退出及逐条SHA核对，无构建重跑来掩盖这两次审计错误。
+
+## 原件与交接
+
+[本段ZIP](evidence/agent-a1b2-26085935fb5f4e6ca7e964e583cc69c9.raw.zip)：4846654 bytes，SHA256 `4dc78db7105e34d2ead319d05f7ab05864a3e5ac5f49d84be10c0850b8ba0135`；[manifest](evidence/agent-a1b2-26085935fb5f4e6ca7e964e583cc69c9.manifest.json) SHA `e7b85d810c09ce1e726615d0c735cecbb09dde25ff223921d0f362ec9d941044`。逐条manifest记录长度/SHA，归档后重读核对；仅覆盖精确 owned raw roots/campaign归档时的源码快照、工具、失败/成功、输入和审计，不含运行时编译二进制/公共缓存，也不含root独立探针。A1b.1 ZIP/manifest/payload/冻结提交保持原件。
+
+[磁盘检查点](evidence/agent-a1b2-runtime-checkpoint.json)绑定13项当前工程文件、设计/报告/ignore及本段ZIP/manifest；不自引用，精确原Git blob由本地冻结提交及提交后回执绑定。root可从campaign/handoff.json取得精确scope/编译产物/源输入身份，使用同一编译产物运行独立公开API探针。root已报告14项独立公开API probe实际exit0、Job自然为空，8个原始进程/923输入/91个agent class/3JAR前后核对通过；worker只引用root协调消息，未读取root原件。root新增精确根 `docs/superpowers/verification/evidence/g11-p3-a1b-root-78712244cc554c0e9d675f70be6967b4-runtime` 仅按明确授权追加ignore。Gradle已交回；root接受 .2 后才执行 .3 当前定向/clean全量/强制buildSrc/最终image/linked全链，不能以本段替代。
+
+人工桌面、真实模型兼容性/账单、真库、正式MCP、安装发布均未验；此前PgDump单次5秒超时根因仍未知。本轮无新Codex聊天/子代理/自动跟进、无fetch/push/tag/PR/合main/发布/安装/全局网络设置/对外消息发送，不访问禁区或真实用户配置/凭据/业务文件。
+
+---
+
 # A1b.1 协议冻结交付
 
 2026-10-11，worker。起点 `f9ac29796cf3d42fc66cbfea397475426211e280`，分支 `codex/agent-a1b-runtime-20261011`。完成 A1b.1 纯协议和固定 JSON 依赖的最小打包验证；A1b.2 传输/取消/宿主工具门禁尚未实现。本段不是完整 Agent 产品。所有本轮工程进程已结束，完成本地冻结提交后交回 Gradle，由 root 审核再决定进入 .2。

@@ -1,0 +1,116 @@
+package com.datacube.agent.runtime;
+
+import com.datacube.agent.config.AgentSettings.*;
+import com.datacube.agent.protocol.ProtocolData.*;
+import com.datacube.agent.protocol.StrictJson;
+import com.datacube.agent.protocol.StrictJson.Value;
+import java.nio.charset.StandardCharsets;
+import java.util.*;
+import java.util.function.BooleanSupplier;
+import static com.datacube.agent.runtime.RuntimeData.*;
+import static com.datacube.agent.runtime.RuntimeFailure.Code.*;
+
+/** Explicit host implementations only. Fixed contracts are not a general JSON Schema engine. */
+public final class HostTools {
+    @FunctionalInterface public interface Tool { ToolOutput execute(Invocation invocation) throws Exception; }
+    public static final class Invocation {
+        private final UUID runId; private final long revision; private final Binding binding;
+        private final ToolCall call; private final Object lease; private final Runnable check;
+        private final BooleanSupplier cancelled;
+        Invocation(UUID id,long revision,Binding binding,ToolCall call,Object lease,Runnable check,BooleanSupplier cancelled) {
+            runId=id;this.revision=revision;this.binding=binding;this.call=call;this.lease=lease;this.check=check;this.cancelled=cancelled;
+        }
+        public UUID runId() { return runId; }
+        public long configurationRevision() { return revision; }
+        public Binding binding() { return binding; }
+        public ToolCall call() { return call; }
+        public boolean cancelled() { return cancelled.getAsBoolean(); }
+        public void checkCurrent() { check.run(); }
+        boolean belongs(Object expected) { return lease==expected; }
+        @Override public String toString() { return "AgentToolInvocation[host-lease]"; }
+    }
+    private final Map<SyntheticTool,Tool> tools; private final Set<String> previewIds;
+    public HostTools(Map<SyntheticTool,Tool> tools,Set<String> approvedPreviewQueryIds) {
+        if (tools==null || approvedPreviewQueryIds==null || tools.size()>5 || approvedPreviewQueryIds.size()>32) throw new RuntimeFailure(ARGUMENTS);
+        this.tools=Map.copyOf(tools);this.previewIds=Set.copyOf(approvedPreviewQueryIds);
+        for(String id:previewIds) if(id==null || !id.matches("[A-Za-z0-9_-]{1,64}")) throw new RuntimeFailure(ARGUMENTS);
+    }
+    static String name(SyntheticTool tool) { return tool.name().toLowerCase(Locale.ROOT); }
+    static Sensitivity sensitivity(SyntheticTool tool) { return tool==SyntheticTool.PREVIEW_QUERY||tool==SyntheticTool.GET_JOB_STATUS?Sensitivity.PREVIEW:Sensitivity.METADATA; }
+    static void source(Source source,Binding binding,AgentProfile profile) {
+        if(!source.scope().equals(binding.scope()) || !source.revision().equals(binding.revision())) throw new RuntimeFailure(SOURCE);
+        if(source.sensitivity()==Sensitivity.METADATA && !profile.sendMetadata() || source.sensitivity()==Sensitivity.PREVIEW && !profile.sendPreview()) throw new RuntimeFailure(AUTHORIZATION);
+    }
+    private boolean allowed(SyntheticTool tool,AgentProfile profile) {
+        return tools.containsKey(tool) && profile.tools().contains(tool)
+                && (tool==SyntheticTool.PREVIEW_QUERY?profile.sendPreview()&&!previewIds.isEmpty():tool==SyntheticTool.GET_JOB_STATUS?profile.sendMetadata()&&profile.sendPreview():profile.sendMetadata());
+    }
+    List<ToolDefinition> definitions(AgentProfile profile,Binding binding) {
+        var result=new ArrayList<ToolDefinition>();
+        for(var tool:SyntheticTool.values()) if(allowed(tool,profile)) result.add(new ToolDefinition(name(tool),"Explicit host read tool",schema(tool,binding)));
+        return List.copyOf(result);
+    }
+    private Value schema(SyntheticTool tool,Binding binding) {
+        String field=field(tool);var properties=new LinkedHashMap<String,Value>();
+        properties.put("scope",StrictJson.object(Map.of("type",StrictJson.text("string"),"const",StrictJson.text(binding.scope()))));
+        properties.put("revision",StrictJson.object(Map.of("type",StrictJson.text("string"),"const",StrictJson.text(binding.revision()))));
+        String type=tool==SyntheticTool.DESCRIBE_OBJECTS?"array":"string";
+        var main=new LinkedHashMap<String,Value>();main.put("type",StrictJson.text(type));
+        if(tool==SyntheticTool.DESCRIBE_OBJECTS)main.put("items",StrictJson.object(Map.of("type",StrictJson.text("string"))));
+        if(tool==SyntheticTool.PREVIEW_QUERY)main.put("enum",StrictJson.array(previewIds.stream().sorted().map(StrictJson::text).toList()));
+        properties.put(field,StrictJson.object(main));
+        if(tool==SyntheticTool.SEARCH_CATALOG)properties.put("limit",StrictJson.parse("{\"type\":\"integer\",\"minimum\":1,\"maximum\":200}".getBytes(StandardCharsets.UTF_8),256));
+        var schema=new LinkedHashMap<String,Value>();schema.put("type",StrictJson.text("object"));schema.put("additionalProperties",StrictJson.parse("false".getBytes(StandardCharsets.UTF_8),8));
+        schema.put("required",StrictJson.array(List.of(StrictJson.text("scope"),StrictJson.text("revision"),StrictJson.text(field))));schema.put("properties",StrictJson.object(properties));return StrictJson.object(schema);
+    }
+    private static String field(SyntheticTool tool) {
+        return switch(tool) { case SEARCH_CATALOG->"query";case DESCRIBE_OBJECTS->"object_ids";case GET_METRIC_DEFINITION->"metric";case PREVIEW_QUERY->"query_id";case GET_JOB_STATUS->"job_id"; };
+    }
+    SyntheticTool validate(ToolCall call,AgentProfile profile,Binding binding,Set<String> issuedHandles) {
+        SyntheticTool tool=Arrays.stream(SyntheticTool.values()).filter(t->name(t).equals(call.name())).findFirst().orElseThrow(()->new RuntimeFailure(AUTHORIZATION));
+        if(!allowed(tool,profile))throw new RuntimeFailure(AUTHORIZATION);
+        Value args=call.arguments();String field=field(tool);var allowed=new HashSet<>(List.of("scope","revision",field));if(tool==SyntheticTool.SEARCH_CATALOG)allowed.add("limit");
+        try {
+            if(!allowed.containsAll(args.fieldNames()) || args.fieldNames().size()<3)throw new RuntimeFailure(ARGUMENTS);
+            if(!args.field("scope").orElseThrow().string().equals(binding.scope()) || !args.field("revision").orElseThrow().string().equals(binding.revision()))throw new RuntimeFailure(SOURCE);
+            Value value=args.field(field).orElseThrow();
+            if(tool==SyntheticTool.DESCRIBE_OBJECTS) {
+                if(!value.isArray() || value.size()<1 || value.size()>20)throw new RuntimeFailure(ARGUMENTS);
+                var unique=new HashSet<String>();for(int i=0;i<value.size();i++){String id=text(value.at(i),128);if(!unique.add(id))throw new RuntimeFailure(ARGUMENTS);}
+            }else {
+                String text=text(value,tool==SyntheticTool.SEARCH_CATALOG?256:tool==SyntheticTool.PREVIEW_QUERY?64:128);
+                if(tool==SyntheticTool.PREVIEW_QUERY && !previewIds.contains(text))throw new RuntimeFailure(AUTHORIZATION);
+                if(tool==SyntheticTool.GET_JOB_STATUS && !issuedHandles.contains(text))throw new RuntimeFailure(AUTHORIZATION);
+            }
+            if(args.field("limit").isPresent()) {
+                var limit=args.field("limit").orElseThrow().integer();if(limit.signum()<1 || limit.compareTo(java.math.BigInteger.valueOf(profile.budget().maxRows()))>0)throw new RuntimeFailure(ARGUMENTS);
+            }
+            call.arguments().utf8(Math.min(16384,profile.budget().maxRequestBytes()));return tool;
+        }catch(RuntimeFailure safe){throw safe;}catch(RuntimeException invalid){throw new RuntimeFailure(ARGUMENTS);}
+    }
+    private static String text(Value value,int max) { String text=value.string();if(text.isBlank() || text.length()>max || text.codePoints().anyMatch(Character::isISOControl))throw new RuntimeFailure(ARGUMENTS);return text; }
+    ToolOutput execute(SyntheticTool tool,Invocation invocation,Object lease) throws Exception {
+        if(!invocation.belongs(lease))throw new RuntimeFailure(AUTHORIZATION);invocation.checkCurrent();return tools.get(tool).execute(invocation);
+    }
+    record Prepared(Value value,int rowBytes,int envelopeBytes) {}
+    static Prepared result(ToolOutput output,Binding binding,AgentProfile profile,SyntheticTool tool,int remainingRows,int remainingRowBytes) {
+        source(output.source(),binding,profile);if(output.source().sensitivity()!=sensitivity(tool))throw new RuntimeFailure(SOURCE);
+        var budget=profile.budget();if(output.rows().size()>remainingRows)throw new RuntimeFailure(ROW_LIMIT);
+        long bytes;try{bytes=output.payload().utf8(budget.maxResponseBytes()).length;}catch(RuntimeException invalid){throw new RuntimeFailure(ENVELOPE_LIMIT);}
+        int rowBytes=2;if(rowBytes>remainingRowBytes)throw new RuntimeFailure(ROW_LIMIT);
+        for(var row:output.rows()) {
+            int length;try{length=row.utf8(budget.maxRowBytes()).length;}catch(RuntimeException invalid){throw new RuntimeFailure(ROW_LIMIT);}
+            int extra=length+(rowBytes==2?0:1);if(extra>remainingRowBytes-rowBytes)throw new RuntimeFailure(ROW_LIMIT);rowBytes+=extra;
+            bytes+=length;if(bytes>budget.maxResponseBytes())throw new RuntimeFailure(ENVELOPE_LIMIT);
+        }
+        if(!output.resultHandles().isEmpty() && tool!=SyntheticTool.PREVIEW_QUERY && tool!=SyntheticTool.GET_JOB_STATUS)throw new RuntimeFailure(SOURCE);
+        var fact=new LinkedHashMap<String,Value>();fact.put("status",StrictJson.text(output.status().name()));fact.put("complete",StrictJson.parse((output.source().completeness()==Completeness.COMPLETE?"true":"false").getBytes(StandardCharsets.UTF_8),8));fact.put("payload",output.payload());fact.put("rows",StrictJson.array(output.rows()));fact.put("handles",StrictJson.array(output.resultHandles().stream().sorted().map(StrictJson::text).toList()));
+        var value=StrictJson.object(fact);var source=output.source();var provenance=new LinkedHashMap<String,Value>();
+        provenance.put("scope",StrictJson.text(source.scope()));provenance.put("revision",StrictJson.text(source.revision()));provenance.put("observedAt",StrictJson.text(source.observedAt().toString()));
+        provenance.put("sensitivity",StrictJson.text(source.sensitivity().name()));provenance.put("completeness",StrictJson.text(source.completeness().name()));
+        var envelope=new LinkedHashMap<String,Value>();envelope.put("source",StrictJson.object(provenance));envelope.put("fact",value);
+        int envelopeBytes;try{envelopeBytes=StrictJson.object(envelope).utf8(budget.maxResponseBytes()).length;}catch(RuntimeException invalid){throw new RuntimeFailure(ENVELOPE_LIMIT);}
+        return new Prepared(value,rowBytes,envelopeBytes);
+    }
+    @Override public String toString() { return "AgentHostTools[explicit]"; }
+}
