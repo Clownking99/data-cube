@@ -404,3 +404,5 @@ targeted实际401/0/0/0，owned d338b135880b43059f6da441c70955db；root独立核
 root封存1670原件，docs/agent/evidence/agent-a1c-main-c1936c8e7ee94b81a723361800e98407.raw.zip为3927901 bytes、SHA a0046873bf06b99c0d6a0c2aa75f5b1521a7271ac17d4b19732cde41a796e695；逐条manifest SHA595cfac7960083c4d2fc8350d73cdbb6ea3c360828aacd261e80cab18e822809。独立重读全部ZIP与原件一致，包含root两次失败及成功scope，旧原件不覆盖。报告见2026-10-11-agent-a1c-main.md，对话说明见docs/agent/conversation.md。后续提交仅文档/证据/精确ignore，最终审计验证929工程字节不变、main干净。
 
 本轮目标A1c本地交付完成。没有新增依赖或生产数据库工具；真实模型/账单、人工原生桌面、DB/MCP、代理及安装签名发布仍未验，PgDump原生pipe/新生后代局限继续保留。下一步候选A2为Oracle/PostgreSQL只读工具与上下文，本轮不启动。开发线程已停，root全部验证进程自然结束；不push/fetch/tag/PR/发布，不新建线程/自动跟进。
+
+收尾4d9ac029已核929工程输入不变、排除禁区后main干净。发现写ignore时统一换行使历史规则出现无意义差异，随后保留f98c850e中整个旧文件原字节，仅追加14个本轮确切根及注释；旧规则内容不改。此补正仅ignore与本说明，再次使用final-delivery-audit-v2记录最终文档提交、工程字节与干净状态。原审计和冻结1670归档保持不变。
