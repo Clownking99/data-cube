@@ -28,10 +28,10 @@ Oracle 仅查询 ALL_OBJECTS 的 OBJECT_NAME/OBJECT_TYPE，PG 仅查询 informat
 
 阻塞 open 的迟到连接仍由原调用者关闭。execute/read/cancel/close 未物理返回时保持 BUSY，取消时显示 UNKNOWN。finally 等待 watcher 和 cancel helper 实际退出后才清除作业位。最后发布复核自身单调时钟 deadline、外部取消和授权；收尾期间超时也不返回旧事实。
 
-Connection.close 抛 SQLException 且 isClosed 无法证实释放时保留 owner 和 UNKNOWN/BUSY。宿主可显式 retryCleanup 发出一次仅清理重试意图，由同一个 owner 再试 close；不重试查询、不新增线程。失败仍占位，物理关闭确认后才结算。这里没有 native JDBC 强制停止保证；永久阻塞需后续进程隔离设计。
+Connection.close 抛 SQLException 或 RuntimeException 且 isClosed 无法证实释放时保留 owner 和 UNKNOWN/BUSY。宿主可显式 retryCleanup 发出一次仅清理重试意图，由同一个 owner 再试 close；不重试查询、不新增线程。失败仍占位，物理关闭确认后才结算。这里没有 native JDBC 强制停止保证；永久阻塞需后续进程隔离设计。
 
 所有对外失败为固定安全 Failure 或既有 RuntimeFailure，去除 cause/suppressed/driver 消息。SQL timeout 与撤权不转为空目录成功。原始凭据仅留在既有 ConnectionManager 专用连接路径，目录 service 没有配置或凭据 accessor。
 
 ## 验证范围
 
-新增用例只用合成 ConnConfig、mock JDBC 和数字 loopback 模型；屏障控制关键窗口，断言资源/HTTP 计数、预算、错误与物理结束。相邻定向覆盖 ConnectionManager、名称 SPI、SqlExecutionControl、Agent config/protocol/runtime 和有关导出/页面兼容性。完整冻结、image/linked 与 main 集成等待 root 源码/原件接受；真实数据库、真实模型、native 阻塞强停、人工桌面及发布均未验。
+新增用例只用合成 ConnConfig、mock JDBC 和数字 loopback 模型；屏障控制关键窗口，断言资源/HTTP 计数、预算、错误与物理结束。相邻定向覆盖 ConnectionManager、名称 SPI、SqlExecutionControl、Agent config/protocol/runtime 和有关导出/页面兼容性。完整冻结、image/linked、root独立镜像探针及main新隔离复验已完成，见[本地验收](../superpowers/verification/2026-10-11-agent-a21-main.md)。真实数据库、真实模型、native阻塞强停、人工桌面及发布均未验。

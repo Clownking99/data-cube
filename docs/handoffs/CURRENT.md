@@ -4,7 +4,9 @@
 
 ## 当前推进 Agent A2 数据库与上下文
 
-维护者在 A1c 交付后再次要求“继续推进”。root 从干净 main `fbe273d87f07b606649b92472455071e39ab635a` 启动[A2 分片计划](../superpowers/plans/2026-10-11-agent-a2-context.md)，先由同一 sol 线程实施[A2.1 精确授权与有界目录](../superpowers/plans/2026-10-11-agent-a2-1-task.md)。已核源码发现 ExportTarget 不涵盖断开撤权，先补 Agent 独立授权生命周期并提供单 Schema 表/视图名称检索。详细结构、查询预览、正式 MCP 与页面接入随后逐片审查。本检查点没有 A2 测试通过结果，也没有真实服务访问或发布。
+A2.1 精确授权与有界目录已完成本地交付，受验main `e775a9c2550dc9e6648bc84233f11323c01035c9`。同一sol线程实现，root独立源码/原件审核及镜像探针接受后合并；main新隔离定向515通过、clean全量5115通过/3live跳过、强制buildSrc8通过、jpackageImage/linked及独立13场景实际镜像目录探针均通过，934工程输入保持。详见[A2.1 main验收](../superpowers/verification/2026-10-11-agent-a21-main.md)及[协调账本](../superpowers/verification/2026-10-10-agent-coordination.md)。
+
+本片提供单个精确Schema下的Oracle/PG表/视图名称检索、独立授权失效和专用资源收尾；生产对话数据库工具仍为空。下一片按[A2分片计划](../superpowers/plans/2026-10-11-agent-a2-context.md)推进A2.2列/约束/结构化关系与上下文。A2整体、查询预览、正式MCP/授权页面及报表导出尚未完成；未访问真实服务，未推送/tag/发布。worker及本轮验证进程已停。
 
 ## 最近交付 Agent A1c 对话页面
 
@@ -20,7 +22,7 @@ A1a 服务/UI 及 main 验收中发现的 scratch 归属修复已集成，受验
 
 维护者再次要求“持续推进”后，[A1c对话页面](../superpowers/plans/2026-10-11-agent-a1c-task.md)已完成同一sol线程开发、root独立审核、本地main集成与新环境完整复验。受验main为`f98c850e90b55c81c9ff246253ad882846c37990`，worker最终工程55ca3755、交付b2c28f0b。main新定向401通过、clean全量5034通过/3live跳过、强制buildSrc8通过、jpackageImage/linked及独立8场景镜像控件全部通过；929输入、183镜像文件和9份许可核对，1670条main原件归档。见[main验收报告](../superpowers/verification/2026-10-11-agent-a1c-main.md)及[对话使用说明](../agent/conversation.md)。
 
-A1三个实现切片已本地交付：工具菜单可打开单个对话标签，两协议完整/流式续聊、实际请求查看、配置变化隔离和取消/关闭物理收尾。SQL队列旧busy竞态已确定性复现并修复；PgDump只修正夹具的目标child身份前提，未知pipe holder及原子捕获新生后代仍不作已解决声明。旧失败全部保留，人工原生桌面、真实厂商/账单、DB/MCP、安装签名发布仍待验。下一阶段为A2 Oracle/PostgreSQL只读工具和上下文；本轮止于A1c，不自动启动A2，不推送/tag，开发与验证进程已结束。
+A1三个实现切片已本地交付：工具菜单可打开单个对话标签，两协议完整/流式续聊、实际请求查看、配置变化隔离和取消/关闭物理收尾。SQL队列旧busy竞态已确定性复现并修复；PgDump只修正夹具的目标child身份前提，未知pipe holder及原子捕获新生后代仍不作已解决声明。旧失败全部保留，人工原生桌面、真实厂商/账单、DB/MCP、安装签名发布仍待验。下一阶段为A2 Oracle/PostgreSQL只读工具和上下文；该次交付止于A1c；后续A2进度见本页顶部。未推送/tag。
 
 ## 当前发布修复（本地通过，远端发布待回执）
 

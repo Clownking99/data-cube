@@ -444,3 +444,16 @@ root用独立合成JDBC及真实Oracle/PG MetadataReader，对实际image执行1
 worker归档1599项、3450003 bytes、SHA bce03c3d09fe4c4fb9f412e0892b3afbdd0428f2f8cd5897646964f7955970c7，root逐条同原件核对。首编译失败10实际进程结算已独立核，测试未执行。worker collector的两次失败及附加诊断只有聊天工具输出和明确转录，没有当时冻结助手/四流；报告明确保留此证据局限。root归档审计初版错误期待英文javac诊断而拒绝，保留脚本与失败记录；v2使用原件实际中文诊断和10错误数量，其他逐字节/进程检查不变，通过worker-archive-audit-v2.json。
 
 worker已停并交还Gradle与镜像使用权。root准备build/a21-main-8e311b6dfee34bdf8a347e6f10236b0f，仅新建UUID隔离环境与17个筛选器，尚未在main启动Gradle。接下来本地合并精确交付，再冻结合并后main真实输入，完整定向/full/buildSrc/image/linked和独立13场景新镜像复验。当前接受仅A2.1开发交付；A2整体、main复验、MCP/授权UI、结构语义/查询预览均未完成，不访问真服务、不推送/tag。
+
+## C33 A2.1 main 新隔离复验
+
+本地合并e775a9c2550dc9e6648bc84233f11323c01035c9，父main检查点ae76e092与worker交付d07128f8，无冲突。campaign build/a21-main-8e311b6dfee34bdf8a347e6f10236b0f，证据前缀g11-p3-agent-a21-main-882ba00ff4c34b129838a37d44da2373。各阶段新建隔离home/temp/build，C:父目录短别名DA655E~1已samefile核验，明确复用既有owned公共依赖cache，不宣称空缓存。
+
+定向owned9e496284963b4f16b9832adb774db62b实际515/0/0/0，root独立重数XML、934输入、12工具、10进程四流和自然Job结算通过。main-source-binding-audit.json绑定12个Java差异到受验main提交，其中11个checkout为CRLF/Git为LF，仅行尾表示不同并记录双方SHA；本轮按main实际字节运行，没有借用worker结果。clean full已经启动，buildSrc/image/linked和main独立镜像尚未完成；工程冻结保持，不扩大结论。
+
+
+随后main完整链自然结束：full5118/0/0/3（5115通过）、buildSrc8/0/0/0，image及linked分别10/17真实进程；main-all-stages-audit.json再次核五阶段934实际输入、12工具与原始XML/四流。root以相同冻结助手在main新image执行13场景首轮通过，scope g11-p3-a21-root-81fb7880f4ad49bba464a3a907a0d5ba-catalog/1a400dfb52fc4590a264a7fb97ab039f，5进程exit0/Job自然为空，183文件前后同打包inventory、9许可同实际JAR。所有main验证首轮通过，worker旧结果未充当main新证据。
+
+封存1349条原件，docs/agent/evidence/agent-a21-main-882ba00ff4c34b129838a37d44da2373.raw.zip为2854911bytes，SHA 1942403f1c30a0302fd7592a35db180af9c452b8beec452e6744528042634afa。main-archive-audit.json逐条ZIP同原件；源助手、失败/拒绝说明及独立审计同存。收尾仅文档/证据和保留原字节前缀的精确ignore追加，最终再核工程934输入未变及main干净。A2.1本地交付，A2整体、正式MCP/授权页面/列结构/查询预览尚未完成；真实模型/数据库/桌面/签名发布未验。worker与本轮验证停止，不推送/tag、不创建新线程或自动化。
+
+文档diff检查发现CURRENT历史为混合行尾，生成脚本统一写CRLF造成整页格式差异；从受验main原blob只替换当前段落与一处历史时态，保留其余原字节。修正记录current-representation-repair.json及生成前文件另存campaign，冻结1349归档不改写；工程/测试字节不变，diff检查随后通过。最终只提交本轮准确文档与证据。
