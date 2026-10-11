@@ -259,4 +259,13 @@ class AgentCatalogServiceTest {
             assertEquals(0,g.retainedObjects());assertEquals(0,f.executes.get());assertTrue(f.owners.getFirst().closed);
         }
     }
+    @ParameterizedTest @EnumSource(value=DbType.class,names={"ORACLE","POSTGRESQL"})
+    void viewKindsAndLiteralWildcardsStayInsideExactSchema(DbType type) {
+        var f=new CatalogJdbcFixture(type);f.kind="VIEW";var identities=List.of("object%","object_","object.plus");f.name=identities::get;
+        try(var service=new AgentCatalogService(f.manager)) {
+            var g=service.authorize("catalog","Exact%_Schema",ALLOW,LIMITS);var output=g.search("%",200);
+            assertEquals(List.of("object%"),names(output));assertEquals("VIEW",output.rows().getFirst().field("kind").orElseThrow().string());
+            assertEquals("Exact%_Schema",f.boundSchema);assertFalse(f.sql.contains("Exact%_Schema"));assertEquals(3,g.retainedObjects());assertEquals(1,f.executes.get());
+        }
+    }
 }
