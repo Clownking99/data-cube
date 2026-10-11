@@ -1,8 +1,8 @@
 # DataCube Agent 产品路线
 
-状态：维护者已认可方案并授权推进。A0、A1a、A1b 已完成本地交付，A1c 对话界面尚未启动；后续按本路线分阶段审查，常规技术决定由协调线程记录。首次范围是 Oracle/PostgreSQL 的只读报表闭环，随后补齐多模型和受控增删改。
+状态：维护者已认可方案并授权推进。A0及A1a/A1b/A1c三个实现切片已完成本地交付；A2数据库与上下文尚未启动，真实模型/桌面等外部验收仍待完成。后续按本路线分阶段审查，常规技术决定由协调线程记录。首次产品目标是Oracle/PostgreSQL只读报表闭环，随后补齐多模型和受控增删改。
 
-2026-10-11 检查点：A0 已完成[离线技术验收](../verification/2026-10-10-agent-a0-main.md)。[A1](2026-10-10-agent-a1-runtime.md)的 A1a 配置/密钥及界面已完成本地集成与[main 独立验收](../verification/2026-10-11-agent-a1a-main.md)，受验提交 `6c05eb03`。main 验收暴露的 scratch 所有权问题已[局部修正](2026-10-11-agent-a1a-acceptance-fix.md)，C/D 确定性回归及新完整工程/镜像/配置探针通过；3 live 跳过和历史失败保持单列。A1b随后完成分段开发与独立审查，本地合main `18bd5cc6`，新环境完整复验已通过，见[A1b main验收](../verification/2026-10-11-agent-a1b-main.md)及[协调账本](../verification/2026-10-10-agent-coordination.md)。A1c对话页、正式MCP/数据库工具及报表闭环未启动，真实厂商兼容性仍待验。
+2026-10-11 检查点：A0完成[离线技术验收](../verification/2026-10-10-agent-a0-main.md)，A1a受验main为6c05eb03、A1b为18bd5cc6。A1c受验main为f98c850e，新环境定向401通过、全量5034通过/3live跳过、buildSrc8通过、image/linked及独立8场景镜像控件通过，详见[A1c main验收](../verification/2026-10-11-agent-a1c-main.md)及[协调账本](../verification/2026-10-10-agent-coordination.md)。SQL队列竞态已修复；PgDump夹具身份修正不代表所有原生pipe收尾问题已解决。正式MCP/数据库工具与报表闭环未启动，真实厂商兼容性仍待验。
 
 ## 目标与边界
 

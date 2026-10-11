@@ -2,7 +2,7 @@
 
 状态：维护者已要求继续，A1 进入实施。下发前 main 为 `17a4a7021047a6ce0c0854f2681d747c80f6b386`，排除禁区后的工作区干净；A0 结论不变。先执行 [A1a 配置与密钥任务](2026-10-10-agent-a1a-task.md)，以服务基础、配置界面两个切片顺序审查。范围来自已认可的 [Agent 路线](2026-10-10-agent-roadmap.md)，不是新增数据库或写能力授权。
 
-2026-10-11：A1a 已完成本地集成与 [main 独立验收](../verification/2026-10-11-agent-a1a-main.md)，受验 `6c05eb03`。维护者随后要求“持续推进”，开始 [A1b 协议与运行任务](2026-10-11-agent-a1b-task.md)，正式 JSON/HTTP 决定见[依赖说明](../../agent/a1b-dependencies.md)。A1b现已本地合入main `18bd5cc6`，并完成[新main独立验收](../verification/2026-10-11-agent-a1b-main.md)。下文“交付结果”描述整个A1目标；模型协议和运行服务已交付，对话界面A1c尚未启动。
+2026-10-11：A1a 已完成本地集成与 [main 独立验收](../verification/2026-10-11-agent-a1a-main.md)，受验 `6c05eb03`。维护者随后要求“持续推进”，开始 [A1b 协议与运行任务](2026-10-11-agent-a1b-task.md)，正式 JSON/HTTP 决定见[依赖说明](../../agent/a1b-dependencies.md)。A1b现已本地合入main `18bd5cc6`，并完成[新main独立验收](../verification/2026-10-11-agent-a1b-main.md)。A1c现已本地合入main f98c850e并完成[新main验收](../verification/2026-10-11-agent-a1c-main.md)：定向401、全量5034通过/3live跳过、buildSrc8、image/linked及8场景独立镜像控件通过。A1三个实现切片本地交付完成；真实模型/账单、人工桌面和数据库/MCP仍未验，A2未启动。
 
 ## 交付结果
 

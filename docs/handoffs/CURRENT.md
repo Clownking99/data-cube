@@ -2,19 +2,21 @@
 
 更新：2026-10-11（Asia/Shanghai）。此页是后续会话的首个入口；历史交接中的“当前/最新”均按各自日期理解。
 
-## 当前工作 Agent A1c 对话页面
+## 当前交付 Agent A1c 对话页面
 
 维护者已认可并授权推进 Agent 产品路线。先执行[Agent A0 契约与离线技术验证](../superpowers/plans/2026-10-10-agent-a0-task.md)：Oracle/PostgreSQL 只读报表方向、模型适配/MCP/上下文契约、合成工具链和打包实验。完整阶段与估算见[路线图](../superpowers/plans/2026-10-10-agent-roadmap.md)，实际进度见[协调账本](../superpowers/verification/2026-10-10-agent-coordination.md)。root 规划验收，复用既有 GPT-6.1-sol 开发线程；当前不访问真实模型、真库或原有配置，不推送/tag/发布。
 
 A0 已本地集成 `e56c2b9679ab251941bae7a3f6e0465041183458`。root 新隔离 17 项实验测试零失败/跳过，独立与生产副本镜像通信通过；另按 primary main 的实际字节新建环境重打包/运行通过。正式工程源码与构建未变。本轮通过的是派生 SDK 离线可行性实验，真实模型/数据库/桌面、R12 和正式产品 Agent 功能仍未验。[验收报告](../superpowers/verification/2026-10-10-agent-a0-main.md)保留失败与紧凑原件。
 
-维护者继续授权后，从 main `17a4a7021047a6ce0c0854f2681d747c80f6b386` 接续 [A1](../superpowers/plans/2026-10-10-agent-a1-runtime.md)，按 [A1a 任务](../superpowers/plans/2026-10-10-agent-a1a-task.md)完成模型配置、会话/系统保护密钥、失效快照及配置界面。此切片无新依赖、无联网调用、无数据库工具；A1 整体的实际模型调用与对话尚未交付。
+维护者继续授权后，从 main `17a4a7021047a6ce0c0854f2681d747c80f6b386` 接续 [A1](../superpowers/plans/2026-10-10-agent-a1-runtime.md)，按 [A1a 任务](../superpowers/plans/2026-10-10-agent-a1a-task.md)完成模型配置、会话/系统保护密钥、失效快照及配置界面。A1a切片当时无新依赖、无联网调用、无数据库工具；后续模型运行及对话交付见下文A1b/A1c。
 
 A1a 服务/UI 及 main 验收中发现的 scratch 归属修复已集成，受验 main 为 `6c05eb0342777903a702dda2d4a5259360553174`。root 新 UUID 环境 D: 清理 40 项、C: A1a/导出 231 项、full 4795 通过/3 live 跳过、buildSrc 8 项、jpackageImage/linked/独立配置探针全部通过；183 文件镜像前后相同，2148 条 main 原件已归档。此前缺依赖、长路径、旧 full 4 失败、探针封装和审计纠正记录均保留，不能用后续通过替代。见[main 验收报告](../superpowers/verification/2026-10-11-agent-a1a-main.md)及[配置说明](../agent/model-configuration.md)。A1a 交付时已停止该轮开发/验收，未推送、打 tag；随后启动的 A1b 结果见下段。旧单次 PgDump 收尾超时、长路径限制、原生桌面/真实模型/数据库仍待验。
 
-维护者随后要求“持续推进”，root 从干净 main `2fb1395a` 启动 [A1b](../superpowers/plans/2026-10-11-agent-a1b-task.md)。协议、JDK HTTP、串行工具门禁、上下文来源、预算和取消已完成开发及独立审查，本地合 main 为 `18bd5cc6`。开发侧当前定向947项零失败/跳过、full4962通过/3 live跳过、buildSrc8项、image/linked及8场景镜像工具循环通过；root独立21组56次协议与14项运行时探针通过。root已在新UUID环境完成main复验：定向947项、full4962通过/3 live跳过、buildSrc8项、image/linked与独立14项镜像探针通过，九份许可和183文件镜像身份核对一致。1686条main原件已归档，包含README变动被输入校验拒绝的首轮；[main验收报告](../superpowers/verification/2026-10-11-agent-a1b-main.md)记录实际证据与未验项。A1b本地交付完成，开发与验收进程停止。A1a/A1b切片不等于A1整体完成；A1c对话UI、正式MCP与数据库接入未启动，不访问真实服务，不推送/tag/发布。
+维护者随后要求“持续推进”，root 从干净 main `2fb1395a` 启动 [A1b](../superpowers/plans/2026-10-11-agent-a1b-task.md)。协议、JDK HTTP、串行工具门禁、上下文来源、预算和取消已完成开发及独立审查，本地合 main 为 `18bd5cc6`。开发侧当前定向947项零失败/跳过、full4962通过/3 live跳过、buildSrc8项、image/linked及8场景镜像工具循环通过；root独立21组56次协议与14项运行时探针通过。root已在新UUID环境完成main复验：定向947项、full4962通过/3 live跳过、buildSrc8项、image/linked与独立14项镜像探针通过，九份许可和183文件镜像身份核对一致。1686条main原件已归档，包含README变动被输入校验拒绝的首轮；[main验收报告](../superpowers/verification/2026-10-11-agent-a1b-main.md)记录实际证据与未验项。A1b本地交付完成，开发与验收进程停止。A1b交付时A1c尚未启动，随后已完成的A1c见下段；正式MCP与数据库接入仍未启动，不访问真实服务，不推送/tag/发布。
 
-维护者再次要求“持续推进”，root从干净main `bcb87259`启动[A1c对话页面](../superpowers/plans/2026-10-11-agent-a1c-task.md)。同一sol线程先实现有界续聊与请求证据，再接JavaFX页面/关闭生命周期；root分段独立审核，最后新main复验。A1c.1已独立接受：工程3506a791、交付f51d87e3，定向244项零失败/跳过、root独立6场景通过，925输入及929归档条目已核对。A1c.2亦已独立接受：工程e1ec09dc、交付2abd0267，285项零失败/跳过、26项实际Scene、929输入与1308归档原件核对完成，四张主题/布局图已查看。当前A1c.3两次full各有1项失败；SQL队列终态回调留下旧busy已确定性复现并正在限定修复，旧PgDump超时仍未明。285为修复前历史，新增工程字节须重跑完整定向与后续链；详见协调账本C28.1/C28.2。生产代码仍在开发分支，main新复验未做。A2/数据库未启动，安全与本地操作边界保持。
+维护者再次要求“持续推进”后，[A1c对话页面](../superpowers/plans/2026-10-11-agent-a1c-task.md)已完成同一sol线程开发、root独立审核、本地main集成与新环境完整复验。受验main为`f98c850e90b55c81c9ff246253ad882846c37990`，worker最终工程55ca3755、交付b2c28f0b。main新定向401通过、clean全量5034通过/3live跳过、强制buildSrc8通过、jpackageImage/linked及独立8场景镜像控件全部通过；929输入、183镜像文件和9份许可核对，1670条main原件归档。见[main验收报告](../superpowers/verification/2026-10-11-agent-a1c-main.md)及[对话使用说明](../agent/conversation.md)。
+
+A1三个实现切片已本地交付：工具菜单可打开单个对话标签，两协议完整/流式续聊、实际请求查看、配置变化隔离和取消/关闭物理收尾。SQL队列旧busy竞态已确定性复现并修复；PgDump只修正夹具的目标child身份前提，未知pipe holder及原子捕获新生后代仍不作已解决声明。旧失败全部保留，人工原生桌面、真实厂商/账单、DB/MCP、安装签名发布仍待验。下一阶段为A2 Oracle/PostgreSQL只读工具和上下文；本轮止于A1c，不自动启动A2，不推送/tag，开发与验证进程已结束。
 
 ## 当前发布修复（本地通过，远端发布待回执）
 

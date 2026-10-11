@@ -390,3 +390,17 @@ worker前一linked因runtime parent不一致被入口拒绝；其首个FX助手�
 root首次探针在后台配置已有值但FX按钮尚未就绪时点击失败；第二次手写SSE漏model/created被严格协议拒绝。只改助手等实际控件就绪/补齐合法字段，不增加等待、不修改产品，两个失败scope及自然结算原件保留。此前旧助手/截图/失败不当作最终通过。相关root审计在build/agent-a1c-root-9a860023b18b49d18fb68711e476f6c4：worker-55ca-full/buildsrc/image-linked-audit、worker-a1c3-probe/archive-audit、worker-image-fx-audit。
 
 worker已停止并交还Gradle。本检查点之后root本地合并精确交付SHA，绑定合并后main实际929字节，在已准备新UUID环境顺序执行定向、clean全量、强制buildSrc、image、linked及独立镜像探针。main复验尚未完成，暂不称A1c交付。真模型/账单、DB/MCP、人工桌面、安装签名发布仍未验；不启动A2、不推送/tag。
+
+## C30 main 合并与新隔离验证
+
+本地合并提交f98c850e90b55c81c9ff246253ad882846c37990，父main验收检查点4fc1a863、worker交付b2c28f0b。无冲突，工程输入按合并后的磁盘真实字节新冻结929项，不复用worker计数。campaign为build/a1c-main-9f5c726ec95e4aba8ae31e26df0e4e51，证据前缀g11-p3-agent-a1c-main-c1936c8e7ee94b81a723361800e98407；新home/temp/build使用已验证C: UUID短路径，明确复用既有owned公共依赖cache。
+
+targeted实际401/0/0/0，owned d338b135880b43059f6da441c70955db；root独立核929输入、12工具、10实际进程、XML身份和四流/自然结算，main-targeted-audit.json通过。clean全量正在运行，后续buildSrc/image/linked/独立8场景镜像和最终归档仍未验；未改变受验工程输入。root两次外置探针失败原件另由root-fx-failures-audit.json独立核对，每轮5进程、预期fx-run非零、镜像183文件未变及Job自然结算，保持失败结论。
+
+随后main clean full自然结束，owned3715d7acd7a647b19c8578d79cead5f2：5037 total /0 failures /0 errors /3既定live skips，即5034通过；强制buildSrc owned88f517e8af1543bab313d298093913c0为8/0/0/0。main-full-buildsrc-audit.json独立重数与929输入/12工具/每轮10进程核对通过。无受验输入变更或重复到绿；继续image/linked，整体尚未交付。
+
+最终image owned1105f02e393f4e1faee5ccfd3cb88fa7和linked owneda51acf5806c3486289fec32cddc23d8d通过，分别10/17实际进程；main-all-stages-audit.json再次绑定五阶段929实际输入及原XML。root用相同冻结外置助手在新main镜像执行8场景，scope为g11-p3-a1c-root-d758666ecdfa4cf886ddbb6f56051d53-image-fx/929a1efe015e4f13a166da857fcd8ec2；5进程exit0/Job自然为空，183文件前后同打包基线，9份许可同实际JAR。两张Scene实际566×603、1006×723已查看，主要控件可见；不把异步stage尺寸请求冒称精确360截图，.2实际360证据另列。main完整链与本次main镜像探针首轮通过。
+
+root封存1670原件，docs/agent/evidence/agent-a1c-main-c1936c8e7ee94b81a723361800e98407.raw.zip为3927901 bytes、SHA a0046873bf06b99c0d6a0c2aa75f5b1521a7271ac17d4b19732cde41a796e695；逐条manifest SHA595cfac7960083c4d2fc8350d73cdbb6ea3c360828aacd261e80cab18e822809。独立重读全部ZIP与原件一致，包含root两次失败及成功scope，旧原件不覆盖。报告见2026-10-11-agent-a1c-main.md，对话说明见docs/agent/conversation.md。后续提交仅文档/证据/精确ignore，最终审计验证929工程字节不变、main干净。
+
+本轮目标A1c本地交付完成。没有新增依赖或生产数据库工具；真实模型/账单、人工原生桌面、DB/MCP、代理及安装签名发布仍未验，PgDump原生pipe/新生后代局限继续保留。下一步候选A2为Oracle/PostgreSQL只读工具与上下文，本轮不启动。开发线程已停，root全部验证进程自然结束；不push/fetch/tag/PR/发布，不新建线程/自动跟进。
