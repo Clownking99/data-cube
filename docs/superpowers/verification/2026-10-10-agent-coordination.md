@@ -416,3 +416,11 @@ root封存1670原件，docs/agent/evidence/agent-a1c-main-c1936c8e7ee94b81a72336
 目录读取逐行检查UTF-8总预算与取消，最大10000身份/256KiB、模型命中200且服从profile；仅复用旧整批List再事后裁剪不合格。固定参数化目录查询、专用连接和受控取消收尾；UNKNOWN不释放占位。元数据观察代次不是外部DDL实时版本；旧词法SELECT判定不能用于证明任意SQL无副作用。后续MCP正式依赖须另审A0的JPMS/许可/进程边界。
 
 当前无A2测试或镜像新证据。worker从任务提交建立codex/agent-a2-1-catalog-20261011，先实现与相邻定向后停在root审查点；不自行进入A2.2、不合main。root继续只读审查，不并发Gradle。没有新线程/代理/自动跟进，不访问原有配置、真服务，不推送/tag/发布；失败与未验持续保留。
+
+### C31.1 A2.1 首轮源码审查与修正下发
+
+任务提交b7975c81b692e5adb8c698d5d6037b7f0e1b804c已下发，worker实际分支为codex/agent-a2-1-catalog-20261011。root新审查目录build/agent-a2-root-644701ba415c4936b8e9dcd9563e9703保存计划原字节哈希、审计助手及初版AgentCatalogService源码快照；initial-review.json明确是未冻结源码审查，不是测试接受。root默认沙箱不能解析外部worktree Git，窄只读提升后核到实际分支，未改动worker文件。
+
+root首轮要求补齐prepare/bind阻塞后真正execute前的同步授权校验，不能依赖10ms取消轮询；随后审出直接宿主search无独立deadline、关闭/作业入场竞态、grant完整响应预算缺口、新范围捕获阻塞前未撤旧授权、撤权后快照普通赋值重新发布等问题并下发。worker已加入独立Limits与clock、短admission、先撤权、REVOKED快照CAS及有界visitor当前性回调，仍待测试与最终源码审核。
+
+追加审查要求物理finish之后仍同步复核deadline/取消，正确区分TIMEOUT与CANCELLED；监听异常不得阻断其他授权失效或ConnectionManager原有关闭；预算裁剪后的notice与截断标记保持一致。全程只mock/合成目标。当前没有新定向/full/buildSrc/image通过证据，未合工程至main；下一步核实际回归断言和冻结定向原件后再裁决完整链。
