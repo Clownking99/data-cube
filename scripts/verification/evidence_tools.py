@@ -16,7 +16,7 @@ class Refusal(ValueError):
 
 ROOTS = {"src", "test", "buildSrc", "resources", "datacube-brand-assets", "drivers",
          "gradle", ".github", "scripts"}
-FILES = {"build.gradle", "settings.gradle", "gradle.properties", "README.md", "gradlew", "gradlew.bat"}
+FILES = {"build.gradle", "settings.gradle", "gradle.properties", "gradle.lockfile", "README.md", "gradlew", "gradlew.bat"}
 INPUT_DIRS = ("src", "test", "buildSrc", "resources", "datacube-brand-assets/assets",
               "drivers", "gradle", ".github/workflows", "scripts/verification")
 

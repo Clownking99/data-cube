@@ -108,12 +108,43 @@ dependencies {
     // 0.11.6 修复 RichTextFX 与 JavaFX 25 的方法签名冲突（TextFlowExt 覆盖 final
     // getUnderlineShape/getCaretShape 导致 IncompatibleClassChangeError，见 FXMisc#1284/#1285）。
     implementation 'org.fxmisc.richtext:richtextfx:0.11.6'
+    implementation 'tools.jackson.core:jackson-databind:3.1.4'
 
     // 单元测试：JUnit 5。测试在类路径（非模块路径）编译运行，可访问包内私有纯函数。
     testImplementation platform('org.junit:junit-bom:5.11.3')
     testImplementation 'org.junit.jupiter:junit-jupiter'
     testRuntimeOnly 'org.junit.platform:junit-platform-launcher'
 }
+
+dependencyLocking {
+    lockMode = LockMode.STRICT
+}
+['compileClasspath', 'runtimeClasspath', 'testCompileClasspath', 'testRuntimeClasspath'].each {
+    configurations.named(it) { resolutionStrategy.activateDependencyLocking() }
+}
+
+// Verify the three newly admitted JSON runtime artifacts before compilation or packaging.
+// Existing dependencies retain their prior admission; this is deliberately not trust of a whole cache.
+def agentJsonHashes = [
+    'tools.jackson.core:jackson-databind:3.1.4': '14034bfdf392b6ebec1b4bb6c1de29d604f0aa97251259a19d5f19af8719bb20',
+    'tools.jackson.core:jackson-core:3.1.4': '3bda1cd6eff0a8d47bdfcaeae7c2bd5311d6c8ed494ef5f3e51029bb44aa9bdf',
+    'com.fasterxml.jackson.core:jackson-annotations:2.21': '53ca085f4a150f703f49e1aabd935bd03b43e1ea3d55d135438292af22cef56b'
+]
+tasks.register('verifyAgentJsonArtifacts') {
+    doLast {
+        def admitted = configurations.runtimeClasspath.resolvedConfiguration.resolvedArtifacts.findAll {
+            it.moduleVersion.id.group in ['tools.jackson.core', 'com.fasterxml.jackson.core']
+        }
+        if (admitted.size() != agentJsonHashes.size()) throw new GradleException('AGENT_JSON_ARTIFACT_SET')
+        admitted.each {
+            def coordinate = it.moduleVersion.id.toString()
+            def actual = java.security.MessageDigest.getInstance('SHA-256').digest(it.file.bytes).encodeHex().toString()
+            if (agentJsonHashes[coordinate] != actual) throw new GradleException('AGENT_JSON_ARTIFACT_IDENTITY')
+        }
+    }
+}
+tasks.named('compileJava') { dependsOn 'verifyAgentJsonArtifacts' }
+tasks.matching { it.name in ['jlink', 'jpackageImage'] }.configureEach { dependsOn 'verifyAgentJsonArtifacts' }
 
 // 测试与主模块化构建隔离：关闭测试的模块路径推断，使主类与测试类同处未命名模块，
 // 允许测试类以同包方式访问 JdbcDataEditor 的包内私有静态纯函数；不影响 jlink/主模块。
