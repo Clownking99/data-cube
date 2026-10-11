@@ -2,7 +2,11 @@
 
 更新：2026-10-11（Asia/Shanghai）。此页是后续会话的首个入口；历史交接中的“当前/最新”均按各自日期理解。
 
-## 当前交付 Agent A1c 对话页面
+## 当前推进 Agent A2 数据库与上下文
+
+维护者在 A1c 交付后再次要求“继续推进”。root 从干净 main `fbe273d87f07b606649b92472455071e39ab635a` 启动[A2 分片计划](../superpowers/plans/2026-10-11-agent-a2-context.md)，先由同一 sol 线程实施[A2.1 精确授权与有界目录](../superpowers/plans/2026-10-11-agent-a2-1-task.md)。已核源码发现 ExportTarget 不涵盖断开撤权，先补 Agent 独立授权生命周期并提供单 Schema 表/视图名称检索。详细结构、查询预览、正式 MCP 与页面接入随后逐片审查。本检查点没有 A2 测试通过结果，也没有真实服务访问或发布。
+
+## 最近交付 Agent A1c 对话页面
 
 维护者已认可并授权推进 Agent 产品路线。先执行[Agent A0 契约与离线技术验证](../superpowers/plans/2026-10-10-agent-a0-task.md)：Oracle/PostgreSQL 只读报表方向、模型适配/MCP/上下文契约、合成工具链和打包实验。完整阶段与估算见[路线图](../superpowers/plans/2026-10-10-agent-roadmap.md)，实际进度见[协调账本](../superpowers/verification/2026-10-10-agent-coordination.md)。root 规划验收，复用既有 GPT-6.1-sol 开发线程；当前不访问真实模型、真库或原有配置，不推送/tag/发布。
 
