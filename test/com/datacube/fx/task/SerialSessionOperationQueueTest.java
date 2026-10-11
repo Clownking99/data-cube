@@ -1,6 +1,8 @@
 package com.datacube.fx.task;
 
 import org.junit.jupiter.api.Test;
+import org.junit.jupiter.params.ParameterizedTest;
+import org.junit.jupiter.params.provider.ValueSource;
 
 import java.util.List;
 import java.util.concurrent.CopyOnWriteArrayList;
@@ -17,6 +19,33 @@ import static org.junit.jupiter.api.Assertions.assertThrows;
 import static org.junit.jupiter.api.Assertions.assertTrue;
 
 class SerialSessionOperationQueueTest {
+
+    @ParameterizedTest @ValueSource(booleans={false,true})
+    void currentTerminalCallbackMustNotLeaveVisibleControlsAtOldBusyState(boolean failure) throws Exception {
+        CountDownLatch started=new CountDownLatch(1),release=new CountDownLatch(1),presented=new CountDownLatch(1);
+        AtomicReference<SerialSessionOperationQueue.Snapshot> callbackSnapshot=new AtomicReference<>();
+        AtomicBoolean visibleDisabled=new AtomicBoolean();
+        try(FxTaskRunner runner=new FxTaskRunner();
+            SerialSessionOperationQueue queue=new SerialSessionOperationQueue(runner,Runnable::run)) {
+            Runnable render=()-> {
+                var snapshot=queue.snapshot();callbackSnapshot.set(snapshot);
+                // SqlEditorPane uses this same pending state when rendering Execute/transaction controls.
+                visibleDisabled.set(snapshot.pending());presented.countDown();
+            };
+            var operation=queue.submit(SerialSessionOperationQueue.OperationKind.SET_MODE,()-> {
+                started.countDown();assertTrue(release.await(2,TimeUnit.SECONDS));
+                if(failure)throw new IllegalStateException("synthetic mode failure");return "manual";
+            },ignored->render.run(),ignored->render.run());
+            assertTrue(started.await(2,TimeUnit.SECONDS));release.countDown();
+            if(failure)assertThrows(ExecutionException.class,()->operation.get(2,TimeUnit.SECONDS));
+            else assertEquals("manual",operation.get(2,TimeUnit.SECONDS));
+            assertTrue(presented.await(2,TimeUnit.SECONDS));queue.idle().toCompletableFuture().get(2,TimeUnit.SECONDS);
+            assertFalse(queue.snapshot().pending());
+            String state="callback="+callbackSnapshot.get()+" afterIdle="+queue.snapshot()+" visibleDisabled="+visibleDisabled.get();
+            System.out.println("QUEUE_UI_READINESS "+state);
+            assertFalse(visibleDisabled.get(),state);
+        }finally{release.countDown();}
+    }
 
     @Test
     void manualModeThenExecuteRunFifoOnOneVirtualThreadAtATime() throws Exception {
