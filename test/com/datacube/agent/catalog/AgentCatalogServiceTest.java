@@ -1,6 +1,7 @@
 package com.datacube.agent.catalog;
 
 import com.datacube.agent.catalog.AgentCatalogService.*;
+import com.datacube.agent.catalog.AgentCatalogService.Limits;
 import com.datacube.agent.protocol.ProtocolData.*;
 import com.datacube.agent.runtime.RuntimeData.*;
 import com.datacube.agent.runtime.RuntimeFailure;

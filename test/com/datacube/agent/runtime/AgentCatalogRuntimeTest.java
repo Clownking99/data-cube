@@ -2,6 +2,7 @@ package com.datacube.agent.runtime;
 
 import com.datacube.agent.catalog.AgentCatalogService;
 import com.datacube.agent.catalog.AgentCatalogService.*;
+import com.datacube.agent.catalog.AgentCatalogService.Limits;
 import com.datacube.agent.config.AgentSettings.*;
 import com.datacube.agent.protocol.ProtocolData.*;
 import com.datacube.service.CatalogJdbcFixture;
