@@ -1,5 +1,44 @@
 # A1b worker 分段交付
 
+2026-10-11 当前检查点：A1b.3 当前验证及镜像交付已完成。工程源码冻结于 `de0ea2e807fca30c6028d631d04b89bf580d8f43`，分支 `codex/agent-a1b-runtime-20261011`。本段只更新交付文档、精确 ignore 与原始证据归档；没有 .1/.2 功能扩张。下方原样保留 A1b.2 和 A1b.1 历史报告。所有本轮工程进程结束，Gradle 交回 root；本地文档冻结提交由提交后回执绑定，等待 root 验收及主线集成。
+
+## A1b.3 当前验证
+
+明确复用已验收的 .2 `delivery-final` 定向证据：**947 tests / 0 failures / 0 errors / 0 skipped**，没有重跑。tag `g11-p3-a1b2-29a2a86ce501411db845c5708f9297f5-delivery-final-targeted`，UUID `51720d16fecc468f9df4097d50a434d1`，inputs-before SHA `bc63fef2e910e4ed357cebf142cefa0140f3565dca34fd6a257a892a7ab0622b`。当前923项工程输入逐字节匹配该已验收输入；该历史定向回执 testedCommit 为 .1 父提交，.2 实际工程冻结提交另由 root 已验收的 raw blob 绑定，本段不混称二者。
+
+| 阶段 | tests / failures / errors / skipped 或结果 | tag / owned UUID |
+| --- | --- | --- |
+| buildsrc | 8 / 0 / 0 / 0 | `g11-p3-a1b3-5a2af8cf08624e97bea410c4061da1df-final-buildsrc` / `d7818213d53b4c4f8a2370eb4e661368` |
+| full | 4965 / 0 / 0 / 3 | `g11-p3-a1b3-74a62e0492664e75837dfd6be8fb6399-final-full` / `3625ac0102854de7812676be0d7e6b77` |
+| linked | actual exit 0; passed | `g11-p3-a1b3-bfc775d0c0a74ae0bf29ee924c1d862d-final-linked` / `8236f3c771f74f879b344f88ab0032f4` |
+| image | actual exit 0; passed | `g11-p3-a1b3-d25d3c54af104b37b0471127847f2433-final-image` / `73f8dfb78059410284b6f39e781b63bc` |
+
+全量执行 `clean test --rerun-tasks --offline --no-daemon`；buildSrc 单独强制执行 `:buildSrc:test --rerun-tasks`。全量恰好保留三项 live skips：Redis standalone、Oracle Schema Diff、PostgreSQL Schema Diff，名称及原始 reason 均按既有 stage-policy 精确校验；没有真服务。四个新阶段每次923项输入 before/after 与 .2 基线工程 bytes 一致，testedCommit 均为本段工程冻结提交；每阶段12份工具 source/frozen 身份相同。XML 从 raw 原件重解析，实际 outer/host/root exit0，双流 EOF/长度/SHA、捕获后代退出及 Job 自然为空均通过。负例 helper 的预期非零退出保留，不宣称全部后代 exit0；本轮没有 owner 强制终止。
+
+## 镜像外置探针与依赖
+
+新 AgentRuntimeImageProbe 和既有 AgentProtocolImageProbe 在镜像外以 JDK javac 编译，再以本轮 image Java 执行。新探针有8个场景：Responses/Chat 两协议的 full/stream 正常工具回路4项、两协议整轮第二坏调用门禁2项、流式取消与 UNKNOWN/BUSY/最终物理结算2项。实际10次宿主工具调用、12次 numeric-loopback HTTP 请求。核对 API 前缀、bearer 只在头、无 Cookie、store:false、原用户仅一次、native call/result配对顺序、宿主 ERROR/TRUNCATED 来源不被模型成功总结覆盖、逐轮 usage 未知仍未知、Estimate 独立。每个自有 accept thread/socket/client/executor 都观察结束，realServices=0。该镜像探针补充 .2 单测，不替代 root 独立公开 API 审核；既有协议探针的 transport=not-implemented 仅描述该纯协议探针自身，新运行探针实际走 JDK HTTP。
+
+执行前按 root 复核补了外置 Model 在 accept 后与 close 枚举之间的小窗口：sockets.add 后立刻检查 closed。只修改尚未执行的外置 helper，未改工程输入。已有 linked driver connectCalls=0、合成 Redis socketsSettled=true；两探针之后镜像完整 inventory 与打包后基线逐字节一致。当前所有 test types 和外置 fixture/fake/probe class 均未进入镜像。
+
+依赖离线只读复解析四配置，固定三JAR实际长度/SHA与原官方固定原件相同，三个实际缓存POM同样相符。没有 --write-locks，gradle.lockfile 与 build/module 源码冻结，JUnit仍5.11.3；没有新增 opens/forceMerge 或网络设置。仍使用 owned c2 公共种子缓存，不称空缓存验证。三个 Jackson 独立 JPMS 模块存在；九份原JAR LICENSE/NOTICE重新提取，并与当前模块内原件长度/SHA逐条相同。
+
+镜像 183 文件、134963788 bytes；runtime/lib/modules 108345205 bytes，SHA `f04263e049643a136d2a3f40184bc12e7148b440fb1d7baf465e5be98a78392d`。镜像对 A1a 增加 5478222 bytes，对 A1b.1 增加 123027 bytes；模块分别增加 5478147 / 123027 bytes。原 A1a/A1b.1完整 inventory、模块长度/SHA均在 final-audit.json 中绑定，不将镜像增量混作三JAR压缩体积。
+
+## 原件与交接
+
+[本段 ZIP](evidence/agent-a1b3-0c7162a572114bbe8bb820497615e3cd.raw.zip)：3152483 bytes，SHA `2c3dce0201b83cb0e471cb509c7e40955286c75c4236d2f1839cc1240c7042cc`；[manifest](evidence/agent-a1b3-0c7162a572114bbe8bb820497615e3cd.manifest.json) SHA `4a5b1ad1a0b229425f55fdef8bb8fffaa5b29e45ae86929145729786ca61de75`，共 1227 个原件。范围只含本段精确 owned stage/outer/dependency/campaign 根，不含 root 独立证据。归档助手和所有待归档原件在打包前冻结；归档后逐条重读当前原件与 ZIP/manifest 相等，后置回执使用新文件名，没有覆盖任何已归档原件。此前 .2 同名 helper 的归档后差异已在 .2 provenance 中保留、原路径恢复，.1/.2 ZIP和manifest未更改。
+
+[本段检查点](evidence/agent-a1b3-delivery-checkpoint.json)绑定本段交付文件和923工程输入身份；payload不自引用，提交后另核实际 Git blob/磁盘原 bytes。campaign `build/a1b3-b6e7bd0fc97943939fa63c84a6dfe51c`，runtime parent `build/ab3-a6dfe51c`；runtime-proof保存实际 GetShortPathNameW/samefile。Python均 -I -S -B。准备助手第一次 NameError(reference)在阶段启动前发生，修正后保留 prepare-helper-failure.json；其余实际失败如有均列于原件及本段补充说明，不抹去失败重跑。
+
+归档后的 finalize-delivery.py 首次复核在 GetShortPathNameW 处断言失败，未进入报告/ignore修改。14个许可原路径超过常规 Win32 路径长度，WinError3；首次诊断的未加前缀 samefile 也失败。新文件名 v2 助手使用 Win32 扩展路径前缀调用 API 和 samefile，验证文件身份及 SHA，原已归档助手完全保留。[补充ZIP](evidence/agent-a1b3-postarchive-2fb0c722df4a48828f288c4cbd333b4a.raw.zip) 与 [补充manifest](evidence/agent-a1b3-postarchive-2fb0c722df4a48828f288c4cbd333b4a.manifest.json) 保存失败说明和修正版助手；补充ZIP SHA `cf80505d882cdbf1a2ed06a3441d6f35c8b5d4c993d342fa7ef7c479f0708879`，manifest SHA `dff07d40b4c890761e48cbd4c3af94d709e6b929f50583209f12aca54872f8eb`。这不是工程测试失败，没有重跑任何工程阶段。
+
+人工桌面、真实模型兼容性/账单、真库、正式 MCP、安装发布仍未验证；此前 PgDump 单次5秒超时根因未知。本轮没有新聊天/子代理/自动跟进、fetch/push/tag/PR/合主线/发布/安装/全局配置/对外消息，未访问禁区或真实用户配置/凭据/业务文件。root负责主线集成后新 UUID 再验。
+
+---
+
+# A1b worker 分段交付
+
 2026-10-11 当前检查点：A1b.2 已完成并冻结磁盘输入，root 已报告14项独立公开 API 探针通过，等待正式验收/.3放行；没有执行 A1b.3。父冻结提交为 `deb1b169f65efdf0a5b8f9ea87dc587b876ca526`，分支仍为 `codex/agent-a1b-runtime-20261011`；本段在既有分支本地冻结提交，实际ID由提交后回执绑定，报告和payload不自引用。下方完整保留 A1b.1 历史报告。当前定向及所有工程进程结束，Gradle 已交回 root。
 
 ## A1b.2 传输、运行及工具门禁
