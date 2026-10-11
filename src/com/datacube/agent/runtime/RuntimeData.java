@@ -20,15 +20,26 @@ public final class RuntimeData {
     public static final class ScopeAuthority implements AutoCloseable {
         private record Identity(Binding binding) {}
         private final java.util.concurrent.atomic.AtomicReference<Identity> current;
-        public ScopeAuthority(Binding binding) { if(binding==null)throw new RuntimeFailure(SOURCE);current=new java.util.concurrent.atomic.AtomicReference<>(new Identity(binding)); }
-        public Binding current() { var value=current.get();if(value==null)throw new RuntimeFailure(SCOPE_CHANGED);return value.binding(); }
+        private final java.util.function.BooleanSupplier validity;
+        public ScopeAuthority(Binding binding) { this(binding,()->true); }
+        /** Host-owned validity must be nonblocking and must not acquire a JDBC/connection-manager lock. */
+        public ScopeAuthority(Binding binding,java.util.function.BooleanSupplier validity) {
+            if(binding==null||validity==null)throw new RuntimeFailure(SOURCE);
+            this.validity=validity;current=new java.util.concurrent.atomic.AtomicReference<>(new Identity(binding));
+        }
+        private Identity validIdentity() {
+            var identity=current.get();if(identity==null)return null;
+            boolean valid;try{valid=validity.getAsBoolean();}catch(RuntimeException invalid){valid=false;}
+            if(!valid){current.set(null);return null;}return current.get()==identity?identity:null;
+        }
+        public Binding current() { var value=validIdentity();if(value==null)throw new RuntimeFailure(SCOPE_CHANGED);return value.binding(); }
         public void replace(Binding binding) {
             if(binding==null)throw new RuntimeFailure(SOURCE);
             while(true){var old=current.get();if(old==null)throw new RuntimeFailure(SCOPE_CHANGED);if(current.compareAndSet(old,new Identity(binding)))return;}
         }
         static final class Lease { final ScopeAuthority owner;final Identity identity;Lease(ScopeAuthority owner,Identity identity){this.owner=owner;this.identity=identity;} }
-        Lease lease(Binding binding) { var identity=current.get();if(identity==null||!identity.binding().equals(binding))throw new RuntimeFailure(SCOPE_CHANGED);return new Lease(this,identity); }
-        boolean isCurrent(Lease lease) { return lease.owner==this&&current.get()==lease.identity; }
+        Lease lease(Binding binding) { var identity=validIdentity();if(identity==null||!identity.binding().equals(binding))throw new RuntimeFailure(SCOPE_CHANGED);return new Lease(this,identity); }
+        boolean isCurrent(Lease lease) { return lease.owner==this&&validIdentity()==lease.identity; }
         @Override public void close(){current.set(null);}
         @Override public String toString(){return "AgentScopeAuthority[host-owned]";}
     }

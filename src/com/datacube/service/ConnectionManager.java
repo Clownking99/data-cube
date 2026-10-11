@@ -40,6 +40,66 @@ public final class ConnectionManager {
     private final Map<String, java.util.Set<Runnable>> configListeners = new HashMap<>();
     private final Map<String, DatabaseProvider> exportProviders = new HashMap<>();
     private final Map<String, java.util.Set<Runnable>> exportListeners = new HashMap<>();
+    private final Map<String, AgentIdentity> agentIdentities = new HashMap<>();
+
+    private static final class AgentIdentity {
+        final ConnConfig config;
+        final DatabaseProvider provider;
+        final java.util.concurrent.atomic.AtomicBoolean valid = new java.util.concurrent.atomic.AtomicBoolean(true);
+        final java.util.concurrent.ConcurrentLinkedQueue<Runnable> intents = new java.util.concurrent.ConcurrentLinkedQueue<>();
+        AgentIdentity(ConnConfig config, DatabaseProvider provider) { this.config=config; this.provider=provider; }
+        void invalidate() {
+            if(valid.getAndSet(false))for(Runnable intent:intents)try{intent.run();}catch(RuntimeException ignored){/* Intent cannot veto revocation. */}
+        }
+    }
+
+    /** Host capability: no configuration or credential accessors, and no manager lock on current(). */
+    public final class AgentReadTarget {
+        private final AgentIdentity identity;
+        private AgentReadTarget(AgentIdentity identity) { this.identity=identity; }
+        public DbType type() { return identity.config.type(); }
+        public boolean current() {
+            if (!identity.valid.get()) return false;
+            try {
+                if (providerResolver.apply(type()) != identity.provider) identity.invalidate();
+            } catch (RuntimeException unavailable) { identity.invalidate(); }
+            return identity.valid.get();
+        }
+        /** Trusted host intent only: atomic stores, no JDBC, waits, user dispatch or manager locking. */
+        public AutoCloseable whenInvalidated(Runnable intent) {
+            Objects.requireNonNull(intent);identity.intents.add(intent);
+            if(!current())intent.run(); // Add then inspect: no capture-to-subscribe gap and no manager monitor.
+            return ()->identity.intents.remove(intent);
+        }
+        public Connection openDedicated() throws SQLException {
+            if (!current()) throw new SQLException("Agent target changed");
+            return ConnectionManager.this.openDedicated(identity.config, identity.provider);
+        }
+        public void readObjectNames(Connection connection,String schema,int maxRows,
+                                    com.datacube.spi.SqlExecutionControl control,Runnable checkCurrent,
+                                    com.datacube.spi.MetadataReader.ObjectNameConsumer consumer) throws SQLException {
+            identity.provider.metadataReader(connection).visitTableAndViewNames(schema,maxRows,control,checkCurrent,consumer);
+        }
+        @Override public String toString() { return "AgentReadTarget[host-owned]"; }
+    }
+
+    /** Capture and invalidation share the existing manager monitor; invalidation only sets intent. */
+    public synchronized AgentReadTarget captureAgentRead(String connectionId) {
+        ConnConfig config=requireConfig(connectionId);
+        if (config.type()==DbType.REDIS) throw new IllegalArgumentException("Relational target required");
+        DatabaseProvider provider=provider(config);
+        AgentIdentity identity=agentIdentities.get(connectionId);
+        if (identity==null || !identity.valid.get() || !identity.config.equals(config) || identity.provider!=provider) {
+            invalidateAgent(connectionId);
+            identity=new AgentIdentity(config,provider); agentIdentities.put(connectionId,identity);
+        }
+        return new AgentReadTarget(identity);
+    }
+
+    private void invalidateAgent(String connectionId) {
+        AgentIdentity identity=agentIdentities.remove(connectionId);
+        if (identity!=null) identity.invalidate();
+    }
 
     public ConnectionManager(CredentialCipher cipher) {
         this(cipher, ProviderRegistry::forType);
@@ -61,6 +121,9 @@ public final class ConnectionManager {
     /** 注册/更新连接配置（供 acquire 惰性建连使用）。 */
     public synchronized void register(ConnConfig cfg) {
         ConnConfig previous = configs.get(cfg.id());
+        AgentIdentity agent=agentIdentities.get(cfg.id());
+        if (agent!=null && (!agent.config.equals(cfg) || cfg.type()==DbType.REDIS
+                || agent.provider!=providerResolver.apply(cfg.type()))) invalidateAgent(cfg.id());
         DatabaseProvider recorded = exportProviders.get(cfg.id());
         boolean providerChanged = recorded != null && (cfg.type() == DbType.REDIS
                 || recorded != providerResolver.apply(cfg.type()));
@@ -275,6 +338,7 @@ public final class ConnectionManager {
 
     /** 释放指定连接。 */
     public synchronized void release(String connId) {
+        invalidateAgent(connId); // Before a legacy shared close can block while holding the monitor.
         Connection conn = live.remove(connId);
         if (conn != null) closeQuietly(conn);
         redis.release(connId);
@@ -282,6 +346,8 @@ public final class ConnectionManager {
 
     /** 关闭全部活动连接（应用退出时调用）。 */
     public synchronized void closeAll() {
+        for (AgentIdentity identity:agentIdentities.values()) identity.invalidate();
+        agentIdentities.clear();
         for (Connection c : live.values()) closeQuietly(c);
         live.clear();
         redis.closeAll();

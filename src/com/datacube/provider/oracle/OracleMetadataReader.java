@@ -112,6 +112,35 @@ public final class OracleMetadataReader implements MetadataReader {
     }
 
     @Override
+    public void visitTableAndViewNames(String schema,int maxRows,com.datacube.spi.SqlExecutionControl control,Runnable checkCurrent,
+                                      MetadataReader.ObjectNameConsumer consumer) throws SQLException {
+        if(schema==null||schema.isEmpty()||maxRows<1||control==null||checkCurrent==null||consumer==null)
+            throw new IllegalArgumentException("Schema, limit, control and consumer required");
+        String sql="SELECT OBJECT_NAME, OBJECT_TYPE FROM ALL_OBJECTS "
+                +"WHERE OWNER = ? AND OBJECT_TYPE IN ('TABLE','VIEW') ORDER BY OBJECT_NAME, OBJECT_TYPE";
+        checkCurrent.run();
+        try(PreparedStatement statement=conn.prepareStatement(sql)) {
+            var activation=control.activate(statement,15);
+            try {
+                statement.setMaxRows(maxRows);statement.setString(1,schema);checkCurrent.run();control.ensureNotCancelled(activation);
+                try(ResultSet rows=statement.executeQuery()) {
+                    for(int read=0;read<maxRows;read++) {
+                        checkCurrent.run();control.ensureNotCancelled(activation);
+                        if(!rows.next())break;
+                        checkCurrent.run();
+                        control.ensureNotCancelled(activation);
+                        if(Thread.currentThread().isInterrupted())throw new java.util.concurrent.CancellationException();
+                        String type=rows.getString(2);
+                        if(!"TABLE".equals(type)&&!"VIEW".equals(type))throw new SQLException("Unexpected object type");
+                        String name=rows.getString(1);checkCurrent.run();
+                        consumer.accept(new TableInfo(schema,name,"VIEW".equals(type)?TableInfo.Kind.VIEW:TableInfo.Kind.TABLE,null));
+                    }
+                }
+            } finally { control.release(activation); }
+        }
+    }
+
+    @Override
     public List<ColumnInfo> columns(TableRef t) throws SQLException {
         Set<String> pkCols = primaryKeyColumns(t);
         Map<String, String> comments = columnComments(t);
