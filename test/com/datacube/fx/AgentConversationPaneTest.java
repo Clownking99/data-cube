@@ -162,6 +162,15 @@ class AgentConversationPaneTest {
             }finally{release.countDown();}
         }
     }
+    @Test void pendingNewConversationFreezesDraftSynchronizationUntilUiPublication()throws Exception{
+        ExecutorService worker=new ThreadPoolExecutor(1,1,0,TimeUnit.MILLISECONDS,new ArrayBlockingQueue<>(4),Thread.ofVirtual().factory(),new ThreadPoolExecutor.AbortPolicy());
+        try(var model=new Model((r,n) -> answer(Protocol.RESPONSES,true,"unused"));var h=new Harness(settings(model.uri(),Protocol.RESPONSES,false),new HostTools(Map.of(),Set.of()),worker)){
+            UUID old=h.session.conversationView().orElseThrow().conversationId();var entered=new CountDownLatch(1);worker.execute(() -> {entered.countDown();uninterruptible(h.release);});gate(entered);
+            h.fx(() -> {h.draft().setText("old private draft");h.button("agent-chat-new").fire();assertTrue(h.draft().isDisabled());assertTrue(h.button("agent-chat-send").isDisabled());assertEquals("old private draft",h.draft().getText());h.draft().setText("programmatic late edit");assertEquals("old private draft",h.session.conversationView().orElseThrow().draft());});
+            assertEquals(old,h.session.conversationView().orElseThrow().conversationId());assertTrue(model.requests.isEmpty());h.release.countDown();h.eventually(() -> !h.button("agent-chat-new").isDisabled());
+            assertNotEquals(old,h.session.conversationView().orElseThrow().conversationId());assertEquals("",h.session.conversationView().orElseThrow().draft());h.fx(() -> {assertEquals("",h.draft().getText());assertFalse(h.draft().isDisabled());});
+        }
+    }
     @Test void suspendBeforeMandatoryCloseUnknownAndOtherTabRejectResumeCannotReviveRun()throws Exception{
         CountDownLatch entered=new CountDownLatch(1),release=new CountDownLatch(1);
         var tools=new HostTools(Map.of(SyntheticTool.SEARCH_CATALOG,(HostTools.Tool)i -> {entered.countDown();uninterruptible(release);return output(i,FactStatus.SUCCESS);}),Set.of());

@@ -65,7 +65,7 @@ final class AgentConversationPane {
             error.setText("消息须为有效文本，且不超过 64 KiB（UTF-8）。");return null;
         }));
         draft.textProperty().addListener((o,a,b) -> {
-            if(!syncing&&ownedId!=null&&!closing&&session.state()==AgentModelSession.State.ACTIVE)try{
+            if(!syncing&&ownedId!=null&&!closing&&(operation==null||operationKind!=Operation.OPEN)&&session.state()==AgentModelSession.State.ACTIVE)try{
                 session.draft(ownedId,b);session.conversationView().ifPresent(v -> draftVersion=v.draftVersion());
             }catch(RuntimeFailure ignored){/* Keep local draft when configuration becomes stale. */}
             controls();
@@ -157,7 +157,7 @@ final class AgentConversationPane {
         send.setDisable(!active||busy||!ready()||view==null||!view.current()||draft.getText().isBlank()||view.attempts().size()>=20);
         cancel.setDisable(!unsettled()||disposed);
         fresh.setDisable(!active||busy||!ready());settings.setDisable(!active||operation!=null);
-        draft.setDisable(!active);
+        draft.setDisable(!active||(operation!=null&&operationKind==Operation.OPEN));
         if(view==null)status.setText(ready()?(operation==null?"请点击新对话开始。":"准备本地对话…"):"请先配置模型和密钥。不会自动连接服务。");
         else if(!view.current()&&!closing)status.setText("模型设置已变化。请新建对话；旧内容不会自动发送到新服务。");
         else if(view.attempts().isEmpty())status.setText("就绪 · 仅发送本页输入和本会话已接受的历史");
