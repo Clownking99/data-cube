@@ -208,7 +208,7 @@ class AgentConversationPaneTest {
             if(kind.equals("incomplete")){int at=raw.lastIndexOf("data: ");raw=raw.substring(0,at)+raw.substring(at).replace("response.completed","response.incomplete").replaceFirst("\"status\":\"completed\"","\"status\":\"incomplete\"");}
             if(kind.equals("refused"))raw=raw.replace("response.output_text","response.refusal").replace("\"output_text\"","\"refusal\"").replace("\"text\":","\"refusal\":").replace("\"partial\"","\"no\"");
             return new Reply(kind.equals("http")?"arbitrary-error-body":raw,true,kind.equals("http")?503:200,()->{});
-        });var h=new Harness(settings(model.uri(),Protocol.RESPONSES,kind.equals("clarification")),tools,null)){
+        });var h=new Harness(settings(model.uri(),Protocol.RESPONSES,kind.equals("clarification")||kind.equals("tool-error")),tools,null)){
             h.send("failed user");h.settled(1);var result=h.session.conversationView().orElseThrow().attempts().getFirst();assertFalse(result.historyAccepted());
             if(kind.equals("incomplete"))assertEquals(Optional.of(RuntimeFailure.Code.INCOMPLETE),result.run().failure());
             if(kind.equals("http"))assertEquals(Optional.of(RuntimeFailure.Code.SERVER),result.run().failure());
