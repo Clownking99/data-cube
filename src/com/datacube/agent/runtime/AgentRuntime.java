@@ -272,7 +272,8 @@ public final class AgentRuntime implements AutoCloseable {
                     for(int i=0;i<calls.size();i++){
                         check();var call=calls.get(i);var contract=contracts.get(i);int factIndex;
                         synchronized(this){if(terminal!=null)throw new RuntimeFailure(CANCELLED);this.calls++;state=State.TOOL_RUNNING;factIndex=facts.size();facts.add(new ToolFact(call.callId(),call.name(),ToolState.RUNNING,Optional.empty()));}
-                        var invocation=new HostTools.Invocation(id,snapshot.revision(),input.binding(),call,lease,this::check,this::stopped);
+                        var invocation=new HostTools.Invocation(id,snapshot.revision(),input.binding(),call,lease,this::check,this::stopped,
+                                input.scopeAuthority(),budget.maxRows()-rows,budget.maxRowBytes()-rowBytes);
                         ToolOutput output;
                         try{output=tools.execute(contract,invocation,lease);if(output==null)throw new RuntimeFailure(TOOL_ERROR);}
                         catch(Throwable failed){synchronized(this){facts.set(factIndex,new ToolFact(call.callId(),call.name(),stopped()?ToolState.OUTCOME_UNKNOWN:ToolState.ERROR,Optional.empty()));}if(failed instanceof RuntimeFailure safe)throw safe;throw new RuntimeFailure(TOOL_ERROR);}

@@ -17,8 +17,15 @@ public final class HostTools {
         private final UUID runId; private final long revision; private final Binding binding;
         private final ToolCall call; private final Object lease; private final Runnable check;
         private final BooleanSupplier cancelled;
+        private final ScopeAuthority authority;
+        private final int remainingRows,remainingRowBytes;
         Invocation(UUID id,long revision,Binding binding,ToolCall call,Object lease,Runnable check,BooleanSupplier cancelled) {
+            this(id,revision,binding,call,lease,check,cancelled,null,200,1048576);
+        }
+        Invocation(UUID id,long revision,Binding binding,ToolCall call,Object lease,Runnable check,BooleanSupplier cancelled,
+                   ScopeAuthority authority,int remainingRows,int remainingRowBytes) {
             runId=id;this.revision=revision;this.binding=binding;this.call=call;this.lease=lease;this.check=check;this.cancelled=cancelled;
+            this.authority=authority;this.remainingRows=remainingRows;this.remainingRowBytes=remainingRowBytes;
         }
         public UUID runId() { return runId; }
         public long configurationRevision() { return revision; }
@@ -26,6 +33,12 @@ public final class HostTools {
         public ToolCall call() { return call; }
         public boolean cancelled() { return cancelled.getAsBoolean(); }
         public void checkCurrent() { check.run(); }
+        public void requireAuthority(ScopeAuthority expected) {
+            if(expected==null||authority!=expected)throw new RuntimeFailure(AUTHORIZATION);
+            checkCurrent();
+        }
+        public int remainingRows() { return remainingRows; }
+        public int remainingRowBytes() { return remainingRowBytes; }
         boolean belongs(Object expected) { return lease==expected; }
         @Override public String toString() { return "AgentToolInvocation[host-lease]"; }
     }
@@ -93,6 +106,10 @@ public final class HostTools {
         if(!invocation.belongs(lease))throw new RuntimeFailure(AUTHORIZATION);invocation.checkCurrent();return tools.get(tool).execute(invocation);
     }
     record Prepared(Value value,int rowBytes,int envelopeBytes) {}
+    /** Host services may apply their own narrower grant before the runtime applies its run budget. */
+    public static void checkOutputBudget(ToolOutput output,Binding binding,AgentProfile profile,SyntheticTool tool) {
+        result(output,binding,profile,tool,profile.budget().maxRows(),profile.budget().maxRowBytes());
+    }
     static Prepared result(ToolOutput output,Binding binding,AgentProfile profile,SyntheticTool tool,int remainingRows,int remainingRowBytes) {
         source(output.source(),binding,profile);if(output.source().sensitivity()!=sensitivity(tool))throw new RuntimeFailure(SOURCE);
         var budget=profile.budget();if(output.rows().size()>remainingRows)throw new RuntimeFailure(ROW_LIMIT);

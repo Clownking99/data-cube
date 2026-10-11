@@ -39,6 +39,14 @@ public interface MetadataReader {
         throw new java.sql.SQLFeatureNotSupportedException("Bounded object names are not supported");
     }
 
+    @FunctionalInterface interface ObjectNameConsumer { void accept(TableInfo object) throws SQLException; }
+
+    /** Incremental identity-only read: consumer enforces budgets before retaining each row. No list fallback. */
+    default void visitTableAndViewNames(String schema,int maxRows,SqlExecutionControl control,Runnable checkCurrent,
+                                       ObjectNameConsumer consumer) throws SQLException {
+        throw new java.sql.SQLFeatureNotSupportedException("Incremental object names are not supported");
+    }
+
     List<ColumnInfo> columns(TableRef t) throws SQLException;
 
     List<IndexInfo> indexes(TableRef t) throws SQLException;
