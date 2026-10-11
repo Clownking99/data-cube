@@ -302,7 +302,13 @@ class AppShellSqlTransactionShutdownTest {
             assertEquals(1,jdbc.pendingWrites.get());assertEquals(0,jdbc.commits.get());assertEquals(0,jdbc.rollbacks.get());
             System.out.println("SQL_MANUAL_PRECONDITION transaction=ACTIVE realUiMode=true realUiDml=true committed=0 pendingWrites=1 runner="+jdbc.runner.getClass().getSimpleName());
         }
-        void execute(String sql) throws Exception {FxUiTestSupport.call(()->{pane.setSqlText(sql);Button button=(Button)field(pane,"executeBtn");assertFalse(button.isDisabled());button.fire();return null;});}
+        void execute(String sql) throws Exception {FxUiTestSupport.call(()->{
+            pane.setSqlText(sql);Button button=(Button)field(pane,"executeBtn");
+            String state="SQL_EXECUTE_PRECONDITION disabled="+button.isDisabled()+" queue="+queue.snapshot()
+                    +" session="+session.snapshot()+" paneRunning="+field(pane,"running");
+            if(button.isDisabled())System.out.println(state);
+            assertFalse(button.isDisabled(),state);button.fire();return null;
+        });}
         CompletableFuture<ShutdownOutcome> closeWindow() throws Exception {return FxUiTestSupport.call(()->{DataCubeFxShutdownContractTest.closeRequest(stage);return requested.get();});}
         Visible visible() throws Exception {
             @SuppressWarnings("unchecked") var table=(TableView<Object>)field(pane,"resultTable");
