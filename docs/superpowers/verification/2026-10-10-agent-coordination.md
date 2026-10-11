@@ -219,3 +219,25 @@ root 在新owned scope运行独立21组、56次协议探针，通过文本分片
 最终worker归档1090条目逐条解读重算并与原件匹配，2721722 bytes，SHA `968327e3e569e63b2cbb283519b73eba075b2116633a55f85cd84618eaada6c3`。失败保留：root 首次归档审计遇到worker正在迁移的未冻结旧manifest而FileNotFound，原脚本未覆盖，按实际冻结新路径核验通过，未重跑产品。一次跨worktree Git -C读取被权限拒绝，改从main读取共享明确分支。worker全部912暂存原字节断言失败：788项继承文件仅行尾不同，未批量重暂存；仅本轮变化blob原字节接受，测试仍绑定实际磁盘912输入，最终main须按自己的实际字节全量复验。
 
 下一步：同一worker在当前分支启动A1b.2，独占Gradle；root准备独立传输/配置失效/工具门禁反例并持续审查。重点处理延迟配置通知误取消新run、同轮第二坏调用零执行、上下文/结果分别授权、停流超时与实际任务结算、串行工具间取消、迟到结果和有界事件交付。此时不合main，不把最小image当A1b.3全链，不自动进入UI/数据库。
+
+## C21 A1b.2 实现预审与定向进行中
+
+当前目标：A1b.2传输/工具循环，仍由原sol线程独占Gradle，main停留在文档检查点 `7f60bc82`，未合运行时。root直接审阅HostTools、RuntimeData/Failure、JdkModelTransport、AgentRuntime和两套loopback/JUnit测试；新增ScopeAuthority使用宿主所有的原子identity，替换相同标签也使旧lease失效。配置快照只读当前性改为volatile观察，复制密钥仍需原锁/版本核验。
+
+实质修正下发并在源码中确认：GET_JOB_STATUS同时要求metadata/preview、仅接受本run宿主登记句柄；逐轮usage保留unknown；maxRowBytes按含括号/逗号/转义的rows数组累计；Authorization临时char[]在构造头后立即清除；注册listener移入真正执行函数的try/finally避免启动被拒绝时泄漏；完整工具事实先核剩余history再保存，失败不保留超额payload；工具未返回/异常退出状态与取消终态分开。实际任务结束信号改在运行函数返回后的包装层发布。上述代码检查不等于测试验收通过。
+
+验证进展：worker首次debug1在编译前无法连接其专用Gradle daemon，工具输出没有XML，不能算跳过或通过；回执解析器对无tests字段报错，已保留并补充说明。debug2因新StrictJson.text使用废弃工厂方法触发Werror，以及ProtocolException导入歧义编译失败。debug3实际退出0，936/0/0/0；root已读取本轮entry及前次stderr，尚未按最终冻结输入接受。worker正在补入独立run deadline反例，并重验最终源码；不会用debug3的旧字节结果冒充最终结果。
+
+root另备独立原始Socket HTTP helper、手写provider报文、12项公开API验收和owned包装器，位于既有root目录。覆盖两协议真实出站续接、截断事实/逐轮usage、第二坏调用全轮零执行、401/429/503/重定向、初始context拒绝、未知句柄、头后body停流、忽略interrupt的工具保持UNKNOWN且占名额。helper编译和包装器语法已检查；运行时探针尚未编译/执行，不计产品通过。下一步等待worker最终定向冻结，独立审计并运行探针，接受后才放行A1b.3完整链路。真实服务、人工桌面和发布未验边界不变。
+
+## C22 A1b.2 接受，进入完整工程验收
+
+root 接受 `de0ea2e807fca30c6028d631d04b89bf580d8f43`。独立阅读源码、两套HTTP模拟器及生命周期屏障回归；最终19个Git文件与payload及磁盘原字节一致，其中13项工程变化。923项当前输入、12工具、55份XML及10个进程的身份/实际退出/流/自然结算核对通过：947 tests / 0 failures / 0 errors / 0 skipped。新增90项runtime回归；不同输入下的936/940/941/945/946及192项开发运行均只作历史，不替代947最终冻结证据。
+
+收尾修正包含缺SESSION key正确归AUTHENTICATION、NONE不解引用key；旧settled不能停止新run的期限监视器；FutureTask中断握手未结束时维持UNKNOWN/BUSY，真实run函数返回后才发布taskEnded，旧中断不得进入复用worker的新任务。迟到工具事实可记录实际结果，运行取消/超时结论保持。
+
+root 独立14项公开API探针已实际通过，使用单独原始Socket模拟器和手写报文，覆盖两协议续接、来源/截断、逐轮usage、整轮零执行、HTTP分类/零重定向、上下文/句柄拒绝、body停流、取消未收尾占名额及认证两模式。scope `g11-p3-a1b-root-78712244cc554c0e9d675f70be6967b4-runtime/163de5809abd4d8bb12ad62a44731c8e`；8进程actual exit0、外层Job自然为空，923输入、91个agent编译class和3JAR前后字节不变；不是正式image验证。审计回执 `runtime-final-targeted-audit.json`、`runtime-probe-audit.json`、`runtime-commit-audit.json` 在既有root目录。
+
+2011条ZIP与当前冻结原件全部逐字节一致，4846654 bytes，SHA `4dc78db7105e34d2ead319d05f7ab05864a3e5ac5f49d84be10c0850b8ba0135`。root首次审计发现finalize-checkpoint.py归档后被改；worker保留新版另名并恢复原归档helper，旧ZIP/manifest未改，再核2011原件通过。root探针只读审计曾误计进程9而实际8、误取scope.repo而实际paths.Repo，两失败版本保留，v3按真实schema逐项核对，未重跑产品。独立helper在执行前补足accept/close窗口检查；不记为已执行产品失败。
+
+下一步：同一worker接续A1b.3并独占Gradle。无源码/输入变化时沿用上述明确冻结的947最终定向原件，不称新跑；执行新的clean全量、强制buildSrc、image/linked和两协议工具循环image探针。root等待完整原件审查后才合main，再新隔离复验。main尚未集成协议/运行时；真实模型、DB、MCP、人工桌面与发布未验保持，不进入A1c。
