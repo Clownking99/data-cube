@@ -196,7 +196,7 @@ class AgentConversationPaneTest {
     void narrowAndWideThemeScenesKeepPrimaryControlsInsideViewport(String palette)throws Exception{
         try(var model=new Model((r,n) -> answer(Protocol.RESPONSES,false,"plain <script>no execution</script>"));var h=new Harness(settings(model.uri(),Protocol.RESPONSES,false))){
             h.send("plain input");h.settled(1);
-            h.fx(() -> {theme(h.scene,palette);h.node("agent-request-details",TitledPane.class).setExpanded(true);for(int width:new int[]{360,1100}){h.scene.getRoot().resize(width,600);h.scene.getRoot().applyCss();h.scene.getRoot().layout();for(String id:List.of("agent-chat-send","agent-chat-cancel","agent-chat-new","agent-chat-config")){var b=h.button(id);var bounds=b.localToScene(b.getBoundsInLocal());assertTrue(bounds.getMinX()>=0&&bounds.getMaxX()<=width,id+" width "+width);assertTrue(bounds.getMinY()>=0&&bounds.getMaxY()<=600,id+" vertical");}assertTrue(h.visible().contains("<script>no execution</script>"));assertTrue(h.scene.lookupAll("WebView").isEmpty());}});
+            h.fx(() -> {theme(h.scene,palette);h.node("agent-request-details",TitledPane.class).setExpanded(true);for(int width:new int[]{360,1100}){h.scene.getRoot().resize(width,600);h.scene.getRoot().applyCss();h.scene.getRoot().layout();for(String id:List.of("agent-chat-send","agent-chat-cancel","agent-chat-new","agent-chat-config")){var b=h.button(id);var bounds=b.localToScene(b.getBoundsInLocal());assertTrue(bounds.getMinX()>=0&&bounds.getMaxX()<=width,id+" width "+width);assertTrue(bounds.getMinY()>=0&&bounds.getMaxY()<=600,id+" vertical");}assertTrue(h.visible().contains("<script>no execution</script>"));assertTrue(h.scene.getRoot().lookupAll("WebView").isEmpty());}});
         }
     }
 }
