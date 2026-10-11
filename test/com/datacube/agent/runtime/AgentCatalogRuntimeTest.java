@@ -127,7 +127,7 @@ class AgentCatalogRuntimeTest {
             try(var model=LoopbackModels.open(false,(request,n)->{RuntimeHarness.gate(ready);return LoopbackModels.Reply.json(RuntimeFixtures.full(protocol,List.of(search(input.binding(),"catalog")),"",false));});
                 var harness=new RuntimeHarness(directory,model.base(),protocol,service.tools(grant))) {
                 // Observe the public successful fact, rather than counting internal check() calls.
-                f.beforeResolve=()->{var handle=handleRef.get();if(handle!=null&&handle.view().facts().stream().anyMatch(fact->fact.state()==ToolState.SUCCESS)&&observed.compareAndSet(false,true))f.provider=f.newProvider();};
+                f.beforeResolve=()->{var handle=handleRef.get();if(handle!=null&&handle.view().facts().stream().anyMatch(fact->fact.state()==ToolState.SUCCESS))synchronized(observed){if(!observed.get()){f.provider=f.newProvider();observed.set(true);}}};
                 var handle=harness.runtime.start(input);handleRef.set(handle);ready.countDown();
                 var view=RuntimeHarness.complete(handle);assertTrue(observed.get());assertEquals(ToolState.SUCCESS,view.facts().getFirst().state());
                 assertEquals(Optional.of(RuntimeFailure.Code.SCOPE_CHANGED),view.failure());assertEquals(1,model.requests().size());assertEquals(0,grant.retainedObjects());assertTrue(f.owners.getFirst().closed);
