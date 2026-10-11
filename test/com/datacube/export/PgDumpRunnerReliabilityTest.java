@@ -227,24 +227,65 @@ class PgDumpRunnerReliabilityTest {
     }
     @Test void blockedHandleControlCannotBlockObservationAndItsLateReturnIsStillOwned() throws Exception {
         var entered = new CountDownLatch(1); var release = new CountDownLatch(1);
+        var targetChild = new AtomicLong(-1); var enteredChild = new AtomicLong(-1);
+        List<String> trace = new CopyOnWriteArrayList<>(); Set<Thread> handles = ConcurrentHashMap.newKeySet();
         try (var job = new Job("parent")) {
             job.control.handleControl = (handle, force) -> {
+                if (handle.pid() != targetChild.get()) {
+                    if (force) handle.destroyForcibly(); else handle.destroy();
+                    return;
+                }
+                handles.add(Thread.currentThread());
+                trace.add("target-enter pid="+handle.pid()+" force="+force+" alive="+handle.isAlive());
                 assertFalse(Thread.currentThread().getName().contains("supervisor"));
-                entered.countDown();
+                enteredChild.set(handle.pid()); entered.countDown();
                 try { assertTrue(release.await(5, TimeUnit.SECONDS)); }
                 catch (InterruptedException failure) { throw new AssertionError(failure); }
-                if (force) handle.destroyForcibly(); else handle.destroy();
+                boolean accepted = force ? handle.destroyForcibly() : handle.destroy();
+                trace.add("target-return pid="+handle.pid()+" force="+force+" accepted="+accepted+" alive="+handle.isAlive());
             };
             try {
-                job.start(); assertTrue(job.control.captured.await(5, TimeUnit.SECONDS)); job.operation.cancel();
-                assertTrue(entered.await(5, TimeUnit.SECONDS)); job.control.advanceCleanup();
+                job.start();
+                long child = PgDumpTestJobs.awaitPid(job.control.directory.resolve("child-pid"));
+                assertEquals(child, PgDumpTestJobs.awaitPid(job.control.directory.resolve("child-self-pid")),
+                        "parent and running child must publish the same owned process identity");
+                targetChild.set(child); assertTrue(job.control.awaitCaptured(child));
+                assertTrue(ProcessHandle.of(child).map(ProcessHandle::isAlive).orElse(false));
+                job.operation.cancel();
+                assertTrue(entered.await(5, TimeUnit.SECONDS)); assertEquals(child, enteredChild.get());
+                job.control.advanceCleanup();
                 assertTrue(job.control.pending.await(5, TimeUnit.SECONDS)); assertFalse(job.result.isDone());
                 assertTrue(job.control.receipt.get().livingWorkers() > 0); assertTrue(job.control.receipt.get().livingWorkers() <= 9);
-                release.countDown(); job.failed(); job.physical(); job.protectedFiles();
+                release.countDown();
+                try { job.failed(); job.physical(); job.protectedFiles(); }
+                catch (Exception | AssertionError failure) {
+                    try { dumpOwnedPgDump(job, trace, handles); }
+                    catch (Exception diagnostic) { failure.addSuppressed(diagnostic); }
+                    throw failure;
+                }
             } finally {
                 release.countDown(); Files.writeString(job.control.directory.resolve("release-parent"), "release");
                 Files.writeString(job.control.directory.resolve("release-child"), "release");
             }
+        }
+    }
+    private static void dumpOwnedPgDump(Job job, List<String> trace, Set<Thread> handles) throws Exception {
+        System.out.println("PGDUMP_BLOCKED_DIAGNOSTIC clock="+job.control.clock.get()+" receipt="+job.control.diagnostic()+" resultDone="+job.result.isDone());
+        System.out.println("PGDUMP_HANDLE_TRACE "+trace);
+        for(String name:List.of("child-pid","child-self-pid")) {
+            Path pidFile=job.control.directory.resolve(name);
+            if(Files.exists(PgDumpProcessHelper.pidReadyFile(pidFile))) {
+                long pid=PgDumpTestJobs.readPublishedPid(pidFile);
+                System.out.println("PGDUMP_EXACT_CHILD source="+name+" pid="+pid+" captured="+job.control.descendantPids().contains(pid)+" alive="+ProcessHandle.of(pid).map(ProcessHandle::isAlive).orElse(false));
+            }
+        }
+        Set<Thread> owned=ConcurrentHashMap.newKeySet();owned.add(job.thread);owned.addAll(job.control.threads);owned.addAll(handles);
+        if(job.control.process.get() instanceof PgDumpTestJobs.TrackingProcess tracked) {
+            owned.addAll(tracked.readers);owned.addAll(tracked.controls);System.out.println("PGDUMP_PROCESS_EVENTS "+tracked.events);
+        }
+        for(Thread thread:owned) {
+            System.out.println("PGDUMP_OWNED_THREAD id="+thread.threadId()+" name="+thread.getName()+" state="+thread.getState()+" alive="+thread.isAlive());
+            for(StackTraceElement frame:thread.getStackTrace())System.out.println("  at "+frame);
         }
     }
     @ParameterizedTest @ValueSource(booleans = {false, true})

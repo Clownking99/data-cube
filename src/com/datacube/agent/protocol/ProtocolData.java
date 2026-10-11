@@ -64,6 +64,7 @@ public final class ProtocolData {
         }
         public static History empty(Protocol protocol) { if (protocol == null) throw new ProtocolException(STATE); return new History(protocol,List.of(),2,false); }
         public int bytes() { return bytes; }
+        public int itemCount() { return items.size(); }
         @Override public String toString() { return "AgentHistory[bytes=" + bytes + "]"; }
     }
     public record Request(Protocol protocol, URI baseUri, String model, UserInput input, List<Context> context,

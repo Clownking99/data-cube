@@ -16,6 +16,7 @@ public final class PgDumpProcessHelper {
         String mode = args[0]; Path out = Path.of(args[1]); Path control = Path.of(args[2]);
         Files.writeString(out, "synthetic dump bytes");
         Files.writeString(control.resolve("ready-" + mode), Long.toString(ProcessHandle.current().pid()));
+        if (mode.equals("child")) publishPid(control.resolve("child-self-pid"), ProcessHandle.current().pid());
         switch (mode) {
             case "hang", "child" -> await(control, "release-" + mode);
             case "flood", "stream" -> {

@@ -41,6 +41,8 @@ public final class AgentConfigurationService implements AutoCloseable {
         }
         public AgentSettings settings() { return settings; }
         public long revision() { return revision; }
+        /** Identity check only; no lock, IO, settings read or key access. */
+        public boolean belongsTo(AgentConfigurationService service) { return owner==service; }
         public boolean isCurrent() { return !owner.closed && owner.revision==revision; }
         /** Caller owns this copy and must wipe it; invalidation cannot recall copies already delivered. */
         public char[] copyKey() { return owner.copyKey(this); }

@@ -39,6 +39,7 @@ public final class SerialSessionOperationQueue implements AutoCloseable {
     private boolean accepting = true;
     private boolean callbacksEnabled = true;
     private QueuedOperation<?> current;
+    private boolean publishingTerminal;
     private CompletableFuture<Void> idle = CompletableFuture.completedFuture(null);
 
     public SerialSessionOperationQueue(FxTaskRunner runner) {
@@ -50,7 +51,7 @@ public final class SerialSessionOperationQueue implements AutoCloseable {
         this.uiDispatcher = Objects.requireNonNull(uiDispatcher, "uiDispatcher");
     }
 
-    public synchronized <T> Future<T> submit(
+    public <T> Future<T> submit(
             OperationKind kind,
             Callable<T> operation,
             Consumer<? super T> success,
@@ -59,15 +60,19 @@ public final class SerialSessionOperationQueue implements AutoCloseable {
         Objects.requireNonNull(operation, "operation");
         Objects.requireNonNull(success, "success");
         Objects.requireNonNull(failure, "failure");
-        if (!accepting) throw new RejectedExecutionException("session operation queue is closing");
-        if (current == null && queued.isEmpty()) idle = new CompletableFuture<>();
         QueuedOperation<T> submitted = new QueuedOperation<>(kind, operation, success, failure);
-        queued.addLast(submitted);
+        synchronized (this) {
+            if (!accepting) throw new RejectedExecutionException("session operation queue is closing");
+            discardCancelled();
+            if (current == null && queued.isEmpty()) idle = new CompletableFuture<>();
+            queued.addLast(submitted);
+        }
         scheduleNext();
         return submitted.completion;
     }
 
     public synchronized Snapshot snapshot() {
+        discardCancelled();
         return new Snapshot(accepting, current == null ? null : current.kind, queued.size());
     }
 
@@ -75,16 +80,28 @@ public final class SerialSessionOperationQueue implements AutoCloseable {
         return idle;
     }
 
-    public synchronized CompletionStage<Void> stopAcceptingAndCancelQueued() {
-        accepting = false;
-        while (!queued.isEmpty()) queued.removeFirst().completion.cancel(false);
-        if (current == null) idle.complete(null);
-        return idle;
+    public CompletionStage<Void> stopAcceptingAndCancelQueued() {
+        Deque<QueuedOperation<?>> cancelled;
+        CompletableFuture<Void> result;
+        boolean physicallyIdle;
+        synchronized (this) {
+            accepting = false;
+            cancelled = new ArrayDeque<>(queued);
+            queued.clear();
+            result = idle;
+            physicallyIdle = current == null;
+        }
+        // Future listeners may reenter this queue too; do not invoke them under its monitor.
+        cancelled.forEach(operation -> operation.completion.cancel(false));
+        if (physicallyIdle) result.complete(null);
+        return result;
     }
 
-    public synchronized void reopen() {
-        accepting = true;
-        callbacksEnabled = true;
+    public void reopen() {
+        synchronized (this) {
+            accepting = true;
+            callbacksEnabled = true;
+        }
         scheduleNext();
     }
 
@@ -100,37 +117,46 @@ public final class SerialSessionOperationQueue implements AutoCloseable {
     }
 
     private void scheduleNext() {
-        if (current != null) return;
-        QueuedOperation<?> next;
-        do {
-            next = queued.pollFirst();
-        } while (next != null && next.completion.isCancelled());
-        if (next == null) {
-            idle.complete(null);
-            return;
+        QueuedOperation<?> selected;
+        CompletableFuture<Void> idleResult;
+        synchronized (this) {
+            if (current != null || publishingTerminal) return;
+            discardCancelled();
+            selected = queued.pollFirst();
+            idleResult = selected == null ? idle : null;
+            if (selected != null) current = selected;
         }
-        QueuedOperation<?> selected = next;
-        current = selected;
+        if (selected == null) { idleResult.complete(null); return; }
         try {
             runner.submit(selected::run);
         } catch (RuntimeException rejected) {
-            current = null;
             selected.completion.completeExceptionally(rejected);
-            dispatch(() -> selected.failure.accept(rejected));
-            scheduleNext();
+            publishTerminal(selected, () -> selected.failure.accept(rejected));
         }
     }
 
-    private synchronized void finished(QueuedOperation<?> operation) {
-        if (current == operation) current = null;
-        scheduleNext();
+    private void discardCancelled() {
+        queued.removeIf(operation -> operation.completion.isCancelled());
     }
 
-    private synchronized boolean finishBeforeCallbackIfStopped(QueuedOperation<?> operation) {
-        if (accepting || current != operation) return false;
-        current = null;
-        scheduleNext();
-        return true;
+    private void publishTerminal(QueuedOperation<?> operation, Runnable callback) {
+        CompletableFuture<Void> idleResult;
+        synchronized (this) {
+            if (current != operation) throw new IllegalStateException("session operation ownership changed");
+            current = null;
+            publishingTerminal = true;
+            discardCancelled();
+            idleResult = queued.isEmpty() ? idle : null;
+        }
+        if (idleResult != null) idleResult.complete(null);
+        // Expose physical completion before presentation, but publish this callback
+        // before any successor may start. Dispatchers and callbacks run outside the monitor.
+        try {
+            if (callback != null) dispatch(callback);
+        } finally {
+            synchronized (this) { publishingTerminal = false; }
+            scheduleNext();
+        }
     }
 
     private void dispatch(Runnable callback) {
@@ -179,7 +205,6 @@ public final class SerialSessionOperationQueue implements AutoCloseable {
 
         private void run() {
             Runnable terminalCallback = null;
-            boolean finishedBeforeCallback = false;
             try {
                 try {
                     if (completion.isCancelled()) return;
@@ -191,10 +216,8 @@ public final class SerialSessionOperationQueue implements AutoCloseable {
                         terminalCallback = () -> failure.accept(error);
                     }
                 }
-                finishedBeforeCallback = finishBeforeCallbackIfStopped(this);
-                if (terminalCallback != null) dispatch(terminalCallback);
             } finally {
-                if (!finishedBeforeCallback) finished(this);
+                publishTerminal(this, terminalCallback);
             }
         }
     }

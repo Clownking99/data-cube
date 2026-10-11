@@ -29,7 +29,7 @@ final class LoopbackModels {
         Raw(Handler handler)throws Exception{
             server.bind(new InetSocketAddress(InetAddress.getByName("127.0.0.1"),0));
             thread=new Thread(()->{while(!closed)try(var socket=server.accept()){
-                sockets.add(socket);socket.setSoTimeout(5000);var input=socket.getInputStream();String start=line(input);var headers=new HashMap<String,String>();
+                sockets.add(socket);if(closed)break;socket.setSoTimeout(5000);var input=socket.getInputStream();String start=line(input);var headers=new HashMap<String,String>();
                 for(String s;(s=line(input))!=null&&!s.isEmpty();){int split=s.indexOf(':');if(split<1)throw new IOException("SYNTHETIC_HTTP_HEADER");headers.put(s.substring(0,split).toLowerCase(Locale.ROOT),s.substring(split+1).trim());}
                 int length=Integer.parseInt(headers.getOrDefault("content-length","0"));if(length<0||length>1048576)throw new IOException("SYNTHETIC_HTTP_LENGTH");byte[] body=input.readNBytes(length);if(body.length!=length)throw new EOFException();
                 var request=new Request(start.split(" ")[1],Map.copyOf(headers),body);requests.add(request);var reply=handler.answer(request,requests.size());var output=socket.getOutputStream();writeHeaders(output,reply);writeBody(output,reply);sockets.remove(socket);
