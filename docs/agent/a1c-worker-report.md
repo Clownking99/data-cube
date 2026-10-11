@@ -1,3 +1,81 @@
+# A1c.3 当前验证与镜像交付（2026-10-11）
+
+最终工程冻结于 `55ca3755fd3b0488214efc4b873ce4593b532126`，基于 .2 文档交付 `2abd0267aade7930a7d703e2624d6b3169cf2365`。full 暴露的 SQL 正常回调排序缺陷已按root审查修复：只改变 `SerialSessionOperationQueue` 及其回归测试、SQL关闭夹具诊断信息，3个既有文件；另修正PgDump测试的目标子进程身份前提及失败诊断3个文件，共6个既有输入发生变化。Agent产品/测试与构建配置保持 .2 接受字节。仍为929项工程输入，当前所有新阶段严格绑定新冻结快照。当前 owned 工程进程均已结束，Gradle 交回 root，等待 root 独立镜像探针与交付验收。
+
+## 当前链路
+
+**285 / 0 / 0 / 0 是 .2 历史定向**，原 stage `g11-p3-a1c2-60f60504bdd54090a07731a78e685d12-scene-targeted/eb971e90f333463486103629b2a7e4f3` 保持原件；它不代表新输入的最终通过。a1e81上的323/0/0/0同样仅为加入PgDump夹具修正前的历史结果。本段修复后重新执行原Agent组 + SQL关闭类 + 队列类 + PgDump类，最终新定向见下表。工程原bytes与Git blob的CRLF映射单独保存在commit-binding.json，未把normalize后的blob冒充受验bytes。
+
+| 阶段 | tests / failures / errors / skipped 或结果 | tag / scope UUID |
+| --- | --- | --- |
+| pgdump-final | 78 / 0 / 0 / 0 | `g11-p3-a1c3-2eaa93888b17445a9e9396fd44217114-pgdump-final` / `49dc047ffb344ae9902e9fb116243e20` |
+| targeted | 401 / 0 / 0 / 0 | `g11-p3-a1c3-2eaa93888b17445a9e9396fd44217114-targeted` / `47ca34af19514154a8496648012b4c98` |
+| full | 5037 / 0 / 0 / 3 | `g11-p3-a1c3-6203fcacb59b4d2b8a685dba922fb500-full` / `f91986752ad74e62bf0b6d43f278d276` |
+| buildsrc | 8 / 0 / 0 / 0 | `g11-p3-a1c3-cf93b2cd44a24ba1ab47c5783971e514-buildsrc` / `46bcdc735fc44869a9737a6c4f940f10` |
+| image | actual exit 0; passed | `g11-p3-a1c3-c53e045efb154282866834b825e4a0cb-image` / `a6250ae918df45958f5b95e94ad410e2` |
+| linked | actual exit 0; passed | `g11-p3-a1c3-01fa09c3134f4059a5a2b651cdbbacdc-linked` / `dd29d846e51f4a21affb20c90b8a7f67` |
+
+新的 full 为 `clean test --rerun-tasks --offline --no-daemon`；buildSrc 单独 `:buildSrc:test --rerun-tasks`，不是缓存计数。full 恰好三项既定 live skips：Redis standalone、Oracle Schema Diff 和 PostgreSQL Schema Diff；精确名称/reason 在 `final-audit.json` 与 raw XML 中保存。未连接真实服务。各阶段929输入 before/after相同、12工具 source/frozen SHA相同，raw XML独立重解析；actual outer/host/root exit0、双流 EOF/长度/SHA、捕获后代退出、Job自然为空均核验。负例 helper 预期非零后代保留，不声明所有后代exit0；本段未请求 owner 强制终止。XML参数化身份按文件+ordinal+classname+displayName，未按重复显示名去重。
+
+## SQL队列修复与回归边界
+
+已证实正常操作在current尚未清除时dispatch终态回调，eager UI渲染pending=true可永久留下disabled。确定性红轮8项中2失败：成功/失败两路径的callback snapshot均为SET_MODE，而afterIdle已current=null，visibleDisabled仍true。修复先在monitor内清current、过滤取消后继并保留发布占位，在锁外完成idle/Future通知和dispatch；finally释放占位后才启动后继。submit/reopen遵守占位，runner拒绝同样锁外发布。没有添加等待屏障、更多帧、sleep或强制启用按钮来掩盖；原SQL竞态断言与五秒预算保持。
+
+| Requirement | Evidence |
+| --- | --- |
+| 成功/失败回调不残留旧busy | `currentTerminalCallbackMustNotLeaveVisibleControlsAtOldBusyState(false/true)` |
+| 取消后继在发布前/期间不残留queued busy | `cancelledSuccessorCannotLeaveTerminalControlsBusy(false/true)` |
+| 发布FIFO、reentrant stop/reopen/submit | `predecessorCallbackPublicationCannotBeOvertakenByQueuedSuccessor`、`reentrantCallbackSubmissionCannotOvertakeCurrentPublication` |
+| stop/close物理idle、reopen可用 | `stopOrCloseDuringPublicationSettlesIdleAndReopenRemainsUsable(false/true)` |
+| dispatcher抛出、runner拒绝无锁内回调/后继搁置 | `throwingDispatcherDoesNotStrandQueuedSuccessor`、`runnerRejectionsPublishOutsideMonitorInFifoAndLeaveQueueIdle` |
+| 关闭先physical idle、延后错误呈现 | 既有 `failedCurrentOperationSettlesIdleBeforePublishingTerminalCallback` 与 SQL关闭类22项 |
+| 窄验证命令与结果 | `python -I -S -B scripts/verification/run-owned.py --spec C:\Users\hetia\.codex\worktrees\aed5\朝花夕拾\build\a1c3-7a5da640ee154e9dbe539ed1016320e6\queue-sql-spec.json`，38/0/0/0；最终合并定向/全量见上表 |
+
+## 实际镜像的外置 JavaFX 探针
+
+`AgentConversationImageProbe.java` 与手写 provider fixture `Wire.java` 仅存 ignored build/owned证据，JDK javac 以本段镜像为 `--system` 编译，class放独占shortTemp；镜像 Java 仅外置 patch这两个helper class。生产 AgentConversationPane、AgentConversationTabs、共享AgentModelSession、CSS与协议/runtime类均来自本段实际镜像，没有打包helper或重编译产品类。
+
+8场景、14次 numeric-loopback HTTP：两协议×full/stream的真实发送/接受历史/请求查看器4场景，配置切换不重定向旧draft并显式新会话1，实际Cancel按钮在忽略interrupt的合成工具上UNKNOWN占位到物理结束1，suspend+mandatory关闭等待物理结束后才FX finalizer，另一个合成标签否决关闭、结果CANCELLED后resume/reopen1，关闭否决与新会话保持共享key1。查看器UTF-8 bytes与真实wire逐字节比较；检查API前缀、仅头中fake bearer、无Cookie/正文key、历史/旧私有draft隔离。配置来自显式随机临时文件，所有宿主/accept/socket/handler/session都观察物理结算；realServices=0。源助手SHA、short路径samefile、命令与actual exits完整保留。
+
+镜像在 linked 前后及FX探针前后 inventory 与打包基线相同；既有 linked driver connectCalls=0，合成Redis socketsSettled=true。当前镜像 183 文件、135113240 bytes；runtime/lib/modules 108494657 bytes、SHA `579e0a890ca5870acafca27271d22857c14ea2e32f1dc4bcb25cdbaba412899d`。jimage独立索引/既有class泄漏审计通过，helper/test fixture未进入产品镜像。
+
+精确镜像 scope：`C:\Users\hetia\.codex\worktrees\aed5\朝花夕拾\docs\superpowers\verification\evidence\g11-p3-a1c3-c53e045efb154282866834b825e4a0cb-image\a6250ae918df45958f5b95e94ad410e2\scope.json`；可复核 owned image 规范：`C:\Users\hetia\.codex\worktrees\aed5\朝花夕拾\build\a1c3-7a5da640ee154e9dbe539ed1016320e6\image-spec.json`。linked scope：`C:\Users\hetia\.codex\worktrees\aed5\朝花夕拾\docs\superpowers\verification\evidence\g11-p3-a1c3-01fa09c3134f4059a5a2b651cdbbacdc-linked\dd29d846e51f4a21affb20c90b8a7f67\scope.json`；FX探针结果：`C:\Users\hetia\.codex\worktrees\aed5\朝花夕拾\docs\superpowers\verification\evidence\g11-p3-a1c3-01fa09c3134f4059a5a2b651cdbbacdc-linked\dd29d846e51f4a21affb20c90b8a7f67\a1c3-image-probe-7f8654d7c77e4f47a13971d79e49a431\result.json`。这些均为本机 owned 临时产物，未复制安装或发布。
+
+## 原始失败与诊断边界
+
+首次 full `g11-p3-a1c3-aa149c08ded04cc098a3a01d719532b8-full/848b53a542cb4e55b6e7a3fbf0cbb11b` 为5027项、1failure、0errors、3skips。唯一失败 `PgDumpRunnerReliabilityTest.blockedHandleControlCannotBlockObservationAndItsLateReturnIsStillOwned()` 在line243 release后的 `job.failed()` / `result.get(5s)` 超时。原XML含完整stack/suppressed及同类PGDUMP_PHYSICAL输出；不声明失败方法自身到达physical断言。929输入未变、10进程actual退出与自然物理结算核验，外层exit1完整保留。
+
+随后仅该类 owned窄诊断33/33通过且结算完整，**未复现不等于根因已修复**。原5秒测试时限没有增长。第二次同旧输入full仍5027/1/0/3，失败为 `AppShellSqlTransactionShutdownTest.physicalQueueIdleBeforeFxFailurePresentationStillProtectsWindow` 的PostgreSQL准备阶段Execute disabled（line305）；SQL类窄诊断22/22本身未复现。随后队列受控回调红轮确定性证实上述顺序缺陷，修复后queue+SQL38通过并重新冻结最终合并定向、full与镜像链。SQL诊断规范prepared时沿用2abd metadata、实际仅SQL诊断文件为e5b64221 bytes；history-audit明确二者，不能单凭metadata声称原提交受验。所有旧失败、原始XML和精确输入/退出/流/结算原件保留。第一次规范误带targetedFilters被拒绝在Gradle前、prepare Path/str入口错误同样保留；未捕获成文件的终端输出在setup-failures.json明确为重建说明，不冒充raw transcript。
+
+## PgDump最终夹具与剩余局限
+
+a1e81输入第三轮full为5037/1/0/3，再次出现原PgDump release后5s超时，SQL类未失败。受控12次诊断复现1次，根进程及已捕获后代已死但stdout/stderr read与close仍存活；没有把逻辑取消误报为物理完成。后续12次身份诊断全部通过，原始trace确认初始捕获可为conhost.exe，Java child在parent发布PID后才可明确识别。这证明旧夹具“任意已捕获后代就是目标child”的前提错误，不能证明历史未知pipe holder的身份。
+
+最终恢复单次@Test，parent发布child-pid与运行child自发child-self-pid一致，并等待同PID已捕获且存活后取消；仅目标PID的handle control被阻塞，其余启动后代正常处理。entered再次断言目标PID。原5s、UNKNOWN期间未完成、worker界限、release后物理流与保护文件断言均保留。失败诊断仅输出自有线程/数值PID/receipt，诊断IO错误作为suppressed，原失败仍抛出。没有PgDump产品修改，不能声称所有历史超时完全根治。两轮诊断的原件、929输入、12工具、10进程与双流审计见pgdump-phase-audit.json；最终新窄回归、合并定向及clean full见当前链路。
+
+| Requirement | Evidence |
+| --- | --- |
+| running child身份与捕获绑定 | parent child-pid == child child-self-pid，awaitCaptured(child)，enteredChild == child |
+| blocked control期间UNKNOWN且物理未结算 | 原pending、result未done与livingWorkers断言 |
+| release后的物理流/线程/文件结算 | 原job.failed()、job.physical()、job.protectedFiles()与owned raw XML |
+| 不夸大历史修复范围 | pgdump-phase-audit.json保留已识别夹具缺陷和未证明的未知pipe holder局限 |
+
+## 镜像阶段规范与外置探针失败留存
+
+首轮linked `g11-p3-a1c3-1855acea32f041ec8272344a270df406-linked/a0b089122f3749188d27ad18acd7e82a` 因本段prepare错误生成不同runtime parent，被Bind-OwnedImage在镜像进程启动前拒绝 `UNADMITTED_IMAGE_RUNTIME`；8个前置/收尾owned进程均正常结束、outer实际exit1、929输入与12工具未变，Job自然为空。已用同源镜像parent和新UUID规范修正，未改工程或镜像。原规范/双流/失败记录见linked-parent-refused-audit.json。
+
+首轮外置JavaFX探针在随后通过的linked `g11-p3-a1c3-362c1202c1d6459fb410472b2274c943-linked/e6a9b34c1d774202b8a2932e1a4085ec` 中，前6场景通过，mandatory关闭完成后再次open时NPE。探针误把整个容器COMPLETED关闭后的CLOSED状态当作可重开；产品AsyncManagedTabRegistry定义COMPLETED->CLOSED，CANCELLED->OPEN。修正仅发生在外置helper：加入另一个否决关闭的合成标签，并明确断言CANCELLED后resume/reopen，保持UNKNOWN、物理等待、FX finalizer、key与历史断言。失败的两个helper冻结原件、4个owned进程/完整流和outer exit1均保留，镜像前后清单相同，929输入与12工具相同，Job自然为空；没有产品修改。修正后用新linked UUID成功执行全部8场景/14请求，见当前链路与probe-lifecycle-failure-audit.json。
+
+## 封存与限制
+
+本段归档 `docs/agent/evidence/agent-a1c3-7a5da640ee154e9dbe539ed1016320e6.raw.zip`、同名manifest/audit保存精确 owned成功/失败根、当前工程原bytes、所有本段助手/规范/审计和报告。manifest逐项原路径/长度/SHA；独立重读原件与ZIP一致。运行home/temp/cache/class/JAR/exe树不打包；ignore只追加本段确切owned根。旧.1/.2 ZIP保持原SHA，归档后不编辑已封存助手或原件。
+
+本段是自动化实际Scene/控件与镜像Java验证；人工原生桌面、真实模型兼容/账单、真数据库/MCP、安装签名发布仍未验，PgDump夹具身份前提缺陷已识别并修正；产品在父进程退出期间原子捕获新生后代的能力仍未证实，历史超时的未知pipe holder身份未被证明。root独立8场景镜像探针尚未在本段执行，不写为已通过。没有新线程/代理/自动化、A2、fetch/push/tag/PR/主线合并、全局配置或root计划/CURRENT/协调文档变更。
+
+---
+
+以下为原.2/.1历史报告：
+
 # A1c.1 Worker Report
 
 ## A1c.2 最终交付（2026-10-11）
