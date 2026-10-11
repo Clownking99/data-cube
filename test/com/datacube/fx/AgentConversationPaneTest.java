@@ -136,6 +136,21 @@ class AgentConversationPaneTest {
             h.fx(() -> {assertTrue(h.visible().contains("CONTENT_TYPE"));assertFalse(h.visible().contains("must not display as answer"));});
         }
     }
+    @ParameterizedTest @ValueSource(strings={"not-prepared","prepared","transport-attempted"})
+    void requestViewerDistinguishesUnsentAndUnconfirmedDelivery(String phase)throws Exception{
+        boolean prepared=phase.equals("prepared");var tools=new HostTools(Map.of(SyntheticTool.SEARCH_CATALOG,(HostTools.Tool)i -> output(i,FactStatus.SUCCESS)),Set.of());
+        try(var model=new Model((r,n) -> prepared?tool(Protocol.RESPONSES,r,true):answer(Protocol.RESPONSES,true,"unused"))){
+            var original=settings(model.uri(),Protocol.RESPONSES,prepared);var b=new Budget(10,16384,phase.equals("not-prepared")?1:65536,65536,262144,4,prepared?1:4,15000,32768);
+            var profile=original.profile();var limited=new AgentSettings(original.model(),new AgentProfile(profile.id(),profile.tools(),profile.sendMetadata(),profile.sendPreview(),b),original.keyMode());
+            try(var h=new Harness(limited,tools,null)){
+                if(phase.equals("transport-attempted"))model.server.stop(0);
+                h.send("viewer state input");h.settled(1);var attempt=h.session.conversationView().orElseThrow().attempts().getFirst();assertFalse(attempt.historyAccepted());var evidence=attempt.requests().getLast();
+                var expected=phase.equals("not-prepared")?com.datacube.agent.runtime.ConversationData.EvidenceStage.NOT_PREPARED:prepared?com.datacube.agent.runtime.ConversationData.EvidenceStage.PREPARED:com.datacube.agent.runtime.ConversationData.EvidenceStage.TRANSPORT_ATTEMPTED;
+                assertEquals(expected,evidence.stage());assertEquals(prepared?1:0,model.requests.size());
+                h.fx(() -> {h.node("agent-request-details",TitledPane.class).setExpanded(true);h.node("agent-request-select",ComboBox.class).getSelectionModel().selectLast();String source=h.node("agent-request-source",TextArea.class).getText();String text=h.node("agent-request-body",TextArea.class).getText();assertArrayEquals(evidence.body(),bytes(text));assertTrue(source.contains(phase.equals("not-prepared")?"未准备，未发送":prepared?"已准备，未调用传输":"已提交给传输层，送达未确认"),source);assertFalse(text.contains(KEY));if(phase.equals("not-prepared"))assertEquals("viewer state input",h.draft().getText());});
+            }
+        }
+    }
     @Test void truncatedHostSuccessRemainsVisiblyIncompleteDespiteModelSuccessClaim()throws Exception{
         var tools=new HostTools(Map.of(SyntheticTool.SEARCH_CATALOG,(HostTools.Tool)i -> new ToolOutput(new Source(i.binding().scope(),i.binding().revision(),Instant.now(),Sensitivity.METADATA,Completeness.TRUNCATED),FactStatus.SUCCESS,StrictJson.parse(bytes("{}"),256),List.of())),Set.of());
         try(var model=new Model((r,n) -> n==1?tool(Protocol.CHAT_COMPLETIONS,r,true):answer(Protocol.CHAT_COMPLETIONS,true,"全部成功"));var h=new Harness(settings(model.uri(),Protocol.CHAT_COMPLETIONS,true),tools,null)){
