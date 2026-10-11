@@ -354,3 +354,13 @@ root已预审worker外置image8场景/预期14请求探针，要求编译classes
 已批准限定队列修复：完成操作先清current并持有终态发布占位，锁外dispatch，finally释放占位才启动后继；取消的排队项不留旧busy，保持FIFO、可重入提交、停止/恢复、拒绝提交及关闭时physical idle早于错误呈现。保留SQL原断言和原超时，不强行启用按钮。worker独占Gradle，先队列/SQL窄回归，再重新冻结Agent+SQL定向和完整链；此前285结果转为历史，不能代表新增SQL工程字节。
 
 失败/未验：root审计初版错误假定XML显示名唯一，遇到七组同名POSTGRESQL/ORACLE参数化实例而拒绝；v2以文件+ordinal+class+显示名逐项计数，没有去重或少算。历史精确输入恢复只对明确三个SQL文件使用已知提交候选，长度与SHA必须完全匹配，并单列Git行尾表示。旧PgDump超时根因仍未明；当前main生产代码未合A1c，镜像/main新复验、人工桌面和真服务仍待验。
+
+### C28.3 队列修复通过定向，重复PgDump失败继续定位
+
+worker提交a1e81d32e31012fa4b05e416b922c7117f09564e；root独立阅读队列97行差异及屏障回归，确认发布占位涵盖成功/失败、取消排队项、重入submit/stop/reopen、close抑制、dispatcher异常和runner拒绝。Future取消/idle完成也在锁外，关闭物理idle无需等待FX错误展示。8c5085ed窄定向38/0/0/0、21f8ac9c最终Agent+SQL定向323/0/0/0均由root按929输入、12工具、10进程及原XML独立审核通过。
+
+13个工程差异严格匹配本轮输入快照；CSS和三个SQL文件只有Git LF与磁盘CRLF表示区别，其余原字节相同，分别记录SHA。见worker-final-source-audit.json、worker-queue-sql-fixed-audit.json、worker-a1c3-final-targeted-audit.json。root首次最终定向审计误选已存在的旧阶段输出名，被不可覆盖断言拒绝；改用A1c.3唯一名称，不覆盖旧原件。
+
+随后18617d84轮clean full又报告同一个PgDumpRunnerReliabilityTest.blockedHandleControlCannotBlockObservationAndItsLateReturnIsStillOwned的释放后5秒超时。当前不能接受full或开始后续打包；待其自然结算后冻结原件，再补受控作业诊断，区分handle调用、root/后继、流EOF和worker的物理状态。禁止延长等待、跳过或靠重复full寻求一次通过。root同步只读审查，未并发Gradle；本轮暂不宣称PgDump根因或修复完成。
+
+该full随后自然结束，root独立核5037 total /1 failure /0 errors /3既定live跳过，即5033通过；929当前输入与前后冻结、10实际进程和流校验通过。worker-ui-full3-failure-audit.json明确productAccepted=false。开发保留a1e81基线/323规范/第三full规范后，进入新UUID诊断；旧原件不覆盖。
