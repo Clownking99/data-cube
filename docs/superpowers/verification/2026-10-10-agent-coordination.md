@@ -364,3 +364,29 @@ worker提交a1e81d32e31012fa4b05e416b922c7117f09564e；root独立阅读队列97�
 随后18617d84轮clean full又报告同一个PgDumpRunnerReliabilityTest.blockedHandleControlCannotBlockObservationAndItsLateReturnIsStillOwned的释放后5秒超时。当前不能接受full或开始后续打包；待其自然结算后冻结原件，再补受控作业诊断，区分handle调用、root/后继、流EOF和worker的物理状态。禁止延长等待、跳过或靠重复full寻求一次通过。root同步只读审查，未并发Gradle；本轮暂不宣称PgDump根因或修复完成。
 
 该full随后自然结束，root独立核5037 total /1 failure /0 errors /3既定live跳过，即5033通过；929当前输入与前后冻结、10实际进程和流校验通过。worker-ui-full3-failure-audit.json明确productAccepted=false。开发保留a1e81基线/323规范/第三full规范后，进入新UUID诊断；旧原件不覆盖。
+
+### C28.4 PgDump夹具身份前提已证实，修正后重新冻结
+
+a9fd7e76的684e6fe6窄诊断12次中1失败，root独立核929输入与10进程、原始XML及自有线程栈。超时当时root/已捕获后代已退出，4个worker仍在stdout/stderr的native readBytes和close0，2个流未结算；normal/force/handle控制线程均已终止。生产保持cleanupPending、拒绝发布和释放资源符合事实，不能强制将其当完成。原件见worker-pgdump-state-failure-audit.json。
+
+723bbe1c的48ab2c97身份诊断记录初始后代文件名为conhost.exe，父helper完整发布并被runner捕获的实际child则是另一java.exe PID；原captured(any descendant)不是目标helper就绪信号。加入精确PID等待后的12次诊断均通过，root重数12/0/0/0并核929输入/10进程。此轮随后两个测试文件已被修订，审计用已知提交原字节与历史输入SHA精确匹配并另存，不声称是当前工程通过。第一次审计因新增child-self-pid使helper也变化而拒绝；v2把该明确文件纳入精确历史恢复，见worker-pgdump-exact-diagnostic-audit-v2.json，未覆盖旧原件。
+
+最终修正限定测试夹具：父、子双方发布同一PID并验证runner已捕获，阻塞的handleControl/entered明确绑定该PID，其他本作业后代正常处理。恢复单次@Test，保留原5秒、cleanupPending、worker上限、实际物理收尾及旧文件保护断言；有限重复只作为诊断证据。失败诊断仅自有线程/数值状态且诊断异常为suppressed。root已审查方向，等待正式版本与新定向/full/buildSrc/image/linked及镜像探针。
+
+已查明的是该夹具把启动期后代误作目标child的前提缺陷，不能据此承诺启动瞬间新生后代被原子捕获，或所有历史native pipe超时完全根治。真实pg_dump/数据库、未知pipe holder和原生平台物理停止限制仍分别保留。本轮生产PgDumpRunner未因此改成逻辑取消即完成。
+
+正式工程冻结55ca3755fd3b0488214efc4b873ce4593b532126。root已审核PgDump窄回归78/0/0/0，以及2eaa9388最终Agent+SQL+PgDump定向401/0/0/0；每轮929输入、12工具、10进程及原始XML/流均通过。16个工程差异严格对应受验字节；仅既有CSS和三个SQL文件有已证明的Git/磁盘行尾表示差别。回执为worker-pgdump-final-audit.json、worker-55ca-targeted-audit.json、worker-55ca-source-audit.json。6203fcac新clean full仍在执行，尚不能接受全链。
+
+root只准备了新的main环境build/a1c-main-9f5c726ec95e4aba8ae31e26df0e4e51，11个最终筛选器，C:独占UUID目录真实短别名DA3E93~1及既有owned公共cache均samefile验证；gradleStarted=false，未冻结main工程输入或运行测试。等worker全链/镜像与独立root探针通过、实际合main后才在该环境绑定main SHA并启动完整复验。
+
+## C29 A1c.3 独立接受，移交 main 集成
+
+接受 worker 文档交付 b2c28f0b824a2014514d460743d3bf46ad609950，工程冻结55ca3755。最终401/0/0/0、clean full5037/0/0/3（5034通过）、强制buildSrc8/0/0/0均独立重数；929输入、12工具、每轮10实际进程/流/自然结算通过。image10进程、最终linked17基础进程加4外置探针进程全部核对，镜像183文件保持身份。外置8场景14请求及其源/实际输出逐字节核验通过。SQL队列修复和PgDump夹具范围见C28，Agent生产代码未在.3扩展。
+
+worker5113个ZIP条目与原件逐项一致，13783326 bytes，SHA eb330a39195b2a969b2446a61764006847d90555dd435a3e1d9d1da8e923cf88。提交后的工程输入不变；报告/manifest等Git行尾表示单列。root审计初版套用.2 manifest字段、后又笼统排除全部properties而拒绝；改成.3精确字段及仅允许公开工程gradle-wrapper.properties/trusted-keys.properties后通过，未读取用户配置。探针输出最初用read_text自动转换换行导致比对拒绝，改原字节解码后通过；原进程流SHA校验没有放宽。
+
+worker前一linked因runtime parent不一致被入口拒绝；其首个FX助手误在COMPLETED关闭的容器上重开。均保留失败原件；只纠正验证规范/助手，用新UUID完成。root另以自己的真实镜像控件探针核8场景：两协议success/failure/next history与wire、配置切换、空配置/缺key、截断宿主事实、UNKNOWN关闭、首段SSE先显示而后终态。最终scope g11-p3-a1c-root-9c42265b8e454a9b97ad7a48f9706d6d-image-fx/bde61190a3f446958387071a3860a4d1；5实际进程exit0/自然结算、183镜像文件前后相同、9份模块许可与锁定JAR原字节相同。2张合成Scene截图逐张查看，实际尺寸800×650和1006×721，不冒称360窄窗；.2已有独立360截图。
+
+root首次探针在后台配置已有值但FX按钮尚未就绪时点击失败；第二次手写SSE漏model/created被严格协议拒绝。只改助手等实际控件就绪/补齐合法字段，不增加等待、不修改产品，两个失败scope及自然结算原件保留。此前旧助手/截图/失败不当作最终通过。相关root审计在build/agent-a1c-root-9a860023b18b49d18fb68711e476f6c4：worker-55ca-full/buildsrc/image-linked-audit、worker-a1c3-probe/archive-audit、worker-image-fx-audit。
+
+worker已停止并交还Gradle。本检查点之后root本地合并精确交付SHA，绑定合并后main实际929字节，在已准备新UUID环境顺序执行定向、clean全量、强制buildSrc、image、linked及独立镜像探针。main复验尚未完成，暂不称A1c交付。真模型/账单、DB/MCP、人工桌面、安装签名发布仍未验；不启动A2、不推送/tag。
