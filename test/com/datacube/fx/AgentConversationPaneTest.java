@@ -81,6 +81,11 @@ class AgentConversationPaneTest {
     }
     static void walk(javafx.scene.Node node,StringBuilder text){if(node instanceof Label l)text.append(l.getText()).append('\n');if(node instanceof TextArea t)text.append(t.getText()).append('\n');if(node instanceof javafx.scene.Parent p)for(var child:p.getChildrenUnmodifiable())walk(child,text);}
     static void theme(Scene scene,String theme){scene.getStylesheets().setAll(AgentConversationPaneTest.class.getResource("theme-base.css").toExternalForm(),AgentConversationPaneTest.class.getResource("theme-"+theme+".css").toExternalForm());}
+    static void snapshot(Scene scene,String palette,int width){
+        var image=scene.getRoot().snapshot(null,null);var rendered=new java.awt.image.BufferedImage((int)image.getWidth(),(int)image.getHeight(),java.awt.image.BufferedImage.TYPE_INT_ARGB);
+        for(int y=0;y<rendered.getHeight();y++)for(int x=0;x<rendered.getWidth();x++)rendered.setRGB(x,y,image.getPixelReader().getArgb(x,y));
+        try{assertTrue(javax.imageio.ImageIO.write(rendered,"png",Path.of(System.getProperty("java.io.tmpdir"),"agent-scene-"+palette+"-"+width+".png").toFile()));}catch(java.io.IOException failure){throw new AssertionError("SYNTHETIC_SCENE_SNAPSHOT",failure);}
+    }
     static Reply answer(Protocol protocol,boolean stream,String text){return new Reply(SceneReplies.answer(protocol,stream,false,"","",text,false),stream);}
     static Reply tool(Protocol protocol,byte[] request,boolean stream){var tree=JSON.readTree(request);var schema=tree.get("tools").get(0);if(protocol==Protocol.CHAT_COMPLETIONS)schema=schema.get("function");var properties=schema.get("parameters").get("properties");return new Reply(SceneReplies.answer(protocol,stream,true,properties.get("scope").get("const").asString(),properties.get("revision").get("const").asString(),"before-tool",false),stream);}
     static ToolOutput output(HostTools.Invocation invocation,FactStatus status){return new ToolOutput(new Source(invocation.binding().scope(),invocation.binding().revision(),Instant.parse("2026-10-11T00:00:00Z"),Sensitivity.METADATA,Completeness.COMPLETE),status,StrictJson.parse(bytes("{\"hostFact\":true}"),256),List.of());}
@@ -214,7 +219,7 @@ class AgentConversationPaneTest {
     void narrowAndWideThemeScenesKeepPrimaryControlsInsideViewport(String palette)throws Exception{
         try(var model=new Model((r,n) -> answer(Protocol.RESPONSES,true,"plain <script>no execution</script>"));var h=new Harness(settings(model.uri(),Protocol.RESPONSES,false))){
             h.send("plain input");h.settled(1);assertTrue(h.session.conversationView().orElseThrow().attempts().getFirst().historyAccepted());
-            h.fx(() -> {theme(h.scene,palette);h.node("agent-request-details",TitledPane.class).setExpanded(true);for(int width:new int[]{360,1100}){h.scene.getRoot().resize(width,600);h.scene.getRoot().applyCss();h.scene.getRoot().layout();for(String id:List.of("agent-chat-send","agent-chat-cancel","agent-chat-new","agent-chat-config")){var b=h.button(id);var bounds=b.localToScene(b.getBoundsInLocal());assertTrue(bounds.getMinX()>=0&&bounds.getMaxX()<=width,id+" width "+width);assertTrue(bounds.getMinY()>=0&&bounds.getMaxY()<=600,id+" vertical");}String shown=h.visible();assertTrue(shown.contains("<script>no execution</script>"),shown);assertTrue(h.scene.getRoot().lookupAll("WebView").isEmpty());}});
+            h.fx(() -> {theme(h.scene,palette);h.node("agent-request-details",TitledPane.class).setExpanded(true);for(int width:new int[]{360,1100}){h.scene.getRoot().resize(width,600);h.scene.getRoot().applyCss();h.scene.getRoot().layout();for(String id:List.of("agent-chat-send","agent-chat-cancel","agent-chat-new","agent-chat-config")){var b=h.button(id);var bounds=b.localToScene(b.getBoundsInLocal());assertTrue(bounds.getMinX()>=0&&bounds.getMaxX()<=width,id+" width "+width);assertTrue(bounds.getMinY()>=0&&bounds.getMaxY()<=600,id+" vertical");}String shown=h.visible();assertTrue(shown.contains("<script>no execution</script>"),shown);assertTrue(h.scene.getRoot().lookupAll("WebView").isEmpty());snapshot(h.scene,palette,width);}});
         }
     }
 }
