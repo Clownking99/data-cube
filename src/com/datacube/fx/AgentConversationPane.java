@@ -249,7 +249,12 @@ final class AgentConversationPane {
     private static String kind(ContentKind kind){return switch(kind){case CONTROLS->"系统控制";case ACCEPTED_HISTORY->"已接受历史";case CURRENT_CONTINUATION->"本次运行续接";case USER_INPUT->"本次用户输入";case CONTEXT->"宿主上下文";case TOOL_DEFINITIONS->"工具定义";case OPAQUE_CONTINUATION->"不透明续接数据（非推理说明）";};}
     private static String stage(EvidenceStage stage){return switch(stage){case NOT_PREPARED->"未准备，未发送";case PREPARED->"已准备，未调用传输";case TRANSPORT_ATTEMPTED->"已提交给传输层，送达未确认";case RESPONSE_OBSERVED->"已收到服务响应";};}
     private static String outcome(Outcome outcome){return switch(outcome){case COMPLETED->"完整回答";case TOOL_CALLS->"工具调用提议";case REFUSED->"拒答";case FAILED->"失败";case INCOMPLETE->"截断/未完成";case FILTERED->"被过滤";};}
-    private static String state(View run){return switch(run.state()){case REQUESTING->"请求中";case TOOL_RUNNING->"工具执行中";case NEEDS_CLARIFICATION->"等待补充";case COMPLETED->run.model().map(m -> outcome(m.outcome())).orElse("完成");case FAILED->"失败";case CANCELLING->"取消中";case CANCELLED->"已取消";case SETTLEMENT_UNKNOWN->"收尾未确认，等待物理完成；暂不能发送或新建对话";}+run.failure().map(c -> " · "+message(c)).orElse("");}
+    private static String completed(View run){
+        if(run.facts().stream().anyMatch(f -> f.state()==ToolState.ERROR))return "模型已回答，工具失败；本次不纳入历史";
+        if(run.facts().stream().anyMatch(f -> f.output().isPresent()&&f.output().orElseThrow().source().completeness()!=Completeness.COMPLETE))return "模型已回答，工具结果不完整；本次不纳入历史";
+        return run.model().map(m -> outcome(m.outcome())).orElse("完成");
+    }
+    private static String state(View run){return switch(run.state()){case REQUESTING->"请求中";case TOOL_RUNNING->"工具执行中";case NEEDS_CLARIFICATION->"等待补充";case COMPLETED->completed(run);case FAILED->"失败";case CANCELLING->"取消中";case CANCELLED->"已取消";case SETTLEMENT_UNKNOWN->"收尾未确认，等待物理完成；暂不能发送或新建对话";}+run.failure().map(c -> " · "+message(c)).orElse("");}
     private static String message(RuntimeFailure.Code code){return switch(code){case BUSY->"仍有工作未收尾，请稍后重试。";case CONFIG_CHANGED,SCOPE_CHANGED,CONTINUATION->"设置或会话已变化，请新建对话；草稿已保留。";case CLOSED->"当前暂停接收消息，草稿已保留。";case CONVERSATION_LIMIT,EVIDENCE_LIMIT,HISTORY_LIMIT,EVENT_BACKPRESSURE,REQUEST_LIMIT,RESPONSE_LIMIT->"达到内容或预算上限，请等待收尾后新建对话。";case CANCELLED->"本次请求已取消。";default->"本次未完整完成（"+code+"），请检查模型设置或重试。";};}
     private static boolean validDraft(String text){
         if(text.length()>65536)return false;int bytes=0;

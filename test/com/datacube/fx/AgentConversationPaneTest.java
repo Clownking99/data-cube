@@ -140,7 +140,7 @@ class AgentConversationPaneTest {
         var tools=new HostTools(Map.of(SyntheticTool.SEARCH_CATALOG,(HostTools.Tool)i -> new ToolOutput(new Source(i.binding().scope(),i.binding().revision(),Instant.now(),Sensitivity.METADATA,Completeness.TRUNCATED),FactStatus.SUCCESS,StrictJson.parse(bytes("{}"),256),List.of())),Set.of());
         try(var model=new Model((r,n) -> n==1?tool(Protocol.CHAT_COMPLETIONS,r,true):answer(Protocol.CHAT_COMPLETIONS,true,"全部成功"));var h=new Harness(settings(model.uri(),Protocol.CHAT_COMPLETIONS,true),tools,null)){
             h.send("truncated fact");h.settled(1);assertFalse(h.session.conversationView().orElseThrow().attempts().getFirst().historyAccepted());
-            h.fx(() -> {String shown=h.visible();assertTrue(shown.contains("全部成功"),shown);assertTrue(shown.contains("宿主工具 · search_catalog · 成功 · 截断结果"),shown);assertTrue(shown.contains("本次未纳入后续历史"),shown);});
+            h.fx(() -> {String shown=h.visible();assertTrue(shown.contains("全部成功"),shown);assertTrue(shown.contains("宿主工具 · search_catalog · 成功 · 截断结果"),shown);assertTrue(shown.contains("本次未纳入后续历史"),shown);assertTrue(h.label("agent-chat-status").getText().contains("工具结果不完整"));});
         }
     }
     @Test void saturatedSubmissionPreservesDraftAndUtf8BoundariesRejectWithoutHttp()throws Exception{
@@ -168,7 +168,8 @@ class AgentConversationPaneTest {
             UUID old=h.session.conversationView().orElseThrow().conversationId();var entered=new CountDownLatch(1);worker.execute(() -> {entered.countDown();uninterruptible(h.release);});gate(entered);
             h.fx(() -> {h.draft().setText("old private draft");h.button("agent-chat-new").fire();assertTrue(h.draft().isDisabled());assertTrue(h.button("agent-chat-send").isDisabled());assertEquals("old private draft",h.draft().getText());h.draft().setText("programmatic late edit");assertEquals("old private draft",h.session.conversationView().orElseThrow().draft());});
             assertEquals(old,h.session.conversationView().orElseThrow().conversationId());assertTrue(model.requests.isEmpty());h.release.countDown();h.eventually(() -> !h.button("agent-chat-new").isDisabled());
-            assertNotEquals(old,h.session.conversationView().orElseThrow().conversationId());assertEquals("",h.session.conversationView().orElseThrow().draft());h.fx(() -> {assertEquals("",h.draft().getText());assertFalse(h.draft().isDisabled());});
+            var opened=h.session.conversationView().orElseThrow();assertNotEquals(old,opened.conversationId());assertEquals("",opened.draft());assertTrue(opened.attempts().isEmpty());assertEquals(2,opened.acceptedHistoryBytes());h.fx(() -> {assertEquals("",h.draft().getText());assertFalse(h.draft().isDisabled());});
+            h.send("explicit fresh input");h.settled(1);assertEquals(1,model.requests.size());String wire=new String(model.requests.getFirst(),StandardCharsets.UTF_8);assertTrue(wire.contains("explicit fresh input"));assertFalse(wire.contains("old private draft"));assertFalse(wire.contains("programmatic late edit"));
         }
     }
     @Test void suspendBeforeMandatoryCloseUnknownAndOtherTabRejectResumeCannotReviveRun()throws Exception{
@@ -198,11 +199,11 @@ class AgentConversationPaneTest {
             h.fx(() -> h.button("agent-chat-new").fire());h.eventually(() -> !h.button("agent-chat-new").isDisabled());h.fx(() -> assertEquals("",h.draft().getText()));h.send("explicit new input");h.settled(1);String wire=new String(second.requests.getFirst(),StandardCharsets.UTF_8);assertFalse(wire.contains("private"));assertTrue(wire.contains("explicit new input"));
         }
     }
-    @ParameterizedTest @ValueSource(strings={"refused","incomplete","http","clarification"})
+    @ParameterizedTest @ValueSource(strings={"refused","incomplete","http","clarification","tool-error"})
     void incompleteResultsNeverClaimAcceptedHistoryOrSuccessfulToolFact(String kind)throws Exception{
-        var tools=new HostTools(Map.of(SyntheticTool.SEARCH_CATALOG,(HostTools.Tool)i -> output(i,FactStatus.NEEDS_CLARIFICATION)),Set.of());
+        var tools=new HostTools(Map.of(SyntheticTool.SEARCH_CATALOG,(HostTools.Tool)i -> output(i,kind.equals("tool-error")?FactStatus.ERROR:FactStatus.NEEDS_CLARIFICATION)),Set.of());
         try(var model=new Model((r,n) -> {
-            if(kind.equals("clarification"))return tool(Protocol.RESPONSES,r,true);
+            if(kind.equals("clarification")||kind.equals("tool-error"))return n==1?tool(Protocol.RESPONSES,r,true):answer(Protocol.RESPONSES,true,"model still answers");
             String raw=SceneReplies.answer(Protocol.RESPONSES,true,false,"","","partial",false);
             if(kind.equals("incomplete")){int at=raw.lastIndexOf("data: ");raw=raw.substring(0,at)+raw.substring(at).replace("response.completed","response.incomplete").replaceFirst("\"status\":\"completed\"","\"status\":\"incomplete\"");}
             if(kind.equals("refused"))raw=raw.replace("response.output_text","response.refusal").replace("\"output_text\"","\"refusal\"").replace("\"text\":","\"refusal\":").replace("\"partial\"","\"no\"");
@@ -213,7 +214,8 @@ class AgentConversationPaneTest {
             if(kind.equals("http"))assertEquals(Optional.of(RuntimeFailure.Code.SERVER),result.run().failure());
             if(kind.equals("clarification"))assertEquals(State.NEEDS_CLARIFICATION,result.run().state());
             if(kind.equals("refused"))assertEquals(Outcome.REFUSED,result.run().model().orElseThrow().outcome());
-            h.fx(() -> {String shown=h.visible();assertTrue(shown.contains("本次未纳入后续历史"),shown);if(kind.equals("clarification")){assertTrue(shown.contains("宿主工具 · search_catalog · 等待补充"),shown);assertTrue(shown.contains("不会恢复本次工具执行"),shown);}if(kind.equals("refused"))assertTrue(shown.contains("模型拒答"),shown);assertFalse(shown.contains("arbitrary-error-body"),shown);});
+            if(kind.equals("tool-error"))assertEquals(ToolState.ERROR,result.run().facts().getFirst().state());
+            h.fx(() -> {String shown=h.visible();assertTrue(shown.contains("本次未纳入后续历史"),shown);if(kind.equals("clarification")){assertTrue(shown.contains("宿主工具 · search_catalog · 等待补充"),shown);assertTrue(shown.contains("不会恢复本次工具执行"),shown);}if(kind.equals("refused"))assertTrue(shown.contains("模型拒答"),shown);if(kind.equals("tool-error")){assertTrue(shown.contains("宿主工具 · search_catalog · 失败"),shown);assertTrue(h.label("agent-chat-status").getText().contains("工具失败"));}assertFalse(shown.contains("arbitrary-error-body"),shown);});
         }
     }
     @Test void reservationRefusalDoesNotConstructOrLoadAndInitializationFailureAbortsActualPane()throws Exception{
