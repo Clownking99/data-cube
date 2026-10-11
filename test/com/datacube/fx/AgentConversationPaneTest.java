@@ -121,7 +121,7 @@ class AgentConversationPaneTest {
         var tools=new HostTools(Map.of(SyntheticTool.SEARCH_CATALOG,(HostTools.Tool)i -> new ToolOutput(new Source(i.binding().scope(),i.binding().revision(),Instant.now(),Sensitivity.METADATA,Completeness.TRUNCATED),FactStatus.SUCCESS,StrictJson.parse(bytes("{}"),256),List.of())),Set.of());
         try(var model=new Model((r,n) -> n==1?tool(Protocol.CHAT_COMPLETIONS,r,false):answer(Protocol.CHAT_COMPLETIONS,false,"全部成功"));var h=new Harness(settings(model.uri(),Protocol.CHAT_COMPLETIONS,true),tools,null)){
             h.send("truncated fact");h.settled(1);assertFalse(h.session.conversationView().orElseThrow().attempts().getFirst().historyAccepted());
-            h.fx(() -> {assertTrue(h.visible().contains("全部成功"));assertTrue(h.visible().contains("宿主工具 · search_catalog · 成功 · 截断结果"));assertTrue(h.visible().contains("本次未纳入后续历史"));});
+            h.fx(() -> {String shown=h.visible();assertTrue(shown.contains("全部成功"),shown);assertTrue(shown.contains("宿主工具 · search_catalog · 成功 · 截断结果"),shown);assertTrue(shown.contains("本次未纳入后续历史"),shown);});
         }
     }
     @Test void saturatedSubmissionPreservesDraftAndUtf8BoundariesRejectWithoutHttp()throws Exception{
@@ -136,7 +136,7 @@ class AgentConversationPaneTest {
         CountDownLatch entered=new CountDownLatch(1),release=new CountDownLatch(1);
         var tools=new HostTools(Map.of(SyntheticTool.SEARCH_CATALOG,(HostTools.Tool)i -> {entered.countDown();uninterruptible(release);return output(i,FactStatus.SUCCESS);}),Set.of());
         try(var model=new Model((r,n) -> tool(Protocol.CHAT_COMPLETIONS,r,true));var h=new Harness(settings(model.uri(),Protocol.CHAT_COMPLETIONS,true),tools,null)){
-            try{h.send("block tool");gate(entered);h.fx(() -> h.button("agent-chat-cancel").fire());h.eventually(() -> h.label("agent-chat-status").getText().contains("收尾未确认"));
+            try{h.send("block tool");gate(entered);h.eventually(() -> !h.button("agent-chat-cancel").isDisabled());h.fx(() -> h.button("agent-chat-cancel").fire());h.eventually(() -> h.label("agent-chat-status").getText().contains("收尾未确认"));
                 h.fx(() -> {assertTrue(h.button("agent-chat-send").isDisabled());assertTrue(h.button("agent-chat-new").isDisabled());h.pane.confirmCloseWith(() -> true);Event.fireEvent(h.tab,new Event(Tab.TAB_CLOSE_REQUEST_EVENT));});
                 h.eventually(() -> h.tab.isDisabled());assertFalse(h.pane.disposed());assertEquals(RuntimeFailure.Code.BUSY,h.session.openConversation(h.session.configurationView().orElseThrow().revision()).get(3,TimeUnit.SECONDS).error());assertEquals(1,model.requests.size());
                 release.countDown();h.eventually(() -> h.pane.disposed());assertFalse(FxUiTestSupport.call(() -> ((TabPane)h.tabs.getNode()).getTabs().contains(h.tab)));assertEquals(AgentModelSession.State.ACTIVE,h.session.state());assertTrue(h.service.view().keyAvailable());h.open();assertTrue(h.session.conversationView().orElseThrow().attempts().isEmpty());
@@ -181,7 +181,7 @@ class AgentConversationPaneTest {
             return new Reply(kind.equals("http")?"arbitrary-error-body":raw,false,kind.equals("http")?503:200,()->{});
         });var h=new Harness(settings(model.uri(),Protocol.RESPONSES,kind.equals("clarification")),tools,null)){
             h.send("failed user");h.settled(1);assertFalse(h.session.conversationView().orElseThrow().attempts().getFirst().historyAccepted());
-            h.fx(() -> {assertTrue(h.visible().contains("本次未纳入后续历史"));if(kind.equals("clarification")){assertTrue(h.visible().contains("宿主工具 · search_catalog · 等待补充"));assertTrue(h.visible().contains("不会恢复本次工具执行"));}if(kind.equals("refused"))assertTrue(h.visible().contains("模型拒答"));assertFalse(h.visible().contains("arbitrary-error-body"));});
+            h.fx(() -> {String shown=h.visible();assertTrue(shown.contains("本次未纳入后续历史"),shown);if(kind.equals("clarification")){assertTrue(shown.contains("宿主工具 · search_catalog · 等待补充"),shown);assertTrue(shown.contains("不会恢复本次工具执行"),shown);}if(kind.equals("refused"))assertTrue(shown.contains("模型拒答"),shown);assertFalse(shown.contains("arbitrary-error-body"),shown);});
         }
     }
     @Test void reservationRefusalDoesNotConstructOrLoadAndInitializationFailureAbortsActualPane()throws Exception{
@@ -196,7 +196,7 @@ class AgentConversationPaneTest {
     void narrowAndWideThemeScenesKeepPrimaryControlsInsideViewport(String palette)throws Exception{
         try(var model=new Model((r,n) -> answer(Protocol.RESPONSES,false,"plain <script>no execution</script>"));var h=new Harness(settings(model.uri(),Protocol.RESPONSES,false))){
             h.send("plain input");h.settled(1);
-            h.fx(() -> {theme(h.scene,palette);h.node("agent-request-details",TitledPane.class).setExpanded(true);for(int width:new int[]{360,1100}){h.scene.getRoot().resize(width,600);h.scene.getRoot().applyCss();h.scene.getRoot().layout();for(String id:List.of("agent-chat-send","agent-chat-cancel","agent-chat-new","agent-chat-config")){var b=h.button(id);var bounds=b.localToScene(b.getBoundsInLocal());assertTrue(bounds.getMinX()>=0&&bounds.getMaxX()<=width,id+" width "+width);assertTrue(bounds.getMinY()>=0&&bounds.getMaxY()<=600,id+" vertical");}assertTrue(h.visible().contains("<script>no execution</script>"));assertTrue(h.scene.getRoot().lookupAll("WebView").isEmpty());}});
+            h.fx(() -> {theme(h.scene,palette);h.node("agent-request-details",TitledPane.class).setExpanded(true);for(int width:new int[]{360,1100}){h.scene.getRoot().resize(width,600);h.scene.getRoot().applyCss();h.scene.getRoot().layout();for(String id:List.of("agent-chat-send","agent-chat-cancel","agent-chat-new","agent-chat-config")){var b=h.button(id);var bounds=b.localToScene(b.getBoundsInLocal());assertTrue(bounds.getMinX()>=0&&bounds.getMaxX()<=width,id+" width "+width);assertTrue(bounds.getMinY()>=0&&bounds.getMaxY()<=600,id+" vertical");}String shown=h.visible();assertTrue(shown.contains("<script>no execution</script>"),shown);assertTrue(h.scene.getRoot().lookupAll("WebView").isEmpty());}});
         }
     }
 }
