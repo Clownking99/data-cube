@@ -112,24 +112,26 @@ public final class PgDumpTestJobs {
         public final Process raw;
         public final AtomicInteger maxRead = new AtomicInteger(), closes = new AtomicInteger();
         public final Set<Thread> readers = ConcurrentHashMap.newKeySet();
+        public final Set<Thread> controls = ConcurrentHashMap.newKeySet();
+        public final List<String> events = new CopyOnWriteArrayList<>();
         public volatile boolean stdinClosed;
         private final InputStream stdout, stderr;
         private final OutputStream stdin;
         TrackingProcess(Process raw, boolean failRead) {
             this.raw = raw;
-            stdout = tracked(raw.getInputStream(), false); stderr = tracked(raw.getErrorStream(), failRead);
+            stdout = tracked(raw.getInputStream(), false,"stdout"); stderr = tracked(raw.getErrorStream(), failRead,"stderr");
             stdin = new FilterOutputStream(raw.getOutputStream()) {
-                @Override public void close() throws IOException { super.close(); stdinClosed = true; }
+                @Override public void close() throws IOException { controls.add(Thread.currentThread());events.add("stdin-close-enter");try{super.close();stdinClosed = true;}finally{events.add("stdin-close-return closed="+stdinClosed);} }
             };
         }
-        private InputStream tracked(InputStream source, boolean fail) {
+        private InputStream tracked(InputStream source, boolean fail,String name) {
             return new FilterInputStream(source) {
                 @Override public int read(byte[] bytes, int offset, int length) throws IOException {
                     readers.add(Thread.currentThread()); maxRead.accumulateAndGet(length, Math::max);
                     if (fail) throw new IOException("SYNTHETIC_PGDUMP_SECRET drain failure");
                     return super.read(bytes, offset, length);
                 }
-                @Override public void close() throws IOException { super.close(); closes.incrementAndGet(); }
+                @Override public void close() throws IOException { controls.add(Thread.currentThread());events.add(name+"-close-enter");boolean closed=false;try{super.close();closed=true;closes.incrementAndGet();}finally{events.add(name+"-close-return closed="+closed);} }
             };
         }
         public OutputStream getOutputStream() { return stdin; }
@@ -138,8 +140,8 @@ public final class PgDumpTestJobs {
         public int waitFor() throws InterruptedException { return raw.waitFor(); }
         public boolean waitFor(long value, TimeUnit unit) throws InterruptedException { return raw.waitFor(value, unit); }
         public int exitValue() { return raw.exitValue(); }
-        public void destroy() { raw.destroy(); }
-        public Process destroyForcibly() { raw.destroyForcibly(); return this; }
+        public void destroy() { controls.add(Thread.currentThread());events.add("root-destroy-enter");try{raw.destroy();}finally{events.add("root-destroy-return alive="+raw.isAlive());} }
+        public Process destroyForcibly() { controls.add(Thread.currentThread());events.add("root-force-enter");try{raw.destroyForcibly();return this;}finally{events.add("root-force-return alive="+raw.isAlive());} }
         public boolean isAlive() { return raw.isAlive(); }
         public long pid() { return raw.pid(); }
         public ProcessHandle toHandle() { return raw.toHandle(); }
