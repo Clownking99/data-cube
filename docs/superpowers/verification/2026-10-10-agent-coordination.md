@@ -424,3 +424,23 @@ root封存1670原件，docs/agent/evidence/agent-a1c-main-c1936c8e7ee94b81a72336
 root首轮要求补齐prepare/bind阻塞后真正execute前的同步授权校验，不能依赖10ms取消轮询；随后审出直接宿主search无独立deadline、关闭/作业入场竞态、grant完整响应预算缺口、新范围捕获阻塞前未撤旧授权、撤权后快照普通赋值重新发布等问题并下发。worker已加入独立Limits与clock、短admission、先撤权、REVOKED快照CAS及有界visitor当前性回调，仍待测试与最终源码审核。
 
 追加审查要求物理finish之后仍同步复核deadline/取消，正确区分TIMEOUT与CANCELLED；监听异常不得阻断其他授权失效或ConnectionManager原有关闭；预算裁剪后的notice与截断标记保持一致。全程只mock/合成目标。当前没有新定向/full/buildSrc/image通过证据，未合工程至main；下一步核实际回归断言和冻结定向原件后再裁决完整链。
+
+### C31.2 A2.1 定向接受，进入完整冻结验证
+
+首个4cec51e9候选的ae8ff54e/d65eec69轮在compileTestJava失败：两个测试文件通配导入使Limits名称冲突，10个编译错误，没有执行测试。原始Gradle退出1与stderr已读，原件保留。bd546bdb修正导入后0061cedf/278272b0轮509/0/0/0，root独立核934输入、12工具、10实际进程/四流/自然结算。随后测试继续补充，root的当前源码绑定因此拒绝，worker-bd546-source-binding-rejected.json保留；509不代表补充后的工程。
+
+7f31e30e72051d3ad0f62db627b95a91507ba709加入实际SUCCESS事实之后provider变化、两协议出站拦截、错误不泄露、视图与字面通配符等回归。ce00b1dc/87f9b131轮515/0/0/0由root独立重数，12个Java差异与受验字节相同；3个provider/SPI文件磁盘CRLF与Git LF已分别核证，不混称同一原字节。实现包括服务独立Limits/单调deadline、短关闭入场、非阻塞撤权、原子快照废弃、固定SQL逐行目录、有界匹配/信封和专用资源。关闭异常时保留owner，显式retryCleanup仅重试清理，不重跑查询；内部清理取消仍保留READ_FAILED事实。相关回归已直接审读。
+
+worker在整理原件时又因其collect脚本要求原字节相同而将上述3文件写成Git LF；既有通过原件不覆盖。2a0e0894/69385bc4新UUID定向再次515/0/0/0，934当前输入与12个Java Git字节全部一致；root的worker-7f31-lf-targeted-audit.json及worker-7f31-lf-source-audit.json确认，原映射轮另存。collect助手自身失败需单列，不作为产品失败或替代实际退出。
+
+root已接受首片源码/定向并授权同一worker执行clean full、强制buildSrc、image、linked，首失败停；开发仍独占Gradle。root另外编写13场景实际镜像探针（尚未编译/执行），覆盖两provider精确名称/专用资源、授权、预算、刷新、断开、迟到打开、阻塞/失败关闭与安全错误。只用自己实现的合成JDBC/凭据助手，未注入生产镜像。main目前仍只有计划/审查文档，无A2工程合入；完整链、root镜像和main新环境验证仍待完成。
+
+## C32 A2.1 开发交付接受，接管 main 集成
+
+worker交付d07128f89c29fd7c80cb718de8ac11c52e7ed624，工程仍为7f31e30e。root独立重数最终定向515/0/0/0、clean full5118/0/0/3（5115通过）、强制buildSrc8/0/0/0；每阶段934实际输入、12工具和10进程/四流/自然Job结算通过。image10进程、linked17进程通过，实际镜像包含目录服务与Agent目标类，未混入测试夹具。报告需求—断言矩阵已审读，3个live跳过没有当成通过。
+
+root用独立合成JDBC及真实Oracle/PG MetadataReader，对实际image执行13场景：精确名称与绑定、拒绝权限/跨grant零资源、行/完整信封预算、刷新、共享close之前断开撤权、迟到open、阻塞close占位、失败close显式清理、畸形元数据及目录字节止界。首次执行全通过；scope g11-p3-a21-root-4dc103fbdeb348a3af744373e483b6cf-catalog/0db618aa0e4f48fbbe6c01ad59e97b95，5实际进程exit0/自然Job为空，183镜像文件前后相同，9份模块许可与当前锁定JAR原字节一致。worker-image-catalog-audit.json核实际原始stdout与每条场景名；没有真实服务或人工桌面证据。
+
+worker归档1599项、3450003 bytes、SHA bce03c3d09fe4c4fb9f412e0892b3afbdd0428f2f8cd5897646964f7955970c7，root逐条同原件核对。首编译失败10实际进程结算已独立核，测试未执行。worker collector的两次失败及附加诊断只有聊天工具输出和明确转录，没有当时冻结助手/四流；报告明确保留此证据局限。root归档审计初版错误期待英文javac诊断而拒绝，保留脚本与失败记录；v2使用原件实际中文诊断和10错误数量，其他逐字节/进程检查不变，通过worker-archive-audit-v2.json。
+
+worker已停并交还Gradle与镜像使用权。root准备build/a21-main-8e311b6dfee34bdf8a347e6f10236b0f，仅新建UUID隔离环境与17个筛选器，尚未在main启动Gradle。接下来本地合并精确交付，再冻结合并后main真实输入，完整定向/full/buildSrc/image/linked和独立13场景新镜像复验。当前接受仅A2.1开发交付；A2整体、main复验、MCP/授权UI、结构语义/查询预览均未完成，不访问真服务、不推送/tag。
