@@ -336,3 +336,21 @@ root接受交付2abd0267aade7930a7d703e2624d6b3169cf2365，最终受验工程e1e
 1308归档条目与原件逐项相同，2844940 bytes，SHA cb5c9c5b37023105eb680b66479e8210eb96491d42627e5cfc2a49aaae0711d0。root审计在build/agent-a1c-root-9a860023b18b49d18fb68711e476f6c4的worker-ui-targeted/source/archive-audit.json；旧.1归档保持。已下发同一worker .3：冻结285定向按确切原件引用（不称新跑），新clean full/强制buildSrc/image/linked与外置实际image对话探针；有工程变动则重验。root独立8场景FX镜像探针尚未执行，稍后另外验收。
 
 main尚未合A1c，下一步完成.3原件审核后本地合并并全新隔离复验。没有真实模型、数据库/MCP、原有配置、推送/tag/发布；历史PgDump超时根因、真实厂商/账单、人工桌面、安装签名仍待验。A1c整体尚未交付。
+
+### C28.1 A1c.3 首次full失败与窄诊断
+
+worker在build/a1c3-7a5da640ee154e9dbe539ed1016320e6继续.3；首full入口因误带targeted字段拒绝，未启动Gradle，已保留规范并改正。随后aa149c08轮clean full实际5027 tests：5023通过/1失败/0 errors/3既定live跳过，Gradle与外层非零但均自然结算，未强制终止。root独立核完整XML/10进程实际退出及四流/929前后当前输入与12工具，失败证据有效，产品验收不通过，见worker-ui-full-failure-audit.json。
+
+唯一失败PgDumpRunnerReliabilityTest.blockedHandleControlCannotBlockObservationAndItsLateReturnIsStillOwned，在line243释放后Job.failed的FutureTask.get(5s)超时。root读取真实堆栈和runner/夹具源码，确认policy.grace为ZERO，不能归因为fake clock未推进强杀宽限；目前根因未明。307eaa91轮同源码窄诊断33/0/0/0、929输入与10实际进程由root独立核对，未改5秒等待或生产代码。未复现不视为旧超时修复；继续保留历史局限并用同一冻结输入再完整clean full，不跳过该用例。
+
+root已预审worker外置image8场景/预期14请求探针，要求编译classes使用独占shortTemp以避深层路径，源与回执保留owned；此项只改验证助手。root自己的8场景镜像探针仍未执行，增加同次镜像9份许可原字节核对，预计5个owned进程。main检查点为8b4905f8，生产A1c仍未合入；下一步等待新的完整full/buildSrc/image/linked与探针实际原件，不提前通过或进入A2。
+
+### C28.2 全量暴露SQL队列竞态，确定性复现后修复
+
+目标仍为A1c.3完整交付。第二次26095cf5轮clean full实际5027 tests /1 failure /0 errors /3既定live跳过，5023通过，不能接受。此次失败为AppShellSqlTransactionShutdownTest.physicalQueueIdleBeforeFxFailurePresentationStillProtectsWindow(POSTGRESQL)的Execute按钮禁用断言。root独立核929输入前后一致、10实际进程/四流及自然结算；审计时worker已在物理结束后添加SQL诊断，root用main中原测试文件长度/SHA精确匹配原快照，另存原件，不将后来文件混作受验输入。见worker-ui-full2-failure-audit.json。
+
+加入状态诊断后的SQL窄轮6737b228实际22/0/0/0，不能说明该竞态不存在。root源码审查发现SerialSessionOperationQueue在接受操作时先dispatch终态、finally才清current，快速FX回调会按pending=true禁用控件，而清current后没有新的UI刷新。worker按要求用受控同步dispatcher确定性复现：7fbe1903对应a24ce8a7轮8项/2失败/0错误/0跳过，成功与失败路径都留下visibleDisabled=true。两轮原始XML、929输入、工具/进程/流由root独立核对，见worker-queue-red-audit.json及worker-sql-diagnostic-audit-v2.json；这不是增加等待即可修好的测试假设。
+
+已批准限定队列修复：完成操作先清current并持有终态发布占位，锁外dispatch，finally释放占位才启动后继；取消的排队项不留旧busy，保持FIFO、可重入提交、停止/恢复、拒绝提交及关闭时physical idle早于错误呈现。保留SQL原断言和原超时，不强行启用按钮。worker独占Gradle，先队列/SQL窄回归，再重新冻结Agent+SQL定向和完整链；此前285结果转为历史，不能代表新增SQL工程字节。
+
+失败/未验：root审计初版错误假定XML显示名唯一，遇到七组同名POSTGRESQL/ORACLE参数化实例而拒绝；v2以文件+ordinal+class+显示名逐项计数，没有去重或少算。历史精确输入恢复只对明确三个SQL文件使用已知提交候选，长度与SHA必须完全匹配，并单列Git行尾表示。旧PgDump超时根因仍未明；当前main生产代码未合A1c，镜像/main新复验、人工桌面和真服务仍待验。
