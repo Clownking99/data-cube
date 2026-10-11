@@ -307,3 +307,32 @@ root接受worker交付f51d87e35a979013d225929d1278259f37d5417f，最终受验工
 929个ZIP条目全部重读并与原件逐字节匹配，2,006,634 bytes，SHA 5a7e003801ec02dba8d6577317ec679f707ab6efc9057c71afb1b10dfe5e6b22。ZIP和ignore的Git blob原字节一致；报告/manifest/audit因Git文本行尾规范化与磁盘SHA不同，已独立证明只有CRLF/LF变化并分别记录，未放宽任何工程输入或归档原件校验。root首两版审计在上述文档比对处失败并保留，v3完成；raw manifest SHA30d6f26c与Git cbd377af分别记录，不混用。归档中的报告以封存时间为准，后续正文修订不改旧归档。
 
 下一步：同一sol线程实施A1c.2实际JavaFX控件、单个受管标签、共享配置生命周期和请求查看器；生产HostTools保持空。root独立审核实际Scene交互与源码后才放行.3完整链路，main尚未合A1c生产代码。A1c全量/buildSrc/image/linked及main新验证仍待完成；真实模型/DB/MCP、人工桌面和发布验收未做。上述状态不代表A1或A1c整体交付。
+### C27.1 A1c.2 页面源码预审与首失败
+
+worker已实现AgentConversationPane/Tabs、AppShell延迟菜单入口和主题样式；constructor不入场，factory按construct→bind abort→start→spec发布，使用单一80ms Timeline/一个操作槽。root独立指出AppShell先suspend再关tab会使原closeConversation被门禁拒绝，新增retireConversationAndAwait作为旧会话生命周期清理，send/open仍受入场限制。
+
+已下发并检查预算绑定原run revision、跨轮responseBytes分母使用累计预算、拒答状态及工具TRUNCATED/UNKNOWN完整性摘要、展开请求详情放入中央滚动区以保留操作栏。root关于单个合法tool payload可能超过1MiB的怀疑已依据Budget和HostTools.result硬上限撤回，未扩预算或增加无效用例。
+
+验证：首版工程78bff576定向在test compile因Scene.lookupAll调用所属类型错误失败；修正ca3ad850（仅测试）后新owned定向929输入已运行实际Scene，但出现显示断言及取消状态等待失败，正在等物理结束后定位，不能宣称通过。root已写独立8场景FX/镜像探针、纯本页Scene截图工具与owned wrapper，尚未编译/执行；不会用准备文件计通过。原件在root build/agent-a1c-root-9a860023b18b49d18fb68711e476f6c4，.2矩阵见fx-review-oracles.md。
+
+下一步：worker负责具体修复和新冻结定向，root继续独立审查原始XML/源码和实际Scene证据，接受.2后才执行.3完整链及main新复验。本轮不进入数据库/MCP/真服务，不推送或发布。
+
+### C27.2 A1c.2 失败定位与独立探针准备
+
+root重读ca3ad850轮当前XML：277 tests /6 failures /0 errors /0 skipped，不能接受。显示失败中，若干fixture返回JSON而页面请求固定stream=true；传输层严格Content-Type门禁正确拒绝，不能为通过测试降级为自动回退。root授权在A1c范围增加默认开启的“流式回答”控件，每次提交绑定选择；已独立查看bec40ec9实现、双协议JSON/usage断言及错误Content-Type仍拒绝回归。取消失败是测试在80ms页面刷新前对disabled按钮调用fire，已改成等待按钮实际可用，不延长超时。
+
+worker报告局部页面21项通过，随后caa1e025新增4张合成Scene截图后启动新的完整相邻定向。root还未按最终冻结原件接受，21旧结果不替代新输入。root自备尚未执行的8场景外置FX探针也纠正上述模式和按钮就绪假设，准备镜像前后identity/4实际进程/8场景/2图的独立审计脚本；准备文件不算验证通过。后续main顺序验证脚本已适配但未创建或运行campaign，worker仍独占Gradle。
+
+下一步：核最终相邻XML、命令/实际退出、929当前输入、截图及归档，接受后放行同一worker .3完整冻结链。main仍eb85ff61，只有协调文档未提交；未合A1c生产代码。真实厂商、DB/MCP、人工原生桌面、安装与发布仍各自未验。
+
+## C28 A1c.2 接受，进入完整工程验收
+
+root接受交付2abd0267aade7930a7d703e2624d6b3169cf2365，最终受验工程e1ec09dc55872497a7a5be95bdba3ea95a28db50。独立核原始XML与用例身份：16 suites、285 tests /0 failures /0 errors /0 skipped，其中26项实际Scene；929当前输入与前后快照完全相同，12工具及10实际进程身份、退出、四流哈希、自然结算通过。四张360/1100×600浅/暗合成Scene图逐张查看，主要按钮未裁剪、暗色提示可读；属于自动化Scene，非人工原生验收。
+
+源码补强新对话OPEN发布期间冻结草稿监听与编辑，受控队列断言新会话后台draft/历史为空、随后实际请求不含旧私有草稿。请求查看器补三种未确认响应状态的直接控件断言；流式/JSON明确选择，错误Content-Type继续拒绝。工具失败/截断在总状态与独立宿主卡片显示，本次不接受历史；生产工具仍空。282项轮之前新增tool-error未启用夹具工具造成1失败，修正配置而不跳过/弱化断言；旧277/6、页面5失败、编译失败等全部原件保留。
+
+独立Git/磁盘/受验绑定：9个Java工程变更原字节相同；唯一theme-base.css磁盘119个CRLF，Git全LF，已证明只有行尾规范化，并分别记录受验SHA a70bb288e8b7c538a2e65aa1341088f837d40066f4dc9835dd1932e2d76c61c8和Git 46677523c285402577848db5616f2782b73bd332e16a8b047c3a2f3aed081e08。测试输入仍严格匹配磁盘，不改已验文件或将Git身份混同；main按实际字节新复验。root初版严格blob审计失败保留，v2只对这一已证实CSS映射分别记身份，其余不放宽。root读取截图首次误用scope.paths.Temp，改按实际environment.TEMP；一次误将evidence前缀当Git ref，改为已知提交后审阅，均未运行/修改产品。
+
+1308归档条目与原件逐项相同，2844940 bytes，SHA cb5c9c5b37023105eb680b66479e8210eb96491d42627e5cfc2a49aaae0711d0。root审计在build/agent-a1c-root-9a860023b18b49d18fb68711e476f6c4的worker-ui-targeted/source/archive-audit.json；旧.1归档保持。已下发同一worker .3：冻结285定向按确切原件引用（不称新跑），新clean full/强制buildSrc/image/linked与外置实际image对话探针；有工程变动则重验。root独立8场景FX镜像探针尚未执行，稍后另外验收。
+
+main尚未合A1c，下一步完成.3原件审核后本地合并并全新隔离复验。没有真实模型、数据库/MCP、原有配置、推送/tag/发布；历史PgDump超时根因、真实厂商/账单、人工桌面、安装签名仍待验。A1c整体尚未交付。
