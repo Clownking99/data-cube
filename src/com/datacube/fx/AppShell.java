@@ -114,6 +114,9 @@ public final class AppShell {
                         new com.datacube.config.WindowsModelSecretProtector());
             },System.getProperty("os.name", "").toLowerCase(java.util.Locale.ROOT).startsWith("windows")));
     private final SqlHistoryStore sqlHistory = new SqlHistoryStore();
+    private final LazyValue<AgentConversationTabs> agentConversations=new LazyValue<>(() ->
+            new AgentConversationTabs(contentTabs,agentModels.get().session(),() -> agentModels.get().open(
+                    root.getScene()==null?null:root.getScene().getWindow(),themeManager::applyTo)));
     private final ShortcutSettings shortcuts = new ShortcutSettings();
     private final TreeActions treeActions = new TreeActions();
     private ConnectionTreePane connectionTree;
@@ -257,7 +260,9 @@ public final class AppShell {
             if (!root.isDisabled() && shutdownAttempt==null) agentModels.get().open(
                     root.getScene()==null ? null : root.getScene().getWindow(),themeManager::applyTo);
         });
-        MenuButton tools=SqlActionMenus.menu("工具","workspace-tools",migrationBtn,agentModelBtn,themeBtn,settingsBtn,aboutBtn);
+        Button agentChatBtn=new Button("Agent 对话…");agentChatBtn.setId("agent-conversation-open");
+        agentChatBtn.setOnAction(event -> {if(!root.isDisabled()&&shutdownAttempt==null)agentConversations.get().open();});
+        MenuButton tools=SqlActionMenus.menu("工具","workspace-tools",migrationBtn,agentModelBtn,agentChatBtn,themeBtn,settingsBtn,aboutBtn);
         javafx.scene.layout.FlowPane bar = new javafx.scene.layout.FlowPane(8,6,
                 logo,connections,newSqlBtn,sqlFilesMenu,library,openTabsBtn,tools);
         bar.setAlignment(Pos.CENTER_LEFT);

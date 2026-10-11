@@ -156,7 +156,7 @@ public final class AgentRuntime implements AutoCloseable {
     private final class Run {
         final UUID id=UUID.randomUUID();final Object lease=new Object();final RunSnapshot snapshot;final Input input;
         final AgentProfile profile;final Budget budget;final long deadline;final ScopeAuthority.Lease scopeLease;
-        final ArrayDeque<RoundEvent> events=new ArrayDeque<>();final ArrayList<ToolFact> facts=new ArrayList<>();final ArrayList<Usage> usages=new ArrayList<>();
+        final ArrayDeque<RoundEvent> events=new ArrayDeque<>();final ArrayList<ToolFact> facts=new ArrayList<>();final ArrayList<Usage> usages=new ArrayList<>();final ArrayList<ModelRound> models=new ArrayList<>();
         final ArrayList<RequestEvidence> requests=new ArrayList<>();final Conversation conversation;final int acceptedItems;History initialHistory,candidateHistory;int evidenceBytes,eventBytes;int currentEvidenceIndex=-1;
         final Set<String> seenCalls=new HashSet<>(),issuedHandles=new HashSet<>();
         final FutureTask<Void> work;volatile boolean taskEnded;volatile JdkModelTransport transport;
@@ -253,7 +253,7 @@ public final class AgentRuntime implements AutoCloseable {
                         requestDeadline=Math.min(deadline,System.nanoTime()+TimeUnit.MILLISECONDS.toNanos(settings.timeoutMs()));}
                     check();if(transport==null)transport=new JdkModelTransport(settings.timeoutMs(),id);
                     Response response=transport.request(snapshot,request,encoded,requestDeadline,control(evidenceIndex,rounds));
-                    check();synchronized(this){if(terminal!=null)throw new RuntimeFailure(failure==null?CANCELLED:failure);requestDeadline=0;model=response;usages.add(response.usage());}
+                    check();synchronized(this){if(terminal!=null)throw new RuntimeFailure(failure==null?CANCELLED:failure);requestDeadline=0;model=response;models.add(new ModelRound(rounds,response));usages.add(response.usage());}
                     if(response.outcome()==Outcome.INCOMPLETE||response.outcome()==Outcome.FILTERED)throw new RuntimeFailure(INCOMPLETE);
                     if(response.outcome()==Outcome.FAILED)throw new RuntimeFailure(PROTOCOL);
                     synchronized(this){currentEvidenceIndex=-1;}
@@ -315,7 +315,7 @@ public final class AgentRuntime implements AutoCloseable {
             if(complete&&conversation!=null)conversation.completed(this);
         }
         void publishUnknownIfDue(){if(terminal!=null&&settlement==Settlement.PENDING&&settleDeadline!=0&&System.nanoTime()>=settleDeadline){settlement=Settlement.UNKNOWN;state=State.SETTLEMENT_UNKNOWN;}}
-        synchronized View view(){publishUnknownIfDue();var http=transport;return new View(id,snapshot.revision(),state,settlement,Optional.ofNullable(failure),Optional.ofNullable(model),facts,usages,rounds,calls,rows,rowBytes,received,new Estimate(estimate),taskEnded,http==null||http.clientTerminated(),http==null||http.executorTerminated());}
+        synchronized View view(){publishUnknownIfDue();var http=transport;return new View(id,snapshot.revision(),state,settlement,Optional.ofNullable(failure),Optional.ofNullable(model),facts,usages,rounds,calls,rows,rowBytes,received,new Estimate(estimate),taskEnded,http==null||http.clientTerminated(),http==null||http.executorTerminated(),models,budget);}
     }
     public synchronized boolean closedAndSettled(){return closed&&active==null&&worker.isTerminated()&&clock.isTerminated();}
     @Override public void close(){

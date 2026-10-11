@@ -52,11 +52,14 @@ public final class RuntimeData {
     public record ToolFact(String callId, String tool, ToolState state, Optional<ToolOutput> output) {
         @Override public String toString() { return "AgentToolFact["+state+"]"; }
     }
+    /** Completed provider responses retain their model-round identity, including fast tool loops. */
+    public record ModelRound(int round, Response response) {}
     public record View(UUID runId, long configurationRevision, State state, Settlement settlement,
                        Optional<RuntimeFailure.Code> failure, Optional<Response> model, List<ToolFact> facts, List<Usage> usages,
                        int rounds, int calls, int rows, int rowBytes, long responseBytes, Estimate estimate,
-                       boolean taskEnded, boolean clientTerminated, boolean executorTerminated) {
-        public View { facts=List.copyOf(facts);usages=List.copyOf(usages); }
+                       boolean taskEnded, boolean clientTerminated, boolean executorTerminated, List<ModelRound> models,
+                       com.datacube.agent.config.AgentSettings.Budget budget) {
+        public View { facts=List.copyOf(facts);usages=List.copyOf(usages);models=List.copyOf(models); }
         public boolean published() { return settlement!=Settlement.PENDING; }
         @Override public String toString() { return "AgentRunView["+state+","+settlement+"]"; }
     }

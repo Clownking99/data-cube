@@ -45,6 +45,7 @@ final class AgentModelSession {
     private State state=State.ACTIVE;
     private CompletableFuture<Result> closing;
     private volatile Result lastSaveResult;
+    private volatile AgentConfigurationService.View publishedConfiguration;
 
     AgentModelSession(Supplier<AgentConfigurationService> factory) { this(factory,new HostTools(Map.of(),Set.of())); }
     AgentModelSession(Supplier<AgentConfigurationService> factory,HostTools tools) {
@@ -82,6 +83,7 @@ final class AgentModelSession {
                 try { result=new Result(operation.call(),null); }
                 catch (Throwable failure) { result=new Result(null,safeCode(failure)); }
                 finally { if (change!=null) change.close(); }
+                if (result.succeeded()) publishedConfiguration=result.view();
                 // Publish actual outcome before any observer can dispatch to FX.
                 if (save) lastSaveResult=result;
                 actual.complete(result);
@@ -110,6 +112,19 @@ final class AgentModelSession {
     void draft(UUID conversationId,String text){synchronized(this){if(state!=State.ACTIVE)throw new RuntimeFailure(RuntimeFailure.Code.CLOSED);}var current=conversation;if(current==null||!current.view().conversationId().equals(conversationId))throw new RuntimeFailure(RuntimeFailure.Code.CONTINUATION);current.draft(text);}
     Optional<ConversationView> conversationView(){var current=conversation;return current==null?Optional.empty():Optional.of(current.view());}
     List<RoundEvent> pollConversationEvents(UUID conversationId,int max){var current=conversation;if(current==null||!current.view().conversationId().equals(conversationId))throw new RuntimeFailure(RuntimeFailure.Code.CONTINUATION);return current.pollRoundEvents(max);}
+    /** Public fields only, published by the serial worker; never loads or touches a key. */
+    Optional<AgentConfigurationService.View> configurationView(){return Optional.ofNullable(publishedConfiguration);}
+    /** Page ownership cleanup, including while application admission is suspended. Background only. */
+    void retireConversationAndAwait(UUID id) {
+        var current=conversation;
+        if(current==null||!current.view().conversationId().equals(id))return;
+        current.close();
+        try { while(!current.view().attempts().isEmpty())Thread.sleep(10); }
+        catch(InterruptedException interrupted){Thread.currentThread().interrupt();throw new RuntimeFailure(RuntimeFailure.Code.CLOSED);}
+        ScopeAuthority old=null;
+        synchronized(this){if(conversation==current){conversation=null;old=conversationAuthority;conversationAuthority=null;}}
+        if(old!=null)old.close();
+    }
     CompletableFuture<ConversationResult<UUID>> sendConversation(UUID conversationId,long expectedRevision,long expectedDraftVersion,boolean stream){
         return submitConversation(epoch->{
             var current=conversation;if(current==null||!current.view().conversationId().equals(conversationId))throw new RuntimeFailure(RuntimeFailure.Code.CONTINUATION);

@@ -1,0 +1,202 @@
+package com.datacube.fx;
+
+import com.datacube.agent.config.*;
+import com.datacube.agent.runtime.*;
+import com.datacube.agent.protocol.*;
+import com.datacube.agent.protocol.ProtocolData.*;
+import com.sun.net.httpserver.HttpServer;
+import javafx.application.Platform;
+import javafx.event.Event;
+import javafx.scene.Scene;
+import javafx.scene.control.*;
+import javafx.scene.input.*;
+import javafx.scene.layout.StackPane;
+import org.junit.jupiter.api.Test;
+import org.junit.jupiter.params.ParameterizedTest;
+import org.junit.jupiter.params.provider.EnumSource;
+import org.junit.jupiter.params.provider.ValueSource;
+import org.junit.jupiter.api.io.TempDir;
+import tools.jackson.databind.json.JsonMapper;
+
+import java.net.*;
+import java.nio.charset.StandardCharsets;
+import java.nio.file.Path;
+import java.time.Instant;
+import java.util.*;
+import java.util.concurrent.*;
+import java.util.concurrent.atomic.*;
+import java.util.function.*;
+
+import static com.datacube.agent.config.AgentSettings.*;
+import static com.datacube.agent.runtime.RuntimeData.*;
+import static org.junit.jupiter.api.Assertions.*;
+
+/** Actual Scenes/controls and managed-tab lifecycle; synthetic explicit profiles only. */
+class AgentConversationPaneTest {
+    @TempDir Path directory;
+    static final JsonMapper JSON=JsonMapper.builder().build();
+    static final String KEY="SYNTHETIC-SCENE-ONLY-20261011";
+    static final Budget BUDGET=new Budget(10,16384,65536,65536,262144,4,4,15000,32768);
+    static final SecretProtector PROTECTOR=new SecretProtector(){public String scheme(){return "scene-only";}public byte[] protect(byte[] raw){return raw.clone();}public byte[] unprotect(byte[] raw){return raw.clone();}};
+    static byte[] bytes(String value){return value.getBytes(StandardCharsets.UTF_8);}
+    static void gate(CountDownLatch latch)throws Exception{assertTrue(latch.await(5,TimeUnit.SECONDS),"synthetic gate");}
+    static void uninterruptible(CountDownLatch latch){boolean interrupted=false;for(;;)try{latch.await();break;}catch(InterruptedException ignored){interrupted=true;}if(interrupted)Thread.currentThread().interrupt();}
+    record Reply(String body,boolean stream,int status,Runnable gate){Reply(String body,boolean stream){this(body,stream,200,()->{});}}
+    @FunctionalInterface interface Answer {Reply answer(byte[] body,int number)throws Exception;}
+    static final class Model implements AutoCloseable {
+        final HttpServer server;final ExecutorService executor=Executors.newVirtualThreadPerTaskExecutor();
+        final List<byte[]> requests=new CopyOnWriteArrayList<>();final List<Throwable> failures=new CopyOnWriteArrayList<>();
+        Model(Answer answer)throws Exception{
+            server=HttpServer.create(new InetSocketAddress(InetAddress.getByName("127.0.0.1"),0),8);server.setExecutor(executor);
+            server.createContext("/",e -> {try(e){byte[] request=e.getRequestBody().readNBytes(1048577);assertTrue(request.length<=1048576);requests.add(request);
+                Reply reply=answer.answer(request,requests.size());byte[] raw=bytes(reply.body());e.getResponseHeaders().set("Content-Type",reply.stream()?"text/event-stream":"application/json");e.sendResponseHeaders(reply.status(),raw.length);reply.gate().run();e.getResponseBody().write(raw);
+            }catch(Throwable failure){if(!(failure instanceof java.io.IOException))failures.add(failure);}});server.start();
+        }
+        URI uri(){return URI.create("http://127.0.0.1:"+server.getAddress().getPort()+"/synthetic/");}
+        public void close()throws Exception{server.stop(0);executor.shutdownNow();assertTrue(executor.awaitTermination(5,TimeUnit.SECONDS));assertTrue(failures.isEmpty(),failures.toString());}
+    }
+    AgentSettings settings(URI base,Protocol protocol,boolean tools){return new AgentSettings(new ModelConnection("scene-model","Scene model",protocol,base,"synthetic-scene",Authentication.BEARER,10000),new AgentProfile("scene-profile",tools?Set.of(SyntheticTool.SEARCH_CATALOG):Set.of(),tools,false,BUDGET),KeyMode.SESSION);}
+    final class Harness implements AutoCloseable {
+        final AgentModelSession session;final AtomicInteger loads=new AtomicInteger(),configure=new AtomicInteger();
+        final ContentTabPane tabs;final AgentConversationTabs agent;final Scene scene;final CountDownLatch release=new CountDownLatch(1);
+        AgentConfigurationService service;AgentConversationPane pane;Tab tab;
+        Harness(AgentSettings seed,HostTools tools,ExecutorService worker)throws Exception{
+            Supplier<AgentConfigurationService> factory=() -> {assertFalse(Platform.isFxApplicationThread());loads.incrementAndGet();service=new AgentConfigurationService(directory.resolve(UUID.randomUUID()+".properties"),PROTECTOR);if(seed!=null)try(var change=SecretChange.replace(KEY.toCharArray())){service.save(service.view().revision(),seed,change);}return service;};
+            session=worker==null?new AgentModelSession(factory,tools):new AgentModelSession(factory,tools,worker);
+            tabs=FxUiTestSupport.call(ContentTabPane::new);agent=new AgentConversationTabs(tabs,session,configure::incrementAndGet);
+            scene=FxUiTestSupport.call(() -> {var s=new Scene(new StackPane(tabs.getNode()),900,850);theme(s,"light");return s;});
+            open();
+        }
+        Harness(AgentSettings seed)throws Exception{this(seed,new HostTools(Map.of(),Set.of()),null);}
+        void open()throws Exception{fx(() -> {tab=agent.open();pane=agent.pane();scene.getRoot().applyCss();scene.getRoot().layout();});eventually(() -> loads.get()==1&&(seedReady()? !button("agent-chat-new").isDisabled():label("agent-chat-model").getText().contains("尚未配置")));}
+        boolean seedReady(){return service!=null&&session.configurationView().map(v -> v.settings().isPresent()).orElse(false);}
+        void fx(Runnable action)throws Exception{FxUiTestSupport.call(() -> {action.run();return null;});}
+        <T> T node(String id,Class<T> type){scene.getRoot().applyCss();scene.getRoot().layout();return type.cast(scene.lookup("#"+id));}
+        Button button(String id){return node(id,Button.class);}Label label(String id){return node(id,Label.class);}TextArea draft(){return node("agent-chat-draft",TextArea.class);}
+        void send(String text)throws Exception{fx(() -> {draft().setText(text);button("agent-chat-send").fire();});}
+        void settled(int count)throws Exception{eventually(() -> session.conversationView().map(v -> v.attempts().size()==count&&v.attempts().getLast().run().settlement()==Settlement.COMPLETE).orElse(false));eventually(() -> !button("agent-chat-new").isDisabled());}
+        void eventually(BooleanSupplier predicate)throws Exception{long end=System.nanoTime()+TimeUnit.SECONDS.toNanos(8);while(!FxUiTestSupport.call(predicate::getAsBoolean)){if(System.nanoTime()>end)fail("Scene condition timed out");Thread.sleep(10);}}
+        String visible(){scene.getRoot().applyCss();scene.getRoot().layout();StringBuilder out=new StringBuilder();walk(scene.getRoot(),out);return out.toString();}
+        public void close()throws Exception{release.countDown();session.closeAndAwait();fx(() -> {if(pane!=null)pane.finalizeOnFx();});assertTrue(session.closedAndSettled());}
+    }
+    static void walk(javafx.scene.Node node,StringBuilder text){if(node instanceof Label l)text.append(l.getText()).append('\n');if(node instanceof TextArea t)text.append(t.getText()).append('\n');if(node instanceof javafx.scene.Parent p)for(var child:p.getChildrenUnmodifiable())walk(child,text);}
+    static void theme(Scene scene,String theme){scene.getStylesheets().setAll(AgentConversationPaneTest.class.getResource("theme-base.css").toExternalForm(),AgentConversationPaneTest.class.getResource("theme-"+theme+".css").toExternalForm());}
+    static Reply answer(Protocol protocol,boolean stream,String text){return new Reply(SceneReplies.answer(protocol,stream,false,"","",text,false),stream);}
+    static Reply tool(Protocol protocol,byte[] request,boolean stream){var tree=JSON.readTree(request);var schema=tree.get("tools").get(0);if(protocol==Protocol.CHAT_COMPLETIONS)schema=schema.get("function");var properties=schema.get("parameters").get("properties");return new Reply(SceneReplies.answer(protocol,stream,true,properties.get("scope").get("const").asString(),properties.get("revision").get("const").asString(),"before-tool",false),stream);}
+    static ToolOutput output(HostTools.Invocation invocation,FactStatus status){return new ToolOutput(new Source(invocation.binding().scope(),invocation.binding().revision(),Instant.parse("2026-10-11T00:00:00Z"),Sensitivity.METADATA,Completeness.COMPLETE),status,StrictJson.parse(bytes("{\"hostFact\":true}"),256),List.of());}
+
+    @Test void emptyConfigurationShowsActionAndPlainEnterDoesNotSend()throws Exception{
+        try(var h=new Harness(null)){
+            h.fx(() -> {assertTrue(h.visible().contains("数据库工具尚未接入"));assertTrue(h.visible().contains("真实模型服务兼容性未验证"));h.draft().setText("first");h.draft().positionCaret(5);Event.fireEvent(h.draft(),new KeyEvent(KeyEvent.KEY_PRESSED,"","",KeyCode.ENTER,false,false,false,false));assertEquals("first\n",h.draft().getText());assertTrue(h.button("agent-chat-send").isDisabled());h.button("agent-chat-config").fire();});
+            assertEquals(1,h.configure.get());assertTrue(h.session.conversationView().isEmpty());
+        }
+    }
+    @ParameterizedTest @EnumSource(Protocol.class)
+    void actualSendCtrlEnterContinuesHistoryAndViewerMatchesWire(Protocol protocol)throws Exception{
+        try(var model=new Model((r,n) -> answer(protocol,true,n==1?"first answer":"second answer"));var h=new Harness(settings(model.uri(),protocol,false))){
+            h.send("first user");h.settled(1);
+            h.fx(() -> {h.draft().setText("second user");Event.fireEvent(h.draft(),new KeyEvent(KeyEvent.KEY_PRESSED,"","",KeyCode.ENTER,false,true,false,false));});h.settled(2);
+            assertEquals(2,model.requests.size());String wire=new String(model.requests.getLast(),StandardCharsets.UTF_8);assertTrue(wire.contains("first user"));assertTrue(wire.contains("first answer"));assertTrue(wire.contains("second user"));
+            h.fx(() -> {h.node("agent-request-details",TitledPane.class).setExpanded(true);h.node("agent-request-select",ComboBox.class).getSelectionModel().selectLast();assertArrayEquals(model.requests.getLast(),bytes(h.node("agent-request-body",TextArea.class).getText()));String source=h.node("agent-request-source",TextArea.class).getText();assertTrue(source.contains("已收到服务响应"));assertTrue(source.contains("已接受历史"));assertTrue(h.visible().contains("服务商 token：输入 未知"));assertTrue(h.visible().contains("本地估算："));assertTrue(h.visible().contains("已纳入后续对话历史"));assertEquals("",h.draft().getText());});
+            assertTrue(h.session.conversationView().orElseThrow().attempts().stream().allMatch(a -> a.historyAccepted()));
+        }
+    }
+    @ParameterizedTest @EnumSource(Protocol.class)
+    void toolLoopKeepsModelRoundsAndHostFactsSeparate(Protocol protocol)throws Exception{
+        var tools=new HostTools(Map.of(SyntheticTool.SEARCH_CATALOG,(HostTools.Tool)i -> output(i,FactStatus.SUCCESS)),Set.of());
+        try(var model=new Model((r,n) -> n==1?tool(protocol,r,true):answer(protocol,true,"after-tool"));var h=new Harness(settings(model.uri(),protocol,true),tools,null)){
+            h.send("synthetic tool request");h.settled(1);var run=h.session.conversationView().orElseThrow().attempts().getFirst().run();
+            assertEquals(List.of(1,2),run.models().stream().map(ModelRound::round).toList());assertEquals(2,model.requests.size());assertEquals(BUDGET,run.budget());
+            h.fx(() -> {String shown=h.visible();assertTrue(shown.contains("模型 · 第 1 轮 · 工具调用提议"));assertTrue(shown.contains("模型 · 第 2 轮 · 完整回答"));assertTrue(shown.contains("after-tool"));assertTrue(shown.contains("宿主工具 · search_catalog · 成功"));assertFalse(shown.contains("before-toolafter-tool"));h.node("agent-request-details",TitledPane.class).setExpanded(true);h.node("agent-request-select",ComboBox.class).getSelectionModel().selectLast();assertArrayEquals(model.requests.getLast(),bytes(h.node("agent-request-body",TextArea.class).getText()));assertTrue(h.node("agent-request-source",TextArea.class).getText().contains("本次运行续接"));});
+            String expected="本次累计响应字节 "+run.responseBytes()+"/262144（每轮上限 65536）";
+            h.fx(() -> assertTrue(h.visible().contains(expected)));
+            var old=h.service.view().settings().orElseThrow();var smaller=new Budget(1,1024,4096,4096,8192,1,1,1000,1000);
+            var changed=new AgentSettings(old.model(),new AgentProfile("smaller",Set.of(),false,false,smaller),old.keyMode());
+            assertTrue(h.session.save(h.service.view().revision(),changed,SecretChange.keep()).get().succeeded());
+            h.eventually(() -> h.label("agent-chat-status").getText().contains("设置已变化"));
+            h.fx(() -> {assertTrue(h.visible().contains(expected));assertFalse(h.visible().contains("每轮上限 4096"));});
+        }
+    }
+    @Test void truncatedHostSuccessRemainsVisiblyIncompleteDespiteModelSuccessClaim()throws Exception{
+        var tools=new HostTools(Map.of(SyntheticTool.SEARCH_CATALOG,(HostTools.Tool)i -> new ToolOutput(new Source(i.binding().scope(),i.binding().revision(),Instant.now(),Sensitivity.METADATA,Completeness.TRUNCATED),FactStatus.SUCCESS,StrictJson.parse(bytes("{}"),256),List.of())),Set.of());
+        try(var model=new Model((r,n) -> n==1?tool(Protocol.CHAT_COMPLETIONS,r,false):answer(Protocol.CHAT_COMPLETIONS,false,"全部成功"));var h=new Harness(settings(model.uri(),Protocol.CHAT_COMPLETIONS,true),tools,null)){
+            h.send("truncated fact");h.settled(1);assertFalse(h.session.conversationView().orElseThrow().attempts().getFirst().historyAccepted());
+            h.fx(() -> {assertTrue(h.visible().contains("全部成功"));assertTrue(h.visible().contains("宿主工具 · search_catalog · 成功 · 截断结果"));assertTrue(h.visible().contains("本次未纳入后续历史"));});
+        }
+    }
+    @Test void saturatedSubmissionPreservesDraftAndUtf8BoundariesRejectWithoutHttp()throws Exception{
+        ExecutorService worker=new ThreadPoolExecutor(1,1,0,TimeUnit.MILLISECONDS,new ArrayBlockingQueue<>(1),Thread.ofVirtual().factory(),new ThreadPoolExecutor.AbortPolicy());
+        try(var model=new Model((r,n) -> answer(Protocol.RESPONSES,false,"unused"));var h=new Harness(settings(model.uri(),Protocol.RESPONSES,false),new HostTools(Map.of(),Set.of()),worker)){
+            var entered=new CountDownLatch(1);worker.execute(() -> {entered.countDown();uninterruptible(h.release);});gate(entered);h.session.read(false);
+            h.fx(() -> {h.draft().setText(" ");assertTrue(h.button("agent-chat-send").isDisabled());String boundary="雪".repeat(21845)+"x";h.draft().setText(boundary);assertEquals(65536,bytes(h.draft().getText()).length);h.draft().appendText("x");assertEquals(boundary,h.draft().getText());h.draft().setText("bad\uD800");assertEquals(boundary,h.draft().getText());h.draft().setText("keep before admission");h.button("agent-chat-send").fire();});
+            h.eventually(() -> h.label("agent-chat-error").getText().contains("未收尾"));h.fx(() -> assertEquals("keep before admission",h.draft().getText()));assertTrue(model.requests.isEmpty());assertTrue(h.session.conversationView().orElseThrow().attempts().isEmpty());h.release.countDown();
+        }
+    }
+    @Test void cancellationUnknownBlocksNewAndTabFinalizerUntilPhysicalSettlement()throws Exception{
+        CountDownLatch entered=new CountDownLatch(1),release=new CountDownLatch(1);
+        var tools=new HostTools(Map.of(SyntheticTool.SEARCH_CATALOG,(HostTools.Tool)i -> {entered.countDown();uninterruptible(release);return output(i,FactStatus.SUCCESS);}),Set.of());
+        try(var model=new Model((r,n) -> tool(Protocol.CHAT_COMPLETIONS,r,true));var h=new Harness(settings(model.uri(),Protocol.CHAT_COMPLETIONS,true),tools,null)){
+            try{h.send("block tool");gate(entered);h.fx(() -> h.button("agent-chat-cancel").fire());h.eventually(() -> h.label("agent-chat-status").getText().contains("收尾未确认"));
+                h.fx(() -> {assertTrue(h.button("agent-chat-send").isDisabled());assertTrue(h.button("agent-chat-new").isDisabled());h.pane.confirmCloseWith(() -> true);Event.fireEvent(h.tab,new Event(Tab.TAB_CLOSE_REQUEST_EVENT));});
+                h.eventually(() -> h.tab.isDisabled());assertFalse(h.pane.disposed());assertEquals(RuntimeFailure.Code.BUSY,h.session.openConversation(h.session.configurationView().orElseThrow().revision()).get(3,TimeUnit.SECONDS).error());assertEquals(1,model.requests.size());
+                release.countDown();h.eventually(() -> h.pane.disposed());assertFalse(FxUiTestSupport.call(() -> ((TabPane)h.tabs.getNode()).getTabs().contains(h.tab)));assertEquals(AgentModelSession.State.ACTIVE,h.session.state());assertTrue(h.service.view().keyAvailable());h.open();assertTrue(h.session.conversationView().orElseThrow().attempts().isEmpty());
+            }finally{release.countDown();}
+        }
+    }
+    @Test void suspendBeforeMandatoryCloseUnknownAndOtherTabRejectResumeCannotReviveRun()throws Exception{
+        CountDownLatch entered=new CountDownLatch(1),release=new CountDownLatch(1);
+        var tools=new HostTools(Map.of(SyntheticTool.SEARCH_CATALOG,(HostTools.Tool)i -> {entered.countDown();uninterruptible(release);return output(i,FactStatus.SUCCESS);}),Set.of());
+        try(var model=new Model((r,n) -> tool(Protocol.RESPONSES,r,true));var h=new Harness(settings(model.uri(),Protocol.RESPONSES,true),tools,null)){
+            try{h.send("mandatory unknown");gate(entered);
+                var closed=FxUiTestSupport.call(() -> {h.tabs.openManagedTab("rejecting synthetic tab",() -> new ContentTabPane.ManagedTabSpec(new Label("synthetic"),() -> CompletableFuture.completedFuture(CloseGuardOutcome.REJECTED),()->{},()->{}));h.session.suspend();return h.tabs.closeAllManagedTabsMandatory().toCompletableFuture();});
+                h.eventually(() -> h.session.conversationView().orElseThrow().attempts().getFirst().run().settlement()==Settlement.UNKNOWN);assertFalse(closed.isDone());assertFalse(h.pane.disposed());assertEquals(RuntimeFailure.Code.CLOSED,h.session.openConversation(h.session.configurationView().orElseThrow().revision()).get().error());
+                release.countDown();assertEquals(TabCloseOutcome.CANCELLED,closed.get(5,TimeUnit.SECONDS));h.fx(h.session::resume);assertEquals(AgentModelSession.State.ACTIVE,h.session.state());assertTrue(h.pane.disposed());h.open();assertTrue(h.session.conversationView().orElseThrow().attempts().isEmpty());assertTrue(h.service.view().keyAvailable());assertEquals(1,model.requests.size());
+            }finally{release.countDown();}
+        }
+    }
+    @Test void singletonRefusedCloseAndNewConversationPreserveSharedKey()throws Exception{
+        try(var model=new Model((r,n) -> answer(Protocol.CHAT_COMPLETIONS,false,"answer"));var h=new Harness(settings(model.uri(),Protocol.CHAT_COMPLETIONS,false))){
+            h.send("old history");h.settled(1);UUID old=h.session.conversationView().orElseThrow().conversationId();
+            h.fx(() -> {assertSame(h.tab,h.agent.open());assertEquals(1,((TabPane)h.tabs.getNode()).getTabs().size());h.pane.confirmCloseWith(() -> false);Event.fireEvent(h.tab,new Event(Tab.TAB_CLOSE_REQUEST_EVENT));});
+            h.eventually(() -> !h.tab.isDisabled());assertFalse(h.pane.disposed());assertEquals(old,h.session.conversationView().orElseThrow().conversationId());
+            h.fx(() -> h.button("agent-chat-new").fire());h.eventually(() -> !h.session.conversationView().orElseThrow().conversationId().equals(old));h.eventually(() -> !h.button("agent-chat-new").isDisabled());assertTrue(h.session.conversationView().orElseThrow().attempts().isEmpty());assertTrue(h.service.view().keyAvailable());h.send("fresh user");h.settled(1);assertFalse(new String(model.requests.getLast(),StandardCharsets.UTF_8).contains("old history"));
+        }
+    }
+    @Test void configurationSwitchRequiresExplicitNewConversationAndNeverRetargetsOldDraft()throws Exception{
+        try(var first=new Model((r,n) -> answer(Protocol.RESPONSES,false,"first"));var second=new Model((r,n) -> answer(Protocol.CHAT_COMPLETIONS,false,"second"));var h=new Harness(settings(first.uri(),Protocol.RESPONSES,false))){
+            h.send("private old input");h.settled(1);h.fx(() -> h.draft().setText("private draft"));
+            assertTrue(h.session.save(h.service.view().revision(),settings(second.uri(),Protocol.CHAT_COMPLETIONS,false),SecretChange.replace(KEY.toCharArray())).get().succeeded());
+            h.eventually(() -> h.label("agent-chat-status").getText().contains("设置已变化"));h.fx(() -> {assertTrue(h.button("agent-chat-send").isDisabled());assertEquals("private draft",h.draft().getText());});assertTrue(second.requests.isEmpty());
+            h.fx(() -> h.button("agent-chat-new").fire());h.eventually(() -> !h.button("agent-chat-new").isDisabled());h.fx(() -> assertEquals("",h.draft().getText()));h.send("explicit new input");h.settled(1);String wire=new String(second.requests.getFirst(),StandardCharsets.UTF_8);assertFalse(wire.contains("private"));assertTrue(wire.contains("explicit new input"));
+        }
+    }
+    @ParameterizedTest @ValueSource(strings={"refused","incomplete","http","clarification"})
+    void incompleteResultsNeverClaimAcceptedHistoryOrSuccessfulToolFact(String kind)throws Exception{
+        var tools=new HostTools(Map.of(SyntheticTool.SEARCH_CATALOG,(HostTools.Tool)i -> output(i,FactStatus.NEEDS_CLARIFICATION)),Set.of());
+        try(var model=new Model((r,n) -> {
+            if(kind.equals("clarification"))return tool(Protocol.RESPONSES,r,false);
+            String raw=SceneReplies.answer(Protocol.RESPONSES,false,false,"","","partial",false);
+            if(kind.equals("incomplete"))raw=raw.replace("\"status\":\"completed\"","\"status\":\"incomplete\"");
+            if(kind.equals("refused"))raw=raw.replace("\"type\":\"output_text\",\"text\":\"partial\",\"annotations\":[]","\"type\":\"refusal\",\"refusal\":\"no\"");
+            return new Reply(kind.equals("http")?"arbitrary-error-body":raw,false,kind.equals("http")?503:200,()->{});
+        });var h=new Harness(settings(model.uri(),Protocol.RESPONSES,kind.equals("clarification")),tools,null)){
+            h.send("failed user");h.settled(1);assertFalse(h.session.conversationView().orElseThrow().attempts().getFirst().historyAccepted());
+            h.fx(() -> {assertTrue(h.visible().contains("本次未纳入后续历史"));if(kind.equals("clarification")){assertTrue(h.visible().contains("宿主工具 · search_catalog · 等待补充"));assertTrue(h.visible().contains("不会恢复本次工具执行"));}if(kind.equals("refused"))assertTrue(h.visible().contains("模型拒答"));assertFalse(h.visible().contains("arbitrary-error-body"));});
+        }
+    }
+    @Test void reservationRefusalDoesNotConstructOrLoadAndInitializationFailureAbortsActualPane()throws Exception{
+        var loads=new AtomicInteger();var session=new AgentModelSession(() -> {loads.incrementAndGet();assertFalse(Platform.isFxApplicationThread());return new AgentConfigurationService(directory.resolve("abort.properties"),PROTECTOR);});
+        var tabs=FxUiTestSupport.call(ContentTabPane::new);var agent=new AgentConversationTabs(tabs,session,()->{});
+        assertEquals(TabCloseOutcome.COMPLETED,FxUiTestSupport.call(() -> tabs.closeAllManagedTabsMandatory().toCompletableFuture()).get(5,TimeUnit.SECONDS));assertNull(FxUiTestSupport.call(agent::open));assertEquals(0,loads.get());
+        var actual=new AtomicReference<AgentConversationPane>();var failing=FxUiTestSupport.call(ContentTabPane::new);
+        assertNull(FxUiTestSupport.call(() -> failing.openManagedTab("failing synthetic initialization",binding -> ManagedTabFactorySequence.create(() -> new AgentConversationPane(session,()->{}),p -> {actual.set(p);binding.bind(p::abortFromBackground);},p -> {p.start();throw new IllegalStateException("SYNTHETIC_INIT_FAILURE");},p -> new ContentTabPane.ManagedTabSpec(p.getNode(),()->p.requestClose(true),p::finalizeOnFx,p::abortFromBackground)))));
+        try{assertEquals(TabCloseOutcome.COMPLETED,FxUiTestSupport.call(() -> failing.closeAllManagedTabsMandatory().toCompletableFuture()).get(5,TimeUnit.SECONDS));assertTrue(FxUiTestSupport.call(() -> actual.get().disposed()));assertEquals(AgentModelSession.State.ACTIVE,session.state());assertTrue(session.conversationView().isEmpty());}finally{session.closeAndAwait();}
+    }
+    @ParameterizedTest @ValueSource(strings={"light","dark"})
+    void narrowAndWideThemeScenesKeepPrimaryControlsInsideViewport(String palette)throws Exception{
+        try(var model=new Model((r,n) -> answer(Protocol.RESPONSES,false,"plain <script>no execution</script>"));var h=new Harness(settings(model.uri(),Protocol.RESPONSES,false))){
+            h.send("plain input");h.settled(1);
+            h.fx(() -> {theme(h.scene,palette);h.node("agent-request-details",TitledPane.class).setExpanded(true);for(int width:new int[]{360,1100}){h.scene.getRoot().resize(width,600);h.scene.getRoot().applyCss();h.scene.getRoot().layout();for(String id:List.of("agent-chat-send","agent-chat-cancel","agent-chat-new","agent-chat-config")){var b=h.button(id);var bounds=b.localToScene(b.getBoundsInLocal());assertTrue(bounds.getMinX()>=0&&bounds.getMaxX()<=width,id+" width "+width);assertTrue(bounds.getMinY()>=0&&bounds.getMaxY()<=600,id+" vertical");}assertTrue(h.visible().contains("<script>no execution</script>"));assertTrue(h.scene.lookupAll("WebView").isEmpty());}});
+        }
+    }
+}

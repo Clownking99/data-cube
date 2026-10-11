@@ -1,5 +1,23 @@
 # A1c.1 会话与请求证据设计
 
+## A1c.2 页面及所有权设计（实施前）
+
+页面由 `AgentConversationPane` 承载，`AgentConversationTabs` 只管理唯一 tab。AppShell 的工具菜单延迟取得既有 `AgentModelConfigurations`，使用其同一个 session；产品 HostTools 仍为空。顶部显示模型/协议、无数据库、数据库工具尚未接入、本地会话和真实服务未验，提供配置入口。主区纯文本用户/模型卡片与独立宿主工具事实；底部多行草稿、发送、取消、新对话。Ctrl+Enter 发送，Enter 保持普通换行。技术详情默认折叠，普通操作不依赖 run/revision 字段。
+
+页面 constructor 不启动后台工作或注册监听；factory reservation 取得后按 construct → bind abort → start → spec 顺序发布。interactive guard 先在 FX 确认，拒绝则不关闭会话；mandatory/abort 不确认。后台清理等待本页已入场的配置/会话操作，然后关闭对应 conversation 并等待物理结算，UNKNOWN 始终保留 runtime 占位。FX finalizer 停止唯一 Timeline、移除监听/节点引用、清空本页草稿与详情，绝不清共享 key 或关闭共享 session。构造/初始化/预约失败都走相同 abort；应用 close 被其他 tab 取消后既有 session.resume 恢复入场，不恢复已取消 run。
+
+所有 load/save/snapshot/key/network/await 都留在后台。session 仅发布不含 key 的最新配置 View，页面读取此内存镜像检测 revision，旧会话失效后要求用户明确新对话，不自动把旧内容换目标发送。页面每 80ms 最多消费 64 个已有有界事件并重读内存 View；异步操作最多一个未消费 completion，completion 在同一 Timeline 中处理，没有每字节 runLater。暂停/关闭时仍观察收尾。新对话只在无未结算 run 时入场，不能隐藏 UNKNOWN。
+
+按 runId/modelRound 归属 delta；runtime 同时保留每个已观察的完整模型轮 Response，页面用它替换该轮临时增量，避免快速工具续轮或 JSON 回退丢失/混合文本。此列表受 profile maxModelTurns/累计响应预算约束，沿用不可变 Response，不重建协议。工具参数 delta 仅显示“参数接收中，尚未执行”，宿主事实状态、来源/时间/敏感性/完整性独立显示；模型文字永不改变工具状态。
+
+页面最多 20 尝试、每尝试最多 profile 轮数；事件文本总计不超过 4MiB，草稿严格 UTF-8 64KiB，证据/历史沿用 .1 的 4MiB/profile 限额。使用有限卡片，只在变化时更新文本；查看器一次只保留一个选中请求 body 和来源详情，关闭或换会话清除。usage 每轮缺失显示未知，服务商 token 与本地估算分列，预算显示使用量/上限。失败、取消、拒答、截断、等待补充或未结算均提示 historyAccepted=false；澄清明确需新请求，不承诺恢复工具。
+
+请求详情展示真正的 UTF-8 body、run/轮/revision/协议/模型、字节、RequestPart 类别与来源。准备/尝试传输送达未确认/响应已观察各用准确措辞；opaque continuation 明确是不透明续接数据，非推理说明。只用 Label/TextArea/ListView，无 WebView 或 Markdown 执行，无正文落盘。
+
+Scene 验证矩阵：按钮/Ctrl+Enter/Enter/空配置/输入边界/提交前失败草稿；双协议续聊与多模型轮、工具事实及参数、usage未知与估算、body逐字节；取消UNKNOWN/新对话/配置切换/拒绝关闭、mandatory关闭及其他tab取消恢复、factory/reservation失败；窄宽/light-dark布局。注入独占合成配置、假key、随机loopback与测试工具；不构造默认AppShell。Scene结果和可选合成截图属于自动化证据，不称人工原生验收。定向通过后冻结原始XML/命令/退出/输入与紧凑归档，停待root .2审查，不提前full/image。
+
+报告更正（旧归档不改）：root .1 六场景中的 same-label 验证 ScopeAuthority 身份替换，不是同名配置服务隔离；后者由 .1 其它独立用例验证。
+
 2026-10-11，基线 `4e889cfbe09246a40224585e64012ea5be9d125a`，分支 `codex/agent-a1c-conversation-20261011`。本切片只做会话、请求证据和后台共享服务桥接；FX 控件/标签留给 .2，完整工程和镜像留给 .3。没有新增依赖、真实服务或生产业务工具。
 
 ## 接口与可信历史
