@@ -241,3 +241,31 @@ root 独立14项公开API探针已实际通过，使用单独原始Socket模拟�
 2011条ZIP与当前冻结原件全部逐字节一致，4846654 bytes，SHA `4dc78db7105e34d2ead319d05f7ab05864a3e5ac5f49d84be10c0850b8ba0135`。root首次审计发现finalize-checkpoint.py归档后被改；worker保留新版另名并恢复原归档helper，旧ZIP/manifest未改，再核2011原件通过。root探针只读审计曾误计进程9而实际8、误取scope.repo而实际paths.Repo，两失败版本保留，v3按真实schema逐项核对，未重跑产品。独立helper在执行前补足accept/close窗口检查；不记为已执行产品失败。
 
 下一步：同一worker接续A1b.3并独占Gradle。无源码/输入变化时沿用上述明确冻结的947最终定向原件，不称新跑；执行新的clean全量、强制buildSrc、image/linked和两协议工具循环image探针。root等待完整原件审查后才合main，再新隔离复验。main尚未集成协议/运行时；真实模型、DB、MCP、人工桌面与发布未验保持，不进入A1c。
+
+## C23 A1b.3 接受及 main 新复验启动
+
+root 接受交付提交 `ba8edd31825dfae141dfa3064ceb56738f038e0e`；7个交付文件blob/payload/磁盘一致，工程冻结仍为de0ea2e8。新full 4965/0/0/3、强制buildSrc 8/0/0/0、image/linked已逐项独立核对923输入、12工具、当前XML及实际命令/退出/流/物理结算。旧947定向按明确原件引用；full三项live跳过名称逐项核对，不计通过。root确认buildSrc实际含--rerun-tasks且4任务实际执行。
+
+已审阅外置image probe，8场景/10工具调用/12请求通过：两协议full/stream续接、整轮拒绝、取消UNKNOWN/BUSY及实际收尾；探针前后183镜像文件相同。独立重算四配置三JAR/三POM、九份JAR许可到镜像原件、依赖复解析实际进程/输入和probe源SHA；modules为108345205 bytes，SHA `f04263e049643a136d2a3f40184bc12e7148b440fb1d7baf465e5be98a78392d`。合成工具/fixture/probe没有打包。原件1227条/3152483 bytes/SHA `2c3dce0201b83cb0e471cb509c7e40955286c75c4236d2f1839cc1240c7042cc`，补充5条/SHA `cf80505d882cdbf1a2ed06a3441d6f35c8b5d4c993d342fa7ef7c479f0708879`全部匹配当前原件。对应root回执为runtime-worker-*与runtime-delivery-commit-audit.json。
+
+失败/未验：worker归档后finalizer用普通路径API检查14个长许可路径报WinError3；原归档不改，扩展路径检查核身份/SHA后通过，修正版助手和来源说明另名补充归档。不是新产品失败。root首次main环境准备的沙箱TEMP路径未满足短路径约束，在Gradle和输入冻结前拒绝；新明确C: UUID目录的真实8.3别名和cache别名均samefile验证，未改全局设置。两处修正均有保留说明。
+
+worker交还Gradle并停止开发。root本地合main为 `18bd5cc6312ff6c5010dcfbe5079a684ed96143f`，工作区仅本协调更新。新campaign `build/a1b-main-51e37f7ac731488e857b66dfe6e6f3f0` 依次跑当前main定向、clean full、强制buildSrc、image、linked，另用main image跑root独立14场景；任一失败停下定位。每阶段新UUID临时home/temp/build；明确复用已审计owned公共依赖cache，不称空缓存。A1b未最终交付，需这些新的main证据；不push/tag/发布，不启动UI或DB。
+
+## C24 main 首轮输入变动拒绝及重新冻结
+
+root 在首轮targeted执行期间误向README添加开发状态说明，而README属于923项受验输入。此轮测试XML为947/0/0/0，但verify-inputs实际exit2、input-verification.json明确INPUT_CHANGED，outer实际exit1、自然结算，chain停止，full未启动；整轮不接受。独立比较before/after证明唯一变化是README。改动稿另存root目录，原README从受验提交取回并严格匹配测试前长度64229/SHA `41ae5a1eb63097f768668297467568a5ba80654744e582ce09fbda3e6220bc57`，未把恢复后的文件冒充在整个失败轮中未变化。
+
+原始失败与root责任记录保留，见 `main-input-interference.json`、`main-input-failure-audit.json`。失败审计v1误期待错误写stdout，实际由明确--out写input-verification.json；v2核实际输出和进程/流/输入差异，未重跑旧产品过程。README补充退出本轮交付；配置说明只改docs内文件，不属于工程输入。
+
+新campaign `build/a1b-main-215ce592afb24496a73ea17b945a239a`，evidence前缀 `g11-p3-agent-a1b-main-919926e7e4a64943b3396e112c705a3a`，再次从main `18bd5cc6`和恢复后的923字节输入开始完整顺序；全新C: UUID parent实际别名DACA6A~1，复用同一已核公共cache。当前正在运行，不用失败轮947或worker结果充当新main通过。归档将同时纳入首轮失败与新轮原件。产品源码未改，其他待验边界保持。
+
+## C25 A1b main 本地交付完成
+
+root新main定向947/0/0/0、full4965/0/0/3、强制buildSrc8/0/0/0，jpackageImage/linked与独立14场景image运行探针通过。已独立核对923当前输入、每阶段12工具、XML用例身份/跳过名、主进程实际exit/双流/归属结算；五个阶段分别10/10/10/10/17个进程，root镜像探针5进程实际exit0且外层Job自然为空。full实际4962项通过；三项live跳过不计通过。
+
+root用新main镜像运行原始Socket模拟器和公开API探针，九份模块内许可再次与实际JAR原字节相同，探针前后183文件全部与基线一致。modules108345205 bytes/SHA `f04263e049643a136d2a3f40184bc12e7148b440fb1d7baf465e5be98a78392d`，镜像共134963788 bytes。开发侧8场景image证据和早期纯协议21组56次/root运行14项各按原环境单列，不冒充本次main执行。
+
+main归档1686条目、3617842 bytes、SHA `ea085ad2658619afa0ac581cbbd52ac5e6030ca3e552a66daf5a3b97a790f532`；独立重读全部条目匹配当前原件。包含首轮README输入变动失败、新五阶段、独立探针、许可与审计脚本；展开证据保留，新增13个精确ignore。实际报告为[2026-10-11-agent-a1b-main.md](2026-10-11-agent-a1b-main.md)，CURRENT、路线/A1/A1b任务及配置/依赖说明同步。
+
+受验代码main `18bd5cc6312ff6c5010dcfbe5079a684ed96143f`，收尾只改文档/证据/ignore，README保持精确还原，不再改变923工程输入。root与worker均停止本轮工程运行。没有真实服务、原有用户配置/凭据/历史、禁区访问或推送/tag/发布；A1c、正式MCP/数据库、人工桌面与完整发布验收仍未完成。旧PgDump单次时序超时根因及长路径局限保持，下一切片方向明确但未自动启动。

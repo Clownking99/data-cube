@@ -4,6 +4,8 @@
 
 root 负责此任务、依赖决策、协调账本、CURRENT、独立审查及 main 复验；既有 GPT-6.1-sol 线程 `01a11b86-2026-7ed3-86c5-1ec232640653` 在原 worktree 建 `codex/agent-a1b-runtime-20261011`，从本任务文档提交开始。开发独占 Gradle，分段冻结后由 root 审查；不新增线程、代理或定时任务。
 
+交付状态：A1b.1/.2/.3均已接受，本地合main `18bd5cc6`。root在新UUID环境完成定向947、full4962通过/3 live跳过、强制buildSrc8、image/linked和独立14场景镜像探针；[main验收报告](../verification/2026-10-11-agent-a1b-main.md)保留README输入变动失败、重新冻结及1686条原件。当前停止本轮开发和验收，A1c/数据库未启动；以下任务和技术决定保留实施依据。
+
 ## 技术决定
 
 - HTTP 使用现有 JDK 25 `java.net.http`，两种提供商协议放在独立适配器内。首版不增加厂商 SDK、通用 Agent 框架或 Spring。

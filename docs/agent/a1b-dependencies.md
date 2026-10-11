@@ -24,8 +24,14 @@ HTTP 用 JDK25，JSON 用 Jackson3 树模型和有约束的 parser。首个直�
 
 JPMS 预期直接 requires `tools.jackson.databind`，按实际编译需求补 `tools.jackson.core`；annotations 由模块图解析。上游宣称正式 JPMS 模块，但只有本次 compile/jpackage/内置 runtime 探针才证明本项目可打包；不预先添加 opens 或强制合并 Jackson，遇到模块错误先诊断。测试 fixture/实验 MCP/探针不得进入正式镜像。
 
-## 当前验证与下一步
+## 启动前核对（历史）
 
 已确认当前 main `2fb1395a` 排除禁区后干净、既有 worker 空闲；读到上述三制品的 A0 原件记录和 LICENSE/NOTICE 条目；成功打开 [Jackson 3.1.4 上游说明](https://github.com/FasterXML/jackson-databind/tree/jackson-databind-3.1.4)，说明其 core/annotations 依赖、Apache2 和 JPMS 支持。单独 Maven POM/raw 页面本次浏览获取失败，不充当新制品校验。新依赖尚未正式解析/编译/打包，包体增量和完整许可证交付待 A1b.1 验证。
 
 下一步由 worker 实施 A1b.1 并冻结接口、源码、锁、制品清单、定向与最小打包原件，root 接续审查。真实模型、数据库、安装和发布均未执行。
+
+## A1b 落地结果
+
+三JAR正式进入四配置锁定与独立JPMS模块，未增加Jackson opens或forceMerge；构建中的verifyAgentJsonArtifacts在compileJava/jlink/jpackageImage前核精确坐标集合和上述SHA。root核对本轮离线解析的实际JAR/POM、九份原许可到镜像原件，以及正式新main打包/运行；JUnit仍5.11.3，MCP SDK继续待A2单独接入。明确复用owned公共cache，不声称全缓存/全POM验证或空缓存构建。
+
+新main受验提交18bd5cc6，镜像183文件/134963788 bytes，比A1a增加5478222 bytes；modules为108345205 bytes、SHA f04263e049643a136d2a3f40184bc12e7148b440fb1d7baf465e5be98a78392d。许可原字节和复验证据见[main报告](../superpowers/verification/2026-10-11-agent-a1b-main.md)。真实模型、数据库、安装及发布仍未验。
