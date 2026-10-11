@@ -41,7 +41,7 @@ public final class AgentConfigurationService implements AutoCloseable {
         }
         public AgentSettings settings() { return settings; }
         public long revision() { return revision; }
-        public boolean isCurrent() { synchronized (owner) { return !owner.closed && owner.revision==revision; } }
+        public boolean isCurrent() { return !owner.closed && owner.revision==revision; }
         /** Caller owns this copy and must wipe it; invalidation cannot recall copies already delivered. */
         public char[] copyKey() { return owner.copyKey(this); }
         @Override public String toString() { return "AgentRunSnapshot[revision="+revision+", secret-redacted]"; }
@@ -55,8 +55,8 @@ public final class AgentConfigurationService implements AutoCloseable {
     private char[] key;
     private KeyStatus keyStatus=KeyStatus.INPUT_REQUIRED;
     private String diskVersion;
-    private long revision;
-    private boolean closed;
+    private volatile long revision;
+    private volatile boolean closed;
 
     public AgentConfigurationService(Path explicitFile, SecretProtector protector) {
         this(new AtomicConfigurationStore(explicitFile),new ConfigurationCodec(),protector);
