@@ -1,6 +1,6 @@
-# A2.2b worker P1 交接
+# A2.2b worker 交接
 
-分支 `codex/agent-a2-2b-semantics-20261014`，任务起点 `aa5b2cd49c18fec01cc701eff95d82b1a0c9a2ca`。最终工程冻结 `5aa4a46c94b2b3633d6df35b2e0303ce713238a0`；14个Java变更（5生产、9测试/夹具）以及[实现说明](a2-2b-design-notes.md)。本交接只到源码与定向P1，等待root审查；未运行full、强制buildSrc、image或linked，未合main/推送/发布。
+分支 `codex/agent-a2-2b-semantics-20261014`，任务起点 `aa5b2cd49c18fec01cc701eff95d82b1a0c9a2ca`。最终工程冻结 `5aa4a46c94b2b3633d6df35b2e0303ce713238a0`；14个Java变更（5生产、9测试/夹具）以及[实现说明](a2-2b-design-notes.md)。root独立接受源码与P1后授权P2，本交接包含定向、clean full、强制buildSrc、image与linked。未合main/推送/发布。
 
 ## 行为与裁决
 
@@ -57,6 +57,29 @@ collector独立重数当前原始XML，逐轮核958输入before/after完全相�
 
 归档 [agent-a22b-9d882aa036d84bcf9ca139ff7420e1c6-p1.raw.zip](evidence/agent-a22b-9d882aa036d84bcf9ca139ff7420e1c6-p1.raw.zip)：700399字节、351 entries、SHA-256 `0566cabaf983ebbf1aa38c55c3deb0f4b66ed6d99e135c634f92898728c232b4`。包含两轮完整原件、三份准备spec/input/proof、prepare/collector源码。压缩后逐项解出核SHA，原件未删改。对应 [manifest](evidence/agent-a22b-9d882aa036d84bcf9ca139ff7420e1c6-p1.manifest.json) SHA-256 `957ba16d97e6c1d1942de6bc929f1cde3c0257c6415b02e93513fa08812effb3`，列每文件hash、轮次、进程与14工程文件三方证明。
 
+## P2与完整归档
+
+root独立复核源码、P1成功/失败原件和351项归档后接受，明确授权四个P2阶段。P1文档交接提交为 `fd4ecf382f1241173e82b03713fe55e40e54a011`；P2的testedCommit继续为工程 `5aa4a46c94b2b3633d6df35b2e0303ce713238a0`，准备proof另记实际HEAD为fd4ecf38。P2助手只核已接受958输入和12工具哈希，不修改源码或换行，每阶段新UUID，顺序执行。
+
+| P2阶段 | UUID / owned scope | 实际结果 |
+| --- | --- | --- |
+| clean full | `c9313d6a969d4d81a2103df9f6198651` / `1dcc28420ff2458ea22e6cd1af370f14` | 退出0，382 suites、5345 tests，5342 passed、0 failure/error、3允许live skips |
+| 强制buildSrc | `cd7dd288854a4a5b821be0dd53ca490e` / `0f7c21a82bd04a848423cda460077440` | 退出0，1 suite、8/8，0 failure/error/skip |
+| jpackageImage | `45466df2d10d46a9ad0dedf153e8a42f` / `ccb6786efd024a8ba3aea29dc3772f77` | 退出0，正式image/inventory成功、物理结算 |
+| linked | `73928d5e155b44d39361cb22bdee2e6f` / `2a1d20d448c347d3a9cf4fbf63f4e7f9` | 退出0，模块/镜像审计、实际image driver discovery和合成Redis linked通过；connectCalls=0、socketsSettled=true、realServices=0 |
+
+所有spec绝对路径为 `C:/Users/hetia/.codex/worktrees/aed5/朝花夕拾/build/a22b-semantics-9d882aa036d84bcf9ca139ff7420e1c6/<本表UUID>-spec.json`。原件路径前缀 `C:/Users/hetia/.codex/worktrees/aed5/朝花夕拾/docs/superpowers/verification/evidence/g11-p3-a22b-<UUID>-<阶段mode>/<owned scope>`，mode分别full/buildsrc/image/linked。full/buildsrc/image实际Gradle任务为 `clean test`、`:buildSrc:test`、`jpackageImage`，均带 `--rerun-tasks --offline --no-daemon --console=plain`；完整argv/env/实际退出见request与receipt。
+
+full三个跳过为 `RedisLiveIntegrationTest.standaloneRedisSupportsFiveTypesScanTtlAndLifecycle`、`SchemaDiffLiveIntegrationTest.oracleSafeDeploymentConvergesInDisposableSchemas` 与 `postgresqlSafeDeploymentConvergesInDisposableSchemas`，缺明确真实服务环境/写门禁，符合既定stage-policy，不计通过。linked探针不是XML测试分母；阶段重复执行不相加为唯一用例。
+
+linked准备第一次误传相对image spec，助手以ABSOLUTE_PATH_REQUIRED拒绝，Python实际退出1；未生成linked spec、未启动owned/Gradle/probe，不是已执行linked验证失败。原报错保留在本聊天工具返回，campaign的`preparation-error-note.json`明确只是摘要、不是原始四流或receipt；改为同一已接受image spec的绝对路径后准备及linked成功。未修改验证基础脚本、生产限制或工程输入。
+
+P2完整归档 [agent-a22b-9d882aa036d84bcf9ca139ff7420e1c6-p2.raw.zip](evidence/agent-a22b-9d882aa036d84bcf9ca139ff7420e1c6-p2.raw.zip)：3577964字节、1345 entries，SHA-256 `08d00f67f689be68f4eeef0e5d2509108097e5ee1f881bf92d1dbad6c55cd218`。对应 [P2 manifest](evidence/agent-a22b-9d882aa036d84bcf9ca139ff7420e1c6-p2.manifest.json) SHA-256 `690113c2f737daba018f2ec18d1d4abd1e96f1800a9982f9b0d5e76731f23c97`。
+
+完整归档含首失败、成功定向、四个P2阶段全部spec/proof、六轮input-before/after、原始XML、12工具source/frozen、67份实际进程的PID/创建时刻/退出与四流、自然Job空结算，以及P1归档/manifest副本。collector独立重数XML、逐轮核958输入before/after相同，五个成功阶段的958输入完全同已接受定向，所有12工具/四流和14Java磁盘/受验快照/提交blob三方SHA均核；压缩后逐项解出核SHA。原件和P1压缩包保留，未覆盖或清理。
+
+正式镜像：`C:/Users/hetia/AppData/Local/Temp/a22b-60349b423a724e7691e110cf24329189/datacube-g11-f1a638fb8f764998925355cd9a403f3f/build/main/jpackage/DataCube`。image source scope绝对路径为 `C:/Users/hetia/.codex/worktrees/aed5/朝花夕拾/docs/superpowers/verification/evidence/g11-p3-a22b-45466df2d10d46a9ad0dedf153e8a42f-image/ccb6786efd024a8ba3aea29dc3772f77/scope.json`。image inventory与linked前后身份核验均在原件归档中。
+
 ## 交还边界
 
-源码和定向P1已冻结，worker不再运行Gradle，等待root接受后另授权P2。没有把历史a的full/image/linked结果当作b验收。真实模型理解、业务口径正确性、数据库真实语法/权限/DDL并发、人工桌面与签名发布未验；不同对象观察/宿主声明不证明全库一致性或数据质量，逻辑缓存预算不是RSS保证。旧a/A2.1/A1c原件保留。
+所有worker P2阶段物理结算后，已通过commentary明确交还Gradle和镜像使用权；worker不再运行构建/探针，仅写本报告与归档。root后续16场景独立正式镜像探针不计入本worker结果。没有把历史a的full/image/linked结果当作b验收。真实模型理解、业务口径正确性、数据库真实语法/权限/DDL并发、人工桌面与签名发布未验；不同对象观察/宿主声明不证明全库一致性或数据质量，逻辑缓存预算不是RSS保证。旧a/A2.1/A1c原件保留。
