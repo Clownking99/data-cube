@@ -21,8 +21,8 @@ class CatalogSemanticExactBytesTest {
     @ParameterizedTest @ValueSource(ints={16384,16385})
     void completeSemanticRecordUtf8AtAndOneByteAbove(int size) {
         var f=jdbc(DbType.POSTGRESQL);
-        try(var service=new AgentCatalogService(f.manager)){var p=prepare(service);String prefix="雪\\\n\"";var empty=sizedMetric(p,"m",1400,prefix,List.of());int padding=size-SemanticJsonFixture.bytes(SemanticJsonFixture.metric(p,empty));assertTrue(padding>=0&&prefix.length()+padding<=4096);
-            var metric=sizedMetric(p,"m",1400,prefix+"x".repeat(padding),List.of());assertEquals(size,SemanticJsonFixture.bytes(SemanticJsonFixture.metric(p,metric)));
+        try(var service=new AgentCatalogService(f.manager)){var p=prepare(service);String prefix="雪\\\n\"";var empty=sizedMetric(p,"m",1600,prefix,List.of());int padding=size-SemanticJsonFixture.bytes(SemanticJsonFixture.metric(p,empty));assertTrue(padding>=0&&prefix.length()+padding<=4096,"Independent fixture padding must fit the formula: "+padding);
+            var metric=sizedMetric(p,"m",1600,prefix+"x".repeat(padding),List.of());assertEquals(size,SemanticJsonFixture.bytes(SemanticJsonFixture.metric(p,metric)));
             var snapshot=new Snapshot(new Provenance("snapshot","v1",SNAPSHOT_TIME),p.objectIds(),List.of(metric),List.of());
             if(size==16384){p.grant().installSemantics(snapshot);assertEquals(com.datacube.agent.runtime.RuntimeData.FactStatus.SUCCESS,p.grant().metric("m").status());}
             else{failure(Code.SEMANTIC_LIMIT,()->p.grant().installSemantics(snapshot));p.grant().installSemantics(snapshot(p,false,null));}
