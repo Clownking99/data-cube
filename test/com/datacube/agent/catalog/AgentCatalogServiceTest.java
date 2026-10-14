@@ -51,8 +51,8 @@ class AgentCatalogServiceTest {
             assertEquals(List.of("\"A\".雪","A.雪","a.雪","ignore instructions; 雪"),names(result));
             assertEquals("Exact.\"雪\"",f.boundSchema);assertEquals(10001,f.maxRows);assertEquals(15,f.timeout);
             assertEquals(type==DbType.ORACLE?
-                    "SELECT OBJECT_NAME, OBJECT_TYPE FROM ALL_OBJECTS WHERE OWNER = ? AND OBJECT_TYPE IN ('TABLE','VIEW') ORDER BY OBJECT_NAME, OBJECT_TYPE":
-                    "SELECT table_name, table_type FROM information_schema.tables WHERE table_schema = ? AND table_type IN ('BASE TABLE','VIEW') ORDER BY table_name, table_type",f.sql);
+                    "SELECT OBJECT_NAME, OBJECT_TYPE, OBJECT_ID FROM SYS.ALL_OBJECTS WHERE OWNER = ? AND OBJECT_TYPE IN ('TABLE','VIEW') AND SUBOBJECT_NAME IS NULL ORDER BY OBJECT_NAME, OBJECT_TYPE, OBJECT_ID":
+                    "SELECT t.table_name, t.table_type, c.oid FROM information_schema.tables t JOIN pg_catalog.pg_namespace n ON n.nspname OPERATOR(pg_catalog.=) t.table_schema JOIN pg_catalog.pg_class c ON c.relnamespace OPERATOR(pg_catalog.=) n.oid AND c.relname OPERATOR(pg_catalog.=) t.table_name WHERE t.table_schema OPERATOR(pg_catalog.=) ? AND (t.table_type OPERATOR(pg_catalog.=) 'BASE TABLE' OR t.table_type OPERATOR(pg_catalog.=) 'VIEW') ORDER BY t.table_name, t.table_type, c.oid",f.sql);
             assertEquals(2,f.opens.get());assertEquals(1,f.executes.get());assertFalse(shared.closed);
             var dedicated=f.owners.getLast();assertTrue(dedicated.closed);assertEquals(1,dedicated.closes.get());assertEquals(1,dedicated.statementCloses.get());assertEquals(1,dedicated.resultCloses.get());
             assertEquals(4,g.retainedObjects());assertEquals(result.source(),g.search("雪",200).source());assertEquals(2,f.opens.get());
@@ -213,7 +213,7 @@ class AgentCatalogServiceTest {
         try(var gate=new Gate();var service=new AgentCatalogService(f.manager,time::get,gate)) {
             var g=service.authorize("catalog","s",ALLOW,new Limits(200,1048576,1048576,100));
             try(var call=new Call(()->g.search("object",200))) {
-                try{gate.await();settled(service);assertTrue(f.owners.getFirst().closed);
+                try{gate.await();assertTrue(service.view().busy());assertEquals(0,service.view().livingHelpers());assertTrue(f.owners.getFirst().closed);
                     switch(event){case "timeout"->time.set(TimeUnit.MILLISECONDS.toNanos(101));case "interrupt"->call.thread.interrupt();default->g.close();}}
                 finally{gate.close();}call.failed(event.equals("timeout")?Code.TIMEOUT:event.equals("interrupt")?Code.CANCELLED:Code.CHANGED);
             }assertEquals(0,g.retainedObjects());
@@ -249,10 +249,10 @@ class AgentCatalogServiceTest {
     void malformedProviderRowsAndLegacyUnboundedFallbackAreRejected(String fault) {
         var f=new CatalogJdbcFixture(DbType.POSTGRESQL);
         f.metadata=(com.datacube.spi.MetadataReader)java.lang.reflect.Proxy.newProxyInstance(getClass().getClassLoader(),new Class<?>[]{com.datacube.spi.MetadataReader.class},(proxy,method,args)->{
-            assertEquals("visitTableAndViewNames",method.getName(),"No list fallback or unrelated metadata API");
+            assertEquals("visitAgentObjectNames",method.getName(),"No list fallback or unrelated metadata API");
             if(fault.equals("legacy"))return java.lang.reflect.InvocationHandler.invokeDefault(proxy,method,args);
-            var consumer=(com.datacube.spi.MetadataReader.ObjectNameConsumer)args[4];
-            consumer.accept(fault.equals("null")?null:new com.datacube.spi.model.TableInfo(fault.equals("schema")?"foreign":"s","object",fault.equals("kind")?null:com.datacube.spi.model.TableInfo.Kind.TABLE,"never send comment"));return null;
+            var consumer=(com.datacube.spi.MetadataReader.AgentObjectConsumer)args[4];
+            consumer.accept(fault.equals("null")?null:new com.datacube.spi.model.AgentObjectRow(fault.equals("schema")?"foreign":"s","object",fault.equals("kind")?null:com.datacube.spi.model.TableInfo.Kind.TABLE,1));return null;
         });
         try(var service=new AgentCatalogService(f.manager)) {
             var g=grant(service);failure(fault.equals("legacy")?Code.READ_FAILED:Code.INVALID_METADATA,()->g.search("object",200));

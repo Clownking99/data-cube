@@ -80,6 +80,16 @@ public final class ConnectionManager {
                                     com.datacube.spi.MetadataReader.ObjectNameConsumer consumer) throws SQLException {
             identity.provider.metadataReader(connection).visitTableAndViewNames(schema,maxRows,control,checkCurrent,consumer);
         }
+        public void readObjectStructure(Connection connection,com.datacube.spi.model.TableRef object,int maxRows,
+                com.datacube.spi.SqlExecutionControl control,Runnable checkCurrent,
+                com.datacube.spi.MetadataReader.StructureConsumer consumer)throws SQLException {
+            identity.provider.metadataReader(connection).visitObjectStructure(object,maxRows,control,checkCurrent,consumer);
+        }
+        public void readAgentObjectNames(Connection connection,String schema,int maxRows,
+                com.datacube.spi.SqlExecutionControl control,Runnable checkCurrent,
+                com.datacube.spi.MetadataReader.AgentObjectConsumer consumer)throws SQLException {
+            identity.provider.metadataReader(connection).visitAgentObjectNames(schema,maxRows,control,checkCurrent,consumer);
+        }
         @Override public String toString() { return "AgentReadTarget[host-owned]"; }
     }
 

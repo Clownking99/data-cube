@@ -47,6 +47,21 @@ public interface MetadataReader {
         throw new java.sql.SQLFeatureNotSupportedException("Incremental object names are not supported");
     }
 
+    @FunctionalInterface interface StructureConsumer { void accept(com.datacube.spi.model.AgentStructureRow row) throws SQLException; }
+    @FunctionalInterface interface AgentObjectConsumer { void accept(com.datacube.spi.model.AgentObjectRow row) throws SQLException; }
+
+    /** Agent-only witness projection; legacy names remain unchanged and are not a fallback. */
+    default void visitAgentObjectNames(String schema,int maxRows,SqlExecutionControl control,Runnable checkCurrent,
+                                      AgentObjectConsumer consumer)throws SQLException {
+        throw new java.sql.SQLFeatureNotSupportedException("Agent object witnesses are not supported");
+    }
+
+    /** One fixed statement for one exact object. No expression or legacy-list fallback. */
+    default void visitObjectStructure(TableRef object,int maxRows,SqlExecutionControl control,Runnable checkCurrent,
+                                     StructureConsumer consumer)throws SQLException {
+        throw new java.sql.SQLFeatureNotSupportedException("Incremental object structure is not supported");
+    }
+
     List<ColumnInfo> columns(TableRef t) throws SQLException;
 
     List<IndexInfo> indexes(TableRef t) throws SQLException;

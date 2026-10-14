@@ -22,7 +22,7 @@ import java.util.function.BooleanSupplier;
 /** Host-only service slice. No default application registration, configuration loading or shared JDBC. */
 public final class AgentCatalogService implements AutoCloseable {
     public static final int MAX_OBJECTS=10_000, MAX_IDENTITY_BYTES=256*1024;
-    public enum Code { AUTHORIZATION, CHANGED, BUSY, CANCELLED, TIMEOUT, DIRECTORY_LIMIT, RESULT_LIMIT, INVALID_METADATA, READ_FAILED, ARGUMENTS }
+    public enum Code { AUTHORIZATION, CHANGED, BUSY, CANCELLED, TIMEOUT, DIRECTORY_LIMIT, STRUCTURE_LIMIT, RESULT_LIMIT, INVALID_METADATA, READ_FAILED, ARGUMENTS }
     public static final class Failure extends RuntimeException {
         private final Code code;
         private Failure(Code code) { super(code.name(),null,false,false); this.code=code; }
@@ -38,13 +38,18 @@ public final class AgentCatalogService implements AutoCloseable {
         Budget runtimeBudget() { return new Budget(maxRows,maxRowBytes,1,maxResponseBytes,maxResponseBytes,1,1,runTimeoutMs,1); }
     }
     public record View(boolean busy,Settlement settlement,int livingHelpers) {}
-    private record ObjectName(String name,TableInfo.Kind kind,StrictJson.Value row) {}
+    private record ObjectName(String id,String name,TableInfo.Kind kind,long databaseId,StrictJson.Value row) {
+        @Override public String toString(){return "CatalogObject[host-bound]";}
+    }
     private record Snapshot(List<ObjectName> objects,Instant observedAt) {}
+    private record Structures(Map<String,AgentStructureSnapshot.Description> descriptions,int bytes) {}
+    private static final Structures EMPTY_STRUCTURES=new Structures(Map.of(),0),REVOKED_STRUCTURES=new Structures(Map.of(),0);
     private static final Snapshot REVOKED=new Snapshot(List.of(),Instant.EPOCH);
     private final ConnectionManager connections;
     private final Object admission=new Object();
     private final java.util.function.LongSupplier clock;
     private final Runnable beforePublication;
+    private final java.util.function.Supplier<Instant> observationClock;
     private long issuance;
     private final AtomicReference<CatalogGrant> activeGrant=new AtomicReference<>();
     private final AtomicReference<Job> activeJob=new AtomicReference<>();
@@ -55,8 +60,12 @@ public final class AgentCatalogService implements AutoCloseable {
         this(connections,clock,()->{});
     }
     AgentCatalogService(ConnectionManager connections,java.util.function.LongSupplier clock,Runnable beforePublication) {
+        this(connections,clock,beforePublication,Instant::now);
+    }
+    AgentCatalogService(ConnectionManager connections,java.util.function.LongSupplier clock,Runnable beforePublication,java.util.function.Supplier<Instant> observationClock) {
         this.connections=Objects.requireNonNull(connections);this.clock=Objects.requireNonNull(clock);
         this.beforePublication=Objects.requireNonNull(beforePublication);
+        this.observationClock=Objects.requireNonNull(observationClock);
     }
 
     /** Trusted host entry. Model arguments never reach this method. Replaces the previous grant. */
@@ -87,6 +96,7 @@ public final class AgentCatalogService implements AutoCloseable {
         private final Binding binding=new Binding(UUID.randomUUID().toString(),UUID.randomUUID().toString());
         private final ScopeAuthority authority;
         private final AtomicReference<Snapshot> snapshot=new AtomicReference<>();
+        private final AtomicReference<Structures> structures=new AtomicReference<>(EMPTY_STRUCTURES);
         private final AutoCloseable subscription;
         private CatalogGrant(ConnectionManager.AgentReadTarget target,String schema,Permissions permissions,Limits budget) {
             this.target=target;this.schema=schema;this.permissions=permissions;this.budget=budget;
@@ -102,13 +112,19 @@ public final class AgentCatalogService implements AutoCloseable {
             check();if(!permissions.readMetadata()||!permissions.sendMetadata())throw fail(Code.AUTHORIZATION);
         }
         public int retainedObjects() { var value=snapshot.get();return value==null||value==REVOKED?0:value.objects().size(); }
-        private void forgetSnapshot() { snapshot.updateAndGet(value->value==REVOKED?REVOKED:null); }
+        // Published identities survive ordinary budget/read failures. New work is staged until publication.
+        private void forgetSnapshot() { if(revoked.get())snapshot.set(REVOKED); }
+        public int retainedDescriptions(){var value=structures.get();return value==REVOKED_STRUCTURES?0:value.descriptions().size();}
+        public int retainedStructureBytes(){var value=structures.get();return value==REVOKED_STRUCTURES?0:value.bytes();}
         /** Background host convenience entry; runtime integration uses the bound Invocation below. */
         public ToolOutput search(String query,int limit) {
             return AgentCatalogService.this.search(this,query,limit,()->{},()->false,budget.maxRows(),budget.maxRowBytes());
         }
+        public ToolOutput describe(List<String> objectIds) {
+            return AgentCatalogService.this.describe(this,objectIds,()->{},()->false,budget.maxRows(),budget.maxRowBytes());
+        }
         private void invalidateIntent() {
-            revoked.set(true);authority.close();snapshot.set(REVOKED);activeGrant.compareAndSet(this,null);
+            revoked.set(true);authority.close();snapshot.set(REVOKED);structures.set(REVOKED_STRUCTURES);activeGrant.compareAndSet(this,null);
             Job job=activeJob.get();if(job!=null&&job.grant==this)job.requestCancel();
         }
         @Override public void close() {
@@ -121,14 +137,22 @@ public final class AgentCatalogService implements AutoCloseable {
         if(grant==null||grant.owner!=this)throw fail(Code.AUTHORIZATION);
         grant.check();
         if(!grant.permissions.readMetadata()||!grant.permissions.sendMetadata())return new HostTools(Map.of(),Set.of());
-        return new HostTools(Map.of(SyntheticTool.SEARCH_CATALOG,invocation->{
+        HostTools.Tool search=invocation->{
             invocation.requireAuthority(grant.authority);grant.allowed();
             if(!invocation.binding().equals(grant.binding))throw fail(Code.AUTHORIZATION);
             var args=invocation.call().arguments();
             int limit=args.field("limit").map(v->v.integer().intValueExact()).orElse(200);
             return search(grant,args.field("query").orElseThrow().string(),limit,
                     invocation::checkCurrent,invocation::cancelled,invocation.remainingRows(),invocation.remainingRowBytes());
-        }),Set.of());
+        };
+        HostTools.Tool describe=invocation->{
+            invocation.requireAuthority(grant.authority);grant.allowed();
+            if(!invocation.binding().equals(grant.binding))throw fail(Code.AUTHORIZATION);
+            var array=invocation.call().arguments().field("object_ids").orElseThrow();var ids=new ArrayList<String>();
+            for(int i=0;i<array.size();i++)ids.add(array.at(i).string());
+            return describe(grant,ids,invocation::checkCurrent,invocation::cancelled,invocation.remainingRows(),invocation.remainingRowBytes());
+        };
+        return new HostTools(Map.of(SyntheticTool.SEARCH_CATALOG,search,SyntheticTool.DESCRIBE_OBJECTS,describe),Set.of());
     }
 
     private ToolOutput search(CatalogGrant grant,String query,int limit,Runnable externalCheck,
@@ -140,13 +164,13 @@ public final class AgentCatalogService implements AutoCloseable {
             grant.allowed();if(closed)throw fail(Code.CHANGED);
             if(!activeJob.compareAndSet(null,job))throw fail(Code.BUSY);
         }
-        ToolOutput output;
+        ToolOutput output;Snapshot loaded=null;
+        try {
         try {
             job.check();job.start();job.check();
             Snapshot snapshot=grant.snapshot.get();
             if(snapshot==null) {
-                snapshot=load(job);job.check();
-                if(!grant.snapshot.compareAndSet(null,snapshot))throw fail(Code.CHANGED);
+                snapshot=load(job);loaded=snapshot;job.check();
             }
             output=matches(grant,snapshot,query,Math.min(limit,Math.min(grant.budget.maxRows(),remainingRows)),
                     Math.min(grant.budget.maxRowBytes(),remainingBytes));job.check();
@@ -154,37 +178,100 @@ public final class AgentCatalogService implements AutoCloseable {
         catch(Exception invalid) { grant.forgetSnapshot();throw fail(job.failureCode()); }
         finally { job.finish();if(job.cancelled.get()||!grant.current())grant.forgetSnapshot(); }
         // Last publication fence after JDBC close and cancellation helpers actually ended.
-        try{beforePublication.run();job.check();return output;}
-        catch(RuntimeException failed){grant.forgetSnapshot();throw failed;}
+        try{beforePublication.run();job.check();if(loaded!=null&&!grant.snapshot.compareAndSet(null,loaded))throw fail(Code.CHANGED);job.check();return output;}
+        catch(RuntimeException failed){if(loaded!=null)grant.snapshot.compareAndSet(loaded,null);grant.forgetSnapshot();throw failed;}
+        }finally{job.releaseSlot();}
     }
 
     private Snapshot load(Job job) throws SQLException {
         // Canonical identity encoding: schema UTF-8 with a 4-byte length prefix once, then
         // each name UTF-8 with a 4-byte length prefix and a one-byte TABLE/VIEW discriminator.
-        var objects=new ArrayList<ObjectName>();var seen=new HashSet<String>();
+        var objects=new ArrayList<ObjectName>();var seen=new HashMap<String,Long>();var identities=new HashMap<Long,String>();
         var bytes=new int[]{4+job.grant.schema.getBytes(java.nio.charset.StandardCharsets.UTF_8).length};var read=new int[]{0};
         job.check();
         Connection connection=job.grant.target.openDedicated();
         try {
             job.check();
-            job.grant.target.readObjectNames(connection,job.grant.schema,MAX_OBJECTS+1,job.control,job::check,object->{
+            job.grant.target.readAgentObjectNames(connection,job.grant.schema,MAX_OBJECTS+1,job.control,job::check,object->{
                 job.check();
                 if(read[0]++==MAX_OBJECTS)throw fail(Code.DIRECTORY_LIMIT);
                 if(object==null||!job.grant.schema.equals(object.schema())||object.kind()==null)throw fail(Code.INVALID_METADATA);
                 identity(object.name());
+                if(object.databaseId()<1){job.grant.close();throw fail(Code.CHANGED);}
                 int extra=5+object.name().getBytes(java.nio.charset.StandardCharsets.UTF_8).length;
                 if(extra>MAX_IDENTITY_BYTES-bytes[0])throw fail(Code.DIRECTORY_LIMIT);
                 bytes[0]+=extra; // Charge every received row, even duplicates, before retention.
                 String key=object.kind().name()+"\u0000"+object.name();
-                if(seen.add(key))objects.add(new ObjectName(object.name(),object.kind(),row(job.grant.schema,object.name(),object.kind())));
+                String existingIdentity=identities.putIfAbsent(object.databaseId(),key);
+                if(existingIdentity!=null&&!existingIdentity.equals(key)){job.grant.close();throw fail(Code.CHANGED);}
+                Long old=seen.putIfAbsent(key,object.databaseId());
+                if(old!=null&&old.longValue()!=object.databaseId()){job.grant.close();throw fail(Code.CHANGED);}
+                if(old==null) {
+                    String id=UUID.randomUUID().toString();
+                    objects.add(new ObjectName(id,object.name(),object.kind(),object.databaseId(),row(id,job.grant.schema,object.name(),object.kind())));
+                }
             });job.check();
         } finally { job.closeConnection(connection); }
         job.check();objects.sort(Comparator.comparing(ObjectName::name).thenComparing(o->o.kind().name()));
         return new Snapshot(List.copyOf(objects),Instant.now());
     }
 
-    private static StrictJson.Value row(String schema,String name,TableInfo.Kind kind) {
-        return StrictJson.object(Map.of("schema",StrictJson.text(schema),"name",StrictJson.text(name),"kind",StrictJson.text(kind.name())));
+    private static StrictJson.Value row(String id,String schema,String name,TableInfo.Kind kind) {
+        return StrictJson.object(Map.of("object_id",StrictJson.text(id),"schema",StrictJson.text(schema),"name",StrictJson.text(name),"kind",StrictJson.text(kind.name())));
+    }
+    private ToolOutput describe(CatalogGrant grant,List<String> objectIds,Runnable externalCheck,BooleanSupplier cancelled,int remainingRows,int remainingBytes) {
+        grant.allowed();
+        if(objectIds==null||objectIds.isEmpty()||objectIds.size()>20)throw fail(Code.ARGUMENTS);
+        var names=grant.snapshot.get();if(names==null||names==REVOKED)throw fail(Code.AUTHORIZATION);
+        var selected=new ArrayList<ObjectName>();var unique=new HashSet<String>();
+        for(String id:objectIds) {
+            if(id==null||!id.matches("[0-9a-f]{8}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{12}")||!unique.add(id))throw fail(Code.AUTHORIZATION);
+            selected.add(names.objects().stream().filter(object->object.id().equals(id)).findFirst().orElseThrow(()->fail(Code.AUTHORIZATION)));
+        }
+        var job=new Job(grant,externalCheck,cancelled);
+        synchronized(admission){grant.allowed();if(!activeJob.compareAndSet(null,job))throw fail(Code.BUSY);}
+        Structures previous=grant.structures.get(),candidate=null;ToolOutput output;
+        try {
+        try {
+            job.check();job.start();job.check();
+            var descriptions=new LinkedHashMap<>(previous.descriptions());int bytes=previous.bytes();
+            long fresh=selected.stream().filter(object->!descriptions.containsKey(object.id())).count();
+            if(descriptions.size()+fresh>20)throw fail(Code.STRUCTURE_LIMIT);
+            if(fresh>0) {
+                var targets=new HashMap<String,AgentStructureSnapshot.Target>();
+                for(var object:names.objects())if(object.kind()==TableInfo.Kind.TABLE)targets.put(object.name(),new AgentStructureSnapshot.Target(object.id(),object.databaseId()));
+                job.check();Connection connection=grant.target.openDedicated();
+                try {
+                    job.check();
+                    for(var object:selected)if(!descriptions.containsKey(object.id())) {
+                        job.check();var builder=new AgentStructureSnapshot(object.id(),grant.schema,object.name(),object.kind(),object.databaseId(),targets,grant::close,grant.target.type()==com.datacube.spi.model.DbType.POSTGRESQL,observationClock);
+                        grant.target.readObjectStructure(connection,new com.datacube.spi.model.TableRef(grant.schema,object.name()),AgentStructureSnapshot.MAX_ROWS+1,job.control,job::check,builder::accept);
+                        job.check();var description=builder.finish();if(description.bytes()>1048576-bytes)throw fail(Code.STRUCTURE_LIMIT);
+                        bytes+=description.bytes();descriptions.put(object.id(),description);
+                    }
+                }finally{job.closeConnection(connection);}
+            }
+            job.check();candidate=new Structures(Map.copyOf(descriptions),bytes);
+            if(selected.size()>Math.min(remainingRows,grant.budget.maxRows()))throw fail(Code.RESULT_LIMIT);
+            var rows=selected.stream().map(object->descriptions.get(object.id()).row()).toList();
+            Instant observed=selected.stream().map(object->descriptions.get(object.id()).observedAt()).max(Comparator.naturalOrder()).orElseThrow();
+            output=new ToolOutput(new Source(grant.binding.scope(),grant.binding.revision(),observed,Sensitivity.METADATA,Completeness.COMPLETE),FactStatus.SUCCESS,
+                    AgentStructureSnapshot.json("connection",grant.connectionRef,"schema",grant.schema,"observation_boundary","PER_OBJECT_STATEMENT",
+                            "notice","Complete requested visible structures; database declarations do not confirm business relationships or cross-object consistency"),rows);
+            var profile=new AgentProfile("structure-grant",Set.of(SyntheticTool.DESCRIBE_OBJECTS),true,false,grant.budget.runtimeBudget());
+            try {
+                if(StrictJson.array(rows).utf8(Math.min(remainingBytes,grant.budget.maxRowBytes())).length>remainingBytes)throw fail(Code.RESULT_LIMIT);
+                HostTools.checkOutputBudget(output,grant.binding,profile,SyntheticTool.DESCRIBE_OBJECTS);
+            }catch(RuntimeException limited){throw fail(Code.RESULT_LIMIT);}
+            job.check();
+        }catch(Failure|RuntimeFailure safe){throw safe;}
+        catch(Exception invalid){throw fail(job.failureCode());}
+        finally{job.finish();}
+        boolean installed=false;
+        try {
+            beforePublication.run();job.check();if(!grant.structures.compareAndSet(previous,candidate))throw fail(Code.CHANGED);installed=true;job.check();return output;
+        }catch(RuntimeException failed){if(installed)grant.structures.compareAndSet(candidate,previous);throw failed;}
+        }finally{job.releaseSlot();}
     }
     private ToolOutput matches(CatalogGrant grant,Snapshot snapshot,String query,int limit,int byteLimit) {
         String term=query.toLowerCase(Locale.ROOT);var rows=new ArrayList<StrictJson.Value>();int used=2;boolean truncated=false;
@@ -254,9 +341,9 @@ public final class AgentCatalogService implements AutoCloseable {
             boolean interrupted=Thread.interrupted();
             for(Thread thread:new Thread[]{watcher})if(thread!=null)interrupted|=join(thread);
             Thread cancel=canceller;if(cancel!=null)interrupted|=join(cancel);
-            activeJob.compareAndSet(this,null);
             if(interrupted)Thread.currentThread().interrupt();
         }
+        void releaseSlot(){activeJob.compareAndSet(this,null);}
         void closeConnection(Connection connection)throws SQLException {
             try { connection.close(); }
             catch(SQLException|RuntimeException failed) {
@@ -294,10 +381,10 @@ public final class AgentCatalogService implements AutoCloseable {
     public boolean closedAndSettled() { return closed&&activeJob.get()==null; }
     /** Nonblocking host intent. The existing owner performs one cleanup retry, with no new query or thread. */
     public void retryCleanup() { var job=activeJob.get();if(job!=null){job.cleanupRetries.incrementAndGet();LockSupport.unpark(job.owner);} }
-    private static void identity(String value) { text(value,1024,Code.INVALID_METADATA);if(value.isEmpty())throw fail(Code.INVALID_METADATA); }
+    static void identity(String value) { text(value,1024,Code.INVALID_METADATA);if(value.isEmpty())throw fail(Code.INVALID_METADATA); }
     private static void text(String value,int maximum,Code code) {
         if(value==null||value.length()>maximum||value.codePoints().anyMatch(c->Character.isISOControl(c)||c>=0xD800&&c<=0xDFFF))throw fail(code);
     }
-    private static Failure fail(Code code) { return new Failure(code); }
+    static Failure fail(Code code) { return new Failure(code); }
     @Override public String toString() { return "AgentCatalogService[host-owned]"; }
 }

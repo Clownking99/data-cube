@@ -142,6 +142,7 @@ public final class OracleMetadataReader implements MetadataReader {
 
     @Override
     public List<ColumnInfo> columns(TableRef t) throws SQLException {
+        // Legacy editor path; Agent uses the separate bounded projection below.
         Set<String> pkCols = primaryKeyColumns(t);
         Map<String, String> comments = columnComments(t);
         List<ColumnInfo> out = new ArrayList<>();
@@ -171,6 +172,15 @@ public final class OracleMetadataReader implements MetadataReader {
             }
         }
         return out;
+    }
+
+    @Override public void visitObjectStructure(TableRef object,int maxRows,com.datacube.spi.SqlExecutionControl control,
+            Runnable checkCurrent,MetadataReader.StructureConsumer consumer)throws SQLException {
+        com.datacube.provider.jdbc.AgentStructureReader.visit(conn,OracleAgentStructureSql.SQL,object,maxRows,control,checkCurrent,consumer);
+    }
+    @Override public void visitAgentObjectNames(String schema,int maxRows,com.datacube.spi.SqlExecutionControl control,
+            Runnable checkCurrent,MetadataReader.AgentObjectConsumer consumer)throws SQLException {
+        com.datacube.provider.jdbc.AgentObjectNamesReader.visit(conn,OracleAgentStructureSql.NAMES,true,schema,maxRows,control,checkCurrent,consumer);
     }
 
     /** 批量取回列注释（{@code ALL_COL_COMMENTS}）：列名 → 注释（空注释不入图）。 */
