@@ -37,6 +37,17 @@ class CatalogSemanticLifecycleTest {
             }settled(service);assertEquals(opens,f.opens.get());assertEquals(executes,f.executes.get());
         }
     }
+    @ParameterizedTest @ValueSource(strings={"fields","metric"})
+    void explicitOwnerCancellationRejectsLateMemoryFactsAndReleasesBusy(String tool)throws Exception {
+        var f=jdbc(DbType.POSTGRESQL);var hook=new AtomicReference<Runnable>(()->{});
+        try(var gate=new Gate();var service=new AgentCatalogService(f.manager,System::nanoTime,()->hook.get().run())) {
+            var p=prepare(service);p.grant().installSemantics(snapshot(p,true,Status.HOST_CONFIRMED));p.grant().input(new UserInput("synthetic"),false);int opens=f.opens.get(),executes=f.executes.get();hook.set(gate);
+            try(var call=new Call(()->tool.equals("fields")?p.grant().searchFields("Revenue",p.objectIds(),200):p.grant().metric("net-sales"))) {
+                try{gate.await();assertTrue(service.view().busy());assertEquals(0,service.view().livingHelpers());call.thread.interrupt();assertTrue(call.thread.isAlive());assertFalse(call.future.isDone());failure(Code.BUSY,()->p.grant().metric("net-sales"));}
+                finally{gate.close();}call.failed(Code.CANCELLED);
+            }settled(service);assertTrue(p.grant().current());hook.set(()->{});assertEquals(FactStatus.SUCCESS,p.grant().metric("net-sales").status());assertEquals(opens,f.opens.get());assertEquals(executes,f.executes.get());
+        }
+    }
     @Test void fieldBytesTruncateWholeCommentsWhileContextDoesNotUseToolRowCounters() {
         var f=jdbc(DbType.POSTGRESQL);f.structure=object->{var column=com.datacube.service.StructureJdbcRows.column(object,"RevenueName",1);column.put("comment_text","Revenue"+"x".repeat(2000));return List.of(com.datacube.service.StructureJdbcRows.header(object),column);};
         try(var service=new AgentCatalogService(f.manager)) {
