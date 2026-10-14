@@ -2,11 +2,11 @@
 
 更新：2026-10-14（Asia/Shanghai）。此页是后续会话的首个入口；历史交接中的“当前/最新”均按各自日期理解。
 
-## 2026-10-14 A2.2b main 新复验中
+## 2026-10-14 A2.2b 本地交付
 
-字段/注释检索、宿主语义快照和可信 Context 已完成同一 GPT-6.1-sol 线程开发与root独立审查，最终worker交付 `c22b6a9b7643b25356072d6094924495c57d3f0b`，本地合并 main `ea88936be107964c044ca02ce6bc7f930eda0e10`。开发侧定向742通过、全量5342通过/3live跳过、buildSrc8、image/linked及root独立16场景已核；历史失败全部保留。见[A2.2b任务](../superpowers/plans/2026-10-14-agent-a2-2b-task.md)和[账本C38–C40](../superpowers/verification/2026-10-10-agent-coordination.md)。
+字段/注释检索、宿主语义快照和可信Context已合入受验main `ea88936be107964c044ca02ce6bc7f930eda0e10`。同一GPT-6.1-sol线程开发，root独立源码/原件和实际镜像审核后，在main新隔离环境复验：定向742通过、clean全量5342通过/3live跳过、buildSrc8、jpackageImage/linked及独立16场景全部通过，958输入绑定。详见[本轮验收](../superpowers/verification/2026-10-14-agent-a22b-main.md)、[实现裁决](../agent/a2-2b-design-notes.md)和[协调账本](../superpowers/verification/2026-10-10-agent-coordination.md)。首轮边界夹具失败、root探针编译错误及修正证据完整保留。
 
-main正在新UUID隔离环境重新执行定向/clean全量/buildSrc/image/linked，之后再跑独立镜像探针；此刻尚未完成本片最终交付，不能借用开发侧通过代替main验收。958工程输入已重新冻结，worker已idle。生产数据库工具仍默认空；Conversation初始Context/授权UI、查询预览、正式MCP和报表导出待后续，A2整体未完成。无真实服务、push/tag或发布。
+A2.2a+b服务切片已本地完成：当前选集字段检索、不可变宿主指标/关系、真实来源Context、R11/R12缺项澄清及变更撤权。生产对话仍默认无数据库工具，Conversation初始Context/UI接入尚待A2.4；A2整体、查询预览、正式MCP和报表导出未完成。下一步按既定路线具体规划A2.3受控只读查询预览。真实模型/数据库、人工桌面和发布未验；worker与本轮验证进程已停，未推送/tag，不创建新线程或自动跟进。
 
 ## 2026-10-14 A2.2a 本地交付
 

@@ -78,3 +78,8 @@
 - FIELDS 外层 Source.observedAt 使用本次所请求选集结构的实际观察时间（与a一致可取最大值），行内保留各自原时间；语义字典时间不能冒充结构观察。metric返回时保留记录/依赖的实际时间，缺定义才以快照时间说明缺失观察。分别测试不同固定时间，不能只验证非空。
 - Context 的 grant 发送字节门禁明确为整份 Context 数组的规范 JSON UTF-8，含每项完整 source+fact 封装，不能超过 grant.maxResponseBytes。运行器继续按实际协议请求整体/profile预算复核。maxRows/maxRowBytes仍是工具结果行口径，不混用为Context条数；本片53项上限和协议64项不变。小grant、独立计量 at/above、转义/Unicode和零HTTP分别核验。
 - 当前 Conversation.send 仍构造空初始 Context；b通过grant.input接单次运行证明真实语义wire。旧Conversation失效用工具成功事实进入接受历史再撤权验证，不顺手扩展会话/UI接口，不宣称页面已接入语义上下文。
+
+
+## A2.2b 本地交付检查点
+
+2026-10-14。受验main `ea88936be107964c044ca02ce6bc7f930eda0e10`；root独立审查同一开发线程的源码/原件后本地集成，新隔离定向742、全量5342通过/3live跳过、buildSrc8、image/linked和独立16场景均通过。958工程输入保持，失败原件保留，详见[main验收](../verification/2026-10-14-agent-a22b-main.md)。A2.2a+b本地服务片完成；生产数据库工具仍默认空，A2.3预览、A2.4正式MCP/授权与对话接入以及A2整体尚待。未访问真实服务、push/tag或发布。

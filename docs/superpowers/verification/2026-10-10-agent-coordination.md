@@ -613,3 +613,20 @@ root独立核worker buildSrc cd7dd288/0f7c21a8为8/0/0/0、image45466df2/ccb6786
 预检main72535cea干净、worker c22b6a9b已idle且5aa4后的差异仅docs；本地无冲突合并为ea88936be107964c044ca02ce6bc7f930eda0e10。新campaign build/a22b-main-c78cd4075c894680805574b38ddda603，前缀g11-p3-agent-a22b-main-7a79194339614340b9e704007ed98ce2。合并后的958实际工程输入重新冻结，17筛选器覆盖7个新增语义测试类；同一owned公共依赖cache明确复用，每阶段新home/temp/build，不作空缓存声明。
 
 已启动顺序定向、clean全量、强制buildSrc、jpackageImage、linked，首失败停；main尚无新通过结论。之后在main新镜像使用同一冻结root助手重新16场景并归档，才标记b本地交付；未推送/tag，未扩大后续阶段或真实服务范围。
+
+
+main新定向owned27d5b22a70744966bdbdb575e0c4a65e实际742/0/0/0，root独立核958输入/12工具/10进程四流及自然Job结算。main-source-binding-audit.json核14Java与ea88936b提交：checkout为CRLF、Git为LF，仅行尾表示不同，双SHA单列，未改受验字节。clean全量已启动，其余阶段及main独立镜像仍待。
+
+
+main clean全量owned2e6921df49a54362844d3c2d07ae05a6与buildSrc bf9a807a0d9d41a0a9655a16ca80e0d2均首次实际运行通过。root重数5345total/5342passed/0失败错误/3既定live跳过，以及8/0/0/0；main-full-buildsrc-audit.json核958输入、12工具和每轮10实际进程/四流/自然结算。main新image已开始，尚待linked和独立镜像后才能最终交付。
+
+
+## C41 A2.2b main 新复验与本地交付
+
+main新五阶段首轮完成：image owned40b26a4dc5a341369e36fde22b0960bc、linked0af3b3f57d91468bb15dd7e5c40441c0均实际exit0，10/17进程及原始四流/自然结算已核。main-all-stages-audit.json绑定742定向、5345全量（5342通过/3既定live跳过）、buildSrc8、image/linked及五轮958输入/12工具；受验工程为ea88936be107964c044ca02ce6bc7f930eda0e10。
+
+同一冻结root助手在main新镜像首次运行16场景通过，scope g11-p3-a22b-root-5a58b93b1972455d81d59d21dad6c06d-semantic/818a303565e84718a6e5694a6ad7b321。5实际进程exit0/自然Job空，183镜像文件前后同baseline，9许可同锁定JAR；main-image-semantic-audit.json绑定实际stdout、sourcesBefore/After及所有进程回执。没有借用worker镜像通过替代main新结果。
+
+封存main及根审查1508条原件，docs/agent/evidence/agent-a22b-main-7a79194339614340b9e704007ed98ce2.raw.zip为3218461bytes，SHA4c55984aff3ed3eae67a25cda20b844d417e55e214819152f76f27e057788834，main-archive-audit.json逐条ZIP同原件。包括五阶段、两次成功独立镜像与根首次编译失败、审计/助手及四份源码快照；worker P1/P2含首定向失败已另合入main。原件未删除，旧证据未覆盖。
+
+A2.2b本地交付完成，验收报告2026-10-14-agent-a22b-main.md、CURRENT及三份计划已更新。收尾只改文档、紧凑归档及11个精确raw-scope ignore条目，保留历史文件前后缀字节；最终提交后再次核958工程字节及排除禁区后的干净main。worker已idle，全部本轮验证进程已物理结束，未push/tag。A2.2a+b服务切片完成，生产数据库工具仍默认空，A2整体、A2.3预览、A2.4正式MCP/可信授权与对话接入、真实模型/DB/人工桌面/发布均未完成；下一步按既定路线具体规划A2.3，不自动启动新轮或外部操作。

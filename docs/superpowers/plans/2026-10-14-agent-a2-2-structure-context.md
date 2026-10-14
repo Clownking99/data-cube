@@ -42,3 +42,8 @@ PG参考[17 pg_constraint](https://www.postgresql.org/docs/17/catalog-pg-constra
 ## A2.2b 启动检查点
 
 维护者继续授权后，root基于a实际API完成[具体任务](2026-10-14-agent-a2-2b-task.md)，由同一开发线程实施。只读设计已核，尚无本片验证通过；先字段/语义服务及定向，root审查后再完整冻结。本片内存宿主语义接口不开放生产数据库工具或新增UI。
+
+
+## A2.2b 本地交付检查点
+
+2026-10-14。受验main `ea88936be107964c044ca02ce6bc7f930eda0e10`；root独立审查同一开发线程的源码/原件后本地集成，新隔离定向742、全量5342通过/3live跳过、buildSrc8、image/linked和独立16场景均通过。958工程输入保持，失败原件保留，详见[main验收](../verification/2026-10-14-agent-a22b-main.md)。A2.2a+b本地服务片完成；生产数据库工具仍默认空，A2.3预览、A2.4正式MCP/授权与对话接入以及A2整体尚待。未访问真实服务、push/tag或发布。
