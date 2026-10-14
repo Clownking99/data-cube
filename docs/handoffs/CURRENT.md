@@ -2,15 +2,17 @@
 
 更新：2026-10-14（Asia/Shanghai）。此页是后续会话的首个入口；历史交接中的“当前/最新”均按各自日期理解。
 
-## 2026-10-14 接续 A2.2
+## 2026-10-14 A2.2a 本地交付
 
-维护者继续授权。root已核main `807a1754`和排除禁区后的干净状态，开始[A2.2结构与语义计划](../superpowers/plans/2026-10-14-agent-a2-2-structure-context.md)，先下发[A2.2a对象身份与有界结构描述](../superpowers/plans/2026-10-14-agent-a2-2a-task.md)。复用现有sol线程；A2.1旧结果仅作基线，本检查点没有A2.2新通过证据。真实服务/MCP/授权UI/查询预览仍未接入。
+对象身份与有界结构描述已合入受验main `7628308d07ec05681155b8562809e9c55df430ab`。root独立源码/原件和实际镜像审查后，在main新隔离环境复验：定向615通过、全量5215通过/3live跳过、buildSrc8通过、image/linked及独立12场景通过，947输入绑定。见[本轮验收](../superpowers/verification/2026-10-14-agent-a22a-main.md)和[协调账本](../superpowers/verification/2026-10-10-agent-coordination.md)。
+
+本片提供Oracle/PG opaque对象/列ID、必要类型/注释和有序键；生产数据库工具仍默认关闭。A2.2b业务口径与语义上下文、查询预览、MCP/授权UI和报表闭环待推进，A2整体未完成。真实服务、人工桌面和发布未验；未推送/tag。旧A2.1结果仅作历史基线。
 
 ## 当前推进 Agent A2 数据库与上下文
 
 A2.1 精确授权与有界目录已完成本地交付，受验main `e775a9c2550dc9e6648bc84233f11323c01035c9`。同一sol线程实现，root独立源码/原件审核及镜像探针接受后合并；main新隔离定向515通过、clean全量5115通过/3live跳过、强制buildSrc8通过、jpackageImage/linked及独立13场景实际镜像目录探针均通过，934工程输入保持。详见[A2.1 main验收](../superpowers/verification/2026-10-11-agent-a21-main.md)及[协调账本](../superpowers/verification/2026-10-10-agent-coordination.md)。
 
-本片提供单个精确Schema下的Oracle/PG表/视图名称检索、独立授权失效和专用资源收尾；生产对话数据库工具仍为空。下一片按[A2分片计划](../superpowers/plans/2026-10-11-agent-a2-context.md)推进A2.2列/约束/结构化关系与上下文。A2整体、查询预览、正式MCP/授权页面及报表导出尚未完成；未访问真实服务，未推送/tag/发布。worker及本轮验证进程已停。
+本片提供单个精确Schema下的Oracle/PG表/视图名称检索、独立授权失效和专用资源收尾；生产对话数据库工具仍为空。该次A2.1交付后的A2.2a进度及待推进的A2.2b见本页顶部。A2整体、查询预览、正式MCP/授权页面及报表导出尚未完成；未访问真实服务，未推送/tag/发布。worker及本轮验证进程已停。
 
 ## 最近交付 Agent A1c 对话页面
 

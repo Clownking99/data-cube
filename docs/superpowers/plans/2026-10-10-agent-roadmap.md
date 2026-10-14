@@ -1,5 +1,7 @@
 # DataCube Agent 产品路线
 
+2026-10-14 检查点：A2.2a对象/列身份与有界结构描述已本地交付，受验main `7628308d07ec05681155b8562809e9c55df430ab`；新定向615、全量5215通过/3live跳过、buildSrc8、image/linked与独立12场景镜像检查通过。详见[A2.2a验收](../verification/2026-10-14-agent-a22a-main.md)。下一片为A2.2b字段/注释检索及业务语义上下文；A2整体、正式MCP、查询预览与报表闭环仍未完成。
+
 状态：维护者已认可方案并授权推进。A0及A1a/A1b/A1c三个实现切片已完成本地交付；再次要求“继续推进”后，A2数据库与上下文进入分片实施，真实模型/桌面等外部验收仍待完成。后续按本路线分阶段审查，常规技术决定由协调线程记录。首次产品目标是Oracle/PostgreSQL只读报表闭环，随后补齐多模型和受控增删改。
 
 2026-10-11 检查点：A0完成[离线技术验收](../verification/2026-10-10-agent-a0-main.md)，A1a受验main为6c05eb03、A1b为18bd5cc6。A1c受验main为f98c850e，新环境定向401通过、全量5034通过/3live跳过、buildSrc8通过、image/linked及独立8场景镜像控件通过，详见[A1c main验收](../verification/2026-10-11-agent-a1c-main.md)及[协调账本](../verification/2026-10-10-agent-coordination.md)。SQL队列竞态已修复；PgDump夹具身份修正不代表所有原生pipe收尾问题已解决。当前[A2.1授权与目录](2026-10-11-agent-a2-1-task.md)已本地交付，受验main e775a9c2，新定向515通过、全量5115通过/3live跳过、buildSrc8通过、image/linked及独立13场景镜像探针通过，见[A2.1验收](../verification/2026-10-11-agent-a21-main.md)。[A2后续切片](2026-10-11-agent-a2-context.md)从A2.2结构上下文继续；正式MCP、查询预览、报表闭环和真实厂商兼容性仍待验。

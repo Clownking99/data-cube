@@ -58,3 +58,8 @@
 - 目录到结构读取之间要识别已观察到的同名重建：新增Agent专用窄目录投影，私有捕获Oracle ALL_OBJECTS.object_id（精确owner/name/kind、SUBOBJECT_NAME为空）或PG当前可见tables关联的pg_class.oid；结构对象头必须同私有ID。缺失、多义或不匹配安全拒绝，要求重新授权，不从名字补发旧身份。普通visitTableAndViewNames接口行为保留。
 - 私有数据库ID是有界整数或有界数值文本，不能进入模型、Source、错误、日志或toString；不扩大既有256KiB名称预算。它只能发现观察间ID不匹配，不能排除数据库ID复用、同对象ALTER或缓存之后的DDL变化，更不能充当完整版本。缓存明确保留原观察时间。
 - 其余固定容量和生命周期裁决不变；尚未运行本轮测试。
+
+
+## A2.2a 本地交付检查点
+
+受验main `7628308d07ec05681155b8562809e9c55df430ab`；同一开发线程交付经root独立审核和main新环境完整复验接受，详见[本轮验收](../verification/2026-10-14-agent-a22a-main.md)。本片a完成，b及A2整体未完成；生产数据库工具仍默认空，未访问真服务、推送/tag或发布。

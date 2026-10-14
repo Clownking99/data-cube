@@ -510,8 +510,31 @@ root接受首片源码/定向，授权同一worker保持工程输入与工具冻
 
 ## C35 A2.2a 开发验证与独立镜像接受
 
-worker工程654c6003保持947字节输入冻结。root已独立审计buildSrc02d8939b/283ae3d4为8/0/0/0、image ce746174/2091f17f为10进程、linked52692c0d/8eebc9b8为17进程；12工具、原始退出/四流和自然Job结算通过。完整P2归档1154条、2873481bytes，SHA8e3352b8af1e0897711493d53da759853b4eb007c04e25e9f249563adf9d14d3逐条与原件相同；首定向168条归档另保留。相关worker-654c-*-audit和worker-p2-archive-audit在本轮root目录。
+worker工程654c6003保持947项工程输入冻结。root已独立审计buildSrc02d8939b/283ae3d4为8/0/0/0、image ce746174/2091f17f为10进程、linked52692c0d/8eebc9b8为17进程；12工具、原始退出/四流和自然Job结算通过。完整P2归档1154条、2873481bytes，SHA8e3352b8af1e0897711493d53da759853b4eb007c04e25e9f249563adf9d14d3逐条与原件相同；首定向168条归档另保留。相关worker-654c-*-audit和worker-p2-archive-audit在本轮root目录。
 
 worker交还构建与镜像使用权后，root用自己的合成JDBC夹具对实际模块运行12场景，首次编译/运行全部通过。scope g11-p3-a22a-root-d1db23154eb94b8787878733afe8f6a8-structure/470ce7d8489645479c00e5f1ace67b9b，5实际进程exit0/自然Job为空，183镜像文件前后等于打包baseline，9份模块许可同当前锁定JAR。两provider精确字段/有序键、整组遮蔽、非法ID零资源、整批失败不安装、同名替换撤权、响应预算、跨工具发布占位/撤权和失败关闭显式清理均通过，worker-image-structure-audit.json绑定实际stdout和源助手。未注入产品镜像，不访问真实服务。
 
 root接受开发侧源码、原件与镜像，等待仅文档/证据交付提交封存后本地合main。main新campaign已准备但尚未冻结/启动；main复验仍未完成，A2.2a此刻不宣称最终交付。b未下发，正式MCP/UI/查询预览与真实模型/数据库/桌面/发布继续单列未验。
+
+
+## C36 A2.2a main 本地集成与新复验启动
+
+worker交付61cdcbcdf9fbd874366024c688395f8396869eb0仅新增报告与两组紧凑归档/manifest，21个Java变更及947项工程输入字节同654c6003，开发线程已idle并交还构建。root本地合并提交7628308d07ec05681155b8562809e9c55df430ab，父main72eaaecf与worker交付，无冲突。原件目录不删除、不推送/tag。
+
+main新campaign build/a22a-main-f056d8fb3a0b4e7d9a2903b0f57444cb，证据前缀g11-p3-agent-a22a-main-68c110a4b3ce46c58eb9449a9b0b1240；947个合并后的实际磁盘输入重新冻结，17筛选器涵盖全部新测试。新home/temp/build使用已核C: UUID短路径DA1C0C~1，公共依赖缓存明确复用既有owned目录。已启动顺序targeted/full/buildSrc/image/linked，首失败停止；尚无main新通过结论。之后再运行同一冻结root助手的独立12场景新镜像探针并归档。
+
+
+main定向owned0ad92cf561c948c9abcd98a14c0c86b8实际615/0/0/0，main-targeted-audit.json独立核947输入/12工具/10进程/四流和自然Job结算。main-source-binding-audit.json核21Java与实际main提交一致，其中20个checkout为CRLF、Git为LF，仅行尾表示不同，双方SHA单列；没有为适配审计改写受验文件。clean full已启动，后续仍待完成。
+
+
+main clean full owned7dea9d5d45834885a37a332787d3c2e6自然结束，root独立重数5218 total/5215 passed/0失败/错误/3既定live跳过；强制buildSrc owned33dbc27140794fc1846ae05596637e7e为8/0/0/0。main-full-audit.json和main-buildsrc-audit.json核947输入、12工具、每阶段10实际进程及四流/自然Job结算。image已启动，main整体仍待image/linked和独立探针；未更改受验工程。
+
+
+main完整链首轮完成：image owned6ebe59546da34786b5743245e74c84d9、linked owneda8e7a7213c014559aeebd28ca5a8e833分别10/17进程，main-all-stages-audit.json绑定五轮947输入及原始退出/XML/四流。root以同一冻结助手在main新镜像执行12场景首轮通过，scope g11-p3-a22a-root-60cb307cf4af484a940f129a7ca9af17-structure/b9a2d5a1d09040cb8c0a80a98361279a；5实际进程exit0/自然Job为空，183镜像文件前后同打包基线，9许可同锁定JAR。旧worker结果没有代替main新证据。
+
+封存1398条原件，docs/agent/evidence/agent-a22a-main-68c110a4b3ce46c58eb9449a9b0b1240.raw.zip为2972285bytes、SHA cb411787ccd5d03352063e3781d111201c9784d66a0cd7ac7b86530786b86553，main-archive-audit.json逐条ZIP同原件。包含两份真实镜像探针、实际输入/工具/进程、源助手及三次源码审查快照；独占临时目录和编译二进制不打包，原件保留。原始main环境误取sandbox TEMP的准备记录已在C34.2明确，未执行任何Gradle；最终验收链无失败重跑。
+
+A2.2a本地交付完成，实际说明/需求—证据/未验项见2026-10-14-agent-a22a-main.md。收尾只改文档、紧凑证据及11个精确ignore根，保留CURRENT和ignore原字节；最终提交后复核947工程字节及排除禁区后的干净main。b尚未下发，A2整体、可信业务语义、预览/MCP/授权UI与真实模型/数据库/人工桌面/签名发布仍未完成。本轮worker和所有验证进程已停，不推送/tag、不创建新线程或自动跟进。
+
+
+文档差异检查首轮因CURRENT新段与ignore追加的CRLF被Git作为尾随空白拒绝。保留实际退出2/stdout/stderr与前后文件，仅将本次新增部分改LF，旧前后缀字节不变；复查退出0。补正独立封存于agent-a22a-main-68c110a4b3ce46c58eb9449a9b0b1240.documentation-repair.zip及JSON索引，23454bytes、SHAe217953bec85be0af288cc7a2032365028dab406dd73fa26bee692e5affbd505。原1398归档及工程输入未改，普通Git输出明确不冒称owned工程四流；随后再次diff检查通过。

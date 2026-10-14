@@ -32,3 +32,8 @@ PG参考[17 pg_constraint](https://www.postgresql.org/docs/17/catalog-pg-constra
 沿用A2父计划：`.testagent`禁读改枚举，`.g10-verify-blobs.ps1`禁碰；Git/搜索显式排除。只用mock JDBC、合成模型/profile/假key、受控本地helper和独占UUID临时目录。不读原有配置、凭据、SQL历史或业务文件，不访问真模型/数据库/Redis/pg_dump，不push/fetch/tag/PR/发布/安装更新/全局设置/外部联系，不新建线程、代理或自动跟进。
 
 开发线程独占Gradle；每次受验输入变化重新冻结，失败保留。root读取源码、真实命令/退出/当前XML/哈希和物理结算后裁决下一步，不把测试数量当完整性、不把跳过当通过。测试采用已有需求—断言方法，不引入技能的通用额外代理或testagent流程。真实服务、人工桌面、native强停、签名发布继续单列待验。
+
+
+## A2.2a 本地交付检查点
+
+受验main `7628308d07ec05681155b8562809e9c55df430ab`；同一开发线程交付经root独立审核和main新环境完整复验接受，详见[本轮验收](../verification/2026-10-14-agent-a22a-main.md)。本片a完成，b及A2整体未完成；生产数据库工具仍默认空，未访问真服务、推送/tag或发布。
