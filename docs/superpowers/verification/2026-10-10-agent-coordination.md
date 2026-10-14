@@ -581,3 +581,14 @@ root继续独立核服务与新Contract/GuardRuntime/Lifecycle断言：FIELDS/me
 root镜像助手增加实际RequestEvidence与loopback逐请求字节相等，以及R11四项缺失规则的精确集合断言；仍仅源码准备，未编译或运行。main准备助手加入全部新语义类/测试类存在性检查，尚未冻结输入。一次把worker新测试误在main路径读取、一次误猜RequestEvidence独立文件/旧环境文件不存在，均为只读定位失败，随后从ConversationData实际定义确认body API；未产生产品验证结果。
 
 当前main仍无b工程合并，首候选/新定向待开发原始报告后审核，未授权P2。生产默认无数据库工具，Conversation初始Context/UI接入、真实模型/数据库、人工桌面与发布继续未验。下一步收首定向原XML、实际输入与进程退出/四流，独立审查后才推进完整链。
+
+
+## C38 A2.2b 首定向修复与P1接受
+
+6bf974c2首冻结准备未执行；随后eb3848630df7e11e48314c936fa318122372c999补FIELDS/metric显式owner取消。root实读屏障取消后CANCELLED、无迟到成功、owner结束及busy释放/后续可用断言，review-03封存14Java与提交一致。首执行246a2e6d/54a86df7实际742 total、740 passed、2失败、0错误/跳过，Gradle/outer退出1且自然结算。两个失败均为CatalogSemanticExactBytesTest第24行夹具padding前置断言：其余8规则各1400时公式剩余填充超过4096，尚未到达生产16KiB门禁。
+
+5aa4a46c94b2b3633d6df35b2e0303ce713238a0仅把该夹具8规则调整1600并加诊断，保持公式4096和每条16384/16385精确边界；生产代码未改。新5ec428c4/2bd56324实际742/0/0/0，包含新增127案例。root独立重数XML、核958输入/12工具/10实际进程四流及自然Job结束，worker-5aa4-targeted-audit.json和source-audit.json核14Java与当前磁盘/受验快照/Git逐字节一致。
+
+失败原件没有覆盖：worker-eb384863-first-failure-audit.json独立核742/2及所有退出/流；root审计助手首版误用了修正后新增诊断文本来匹配旧XML，自己AssertionError/exit1，已保存attempt1脚本与工具回复转录，随后依据旧冻结源码第24行和原XML精确匹配修正。该审计修正不改变测试原件，旧失败仍明确不接受。
+
+root接受P1源码和新定向，已授权同一worker保持5aa4工程冻结，完成当前两轮归档后顺序新UUID clean full、强制buildSrc、jpackageImage、linked，首失败停。开发继续独占Gradle；root仍未运行镜像探针，main仍无工程合并。下一步核全链原件，交还构建后root独立镜像及main完整新复验。真实模型/数据库、人工桌面、MCP/授权UI与发布继续未验。
