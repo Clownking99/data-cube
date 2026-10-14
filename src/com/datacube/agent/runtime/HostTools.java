@@ -72,9 +72,16 @@ public final class HostTools {
         if(tool==SyntheticTool.DESCRIBE_OBJECTS)main.put("items",StrictJson.object(Map.of("type",StrictJson.text("string"))));
         if(tool==SyntheticTool.PREVIEW_QUERY)main.put("enum",StrictJson.array(previewIds.stream().sorted().map(StrictJson::text).toList()));
         properties.put(field,StrictJson.object(main));
-        if(tool==SyntheticTool.SEARCH_CATALOG)properties.put("limit",StrictJson.parse("{\"type\":\"integer\",\"minimum\":1,\"maximum\":200}".getBytes(StandardCharsets.UTF_8),256));
+        if(tool==SyntheticTool.SEARCH_CATALOG) {
+            properties.put("limit",StrictJson.parse("{\"type\":\"integer\",\"minimum\":1,\"maximum\":200}".getBytes(StandardCharsets.UTF_8),256));
+            properties.put("domain",StrictJson.parse("{\"type\":\"string\",\"enum\":[\"OBJECTS\",\"FIELDS\"]}".getBytes(StandardCharsets.UTF_8),256));
+            properties.put("object_ids",StrictJson.parse("{\"type\":\"array\",\"items\":{\"type\":\"string\"},\"minItems\":1,\"maxItems\":20,\"uniqueItems\":true}".getBytes(StandardCharsets.UTF_8),512));
+        }
         var schema=new LinkedHashMap<String,Value>();schema.put("type",StrictJson.text("object"));schema.put("additionalProperties",StrictJson.parse("false".getBytes(StandardCharsets.UTF_8),8));
-        schema.put("required",StrictJson.array(List.of(StrictJson.text("scope"),StrictJson.text("revision"),StrictJson.text(field))));schema.put("properties",StrictJson.object(properties));return StrictJson.object(schema);
+        schema.put("required",StrictJson.array(List.of(StrictJson.text("scope"),StrictJson.text("revision"),StrictJson.text(field))));schema.put("properties",StrictJson.object(properties));
+        if(tool==SyntheticTool.SEARCH_CATALOG)schema.put("oneOf",StrictJson.parse(("[{\"properties\":{\"domain\":{\"const\":\"OBJECTS\"}},\"not\":{\"required\":[\"object_ids\"]}},"
+                +"{\"properties\":{\"domain\":{\"const\":\"FIELDS\"}},\"required\":[\"domain\",\"object_ids\"]}]").getBytes(StandardCharsets.UTF_8),1024));
+        return StrictJson.object(schema);
     }
     private static String field(SyntheticTool tool) {
         return switch(tool) { case SEARCH_CATALOG->"query";case DESCRIBE_OBJECTS->"object_ids";case GET_METRIC_DEFINITION->"metric";case PREVIEW_QUERY->"query_id";case GET_JOB_STATUS->"job_id"; };
@@ -82,7 +89,7 @@ public final class HostTools {
     SyntheticTool validate(ToolCall call,AgentProfile profile,Binding binding,Set<String> issuedHandles) {
         SyntheticTool tool=Arrays.stream(SyntheticTool.values()).filter(t->name(t).equals(call.name())).findFirst().orElseThrow(()->new RuntimeFailure(AUTHORIZATION));
         if(!allowed(tool,profile))throw new RuntimeFailure(AUTHORIZATION);
-        Value args=call.arguments();String field=field(tool);var allowed=new HashSet<>(List.of("scope","revision",field));if(tool==SyntheticTool.SEARCH_CATALOG)allowed.add("limit");
+        Value args=call.arguments();String field=field(tool);var allowed=new HashSet<>(List.of("scope","revision",field));if(tool==SyntheticTool.SEARCH_CATALOG)allowed.addAll(List.of("limit","domain","object_ids"));
         try {
             if(!allowed.containsAll(args.fieldNames()) || args.fieldNames().size()<3)throw new RuntimeFailure(ARGUMENTS);
             if(!args.field("scope").orElseThrow().string().equals(binding.scope()) || !args.field("revision").orElseThrow().string().equals(binding.revision()))throw new RuntimeFailure(SOURCE);
@@ -97,6 +104,14 @@ public final class HostTools {
             }
             if(args.field("limit").isPresent()) {
                 var limit=args.field("limit").orElseThrow().integer();if(limit.signum()<1 || limit.compareTo(java.math.BigInteger.valueOf(profile.budget().maxRows()))>0)throw new RuntimeFailure(ARGUMENTS);
+            }
+            if(tool==SyntheticTool.SEARCH_CATALOG) {
+                String domain=args.field("domain").map(Value::string).orElse("OBJECTS");
+                if(domain.equals("OBJECTS")){if(args.field("object_ids").isPresent())throw new RuntimeFailure(ARGUMENTS);}
+                else if(domain.equals("FIELDS")) {
+                    var ids=args.field("object_ids").orElseThrow();if(!ids.isArray()||ids.size()<1||ids.size()>20)throw new RuntimeFailure(ARGUMENTS);
+                    var distinct=new HashSet<String>();for(int i=0;i<ids.size();i++)if(!distinct.add(text(ids.at(i),128)))throw new RuntimeFailure(ARGUMENTS);
+                }else throw new RuntimeFailure(ARGUMENTS);
             }
             call.arguments().utf8(Math.min(16384,profile.budget().maxRequestBytes()));return tool;
         }catch(RuntimeFailure safe){throw safe;}catch(RuntimeException invalid){throw new RuntimeFailure(ARGUMENTS);}

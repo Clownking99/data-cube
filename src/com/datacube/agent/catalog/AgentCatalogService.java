@@ -22,7 +22,7 @@ import java.util.function.BooleanSupplier;
 /** Host-only service slice. No default application registration, configuration loading or shared JDBC. */
 public final class AgentCatalogService implements AutoCloseable {
     public static final int MAX_OBJECTS=10_000, MAX_IDENTITY_BYTES=256*1024;
-    public enum Code { AUTHORIZATION, CHANGED, BUSY, CANCELLED, TIMEOUT, DIRECTORY_LIMIT, STRUCTURE_LIMIT, RESULT_LIMIT, INVALID_METADATA, READ_FAILED, ARGUMENTS }
+    public enum Code { AUTHORIZATION, CHANGED, BUSY, CANCELLED, TIMEOUT, DIRECTORY_LIMIT, STRUCTURE_LIMIT, SEMANTIC_LIMIT, RESULT_LIMIT, INVALID_METADATA, READ_FAILED, ARGUMENTS }
     public static final class Failure extends RuntimeException {
         private final Code code;
         private Failure(Code code) { super(code.name(),null,false,false); this.code=code; }
@@ -44,12 +44,15 @@ public final class AgentCatalogService implements AutoCloseable {
     private record Snapshot(List<ObjectName> objects,Instant observedAt) {}
     private record Structures(Map<String,AgentStructureSnapshot.Description> descriptions,int bytes) {}
     private static final Structures EMPTY_STRUCTURES=new Structures(Map.of(),0),REVOKED_STRUCTURES=new Structures(Map.of(),0);
+    private record Preparation(BoundSemantics snapshot,boolean installed,boolean sealed) {}
+    private static final Preparation DRAFT=new Preparation(null,false,false),EMPTY_SEALED=new Preparation(null,false,true),REVOKED_SEMANTICS=new Preparation(null,true,true);
     private static final Snapshot REVOKED=new Snapshot(List.of(),Instant.EPOCH);
     private final ConnectionManager connections;
     private final Object admission=new Object();
     private final java.util.function.LongSupplier clock;
     private final Runnable beforePublication;
     private final java.util.function.Supplier<Instant> observationClock;
+    private final Runnable beforeSemanticInstall;
     private long issuance;
     private final AtomicReference<CatalogGrant> activeGrant=new AtomicReference<>();
     private final AtomicReference<Job> activeJob=new AtomicReference<>();
@@ -63,9 +66,13 @@ public final class AgentCatalogService implements AutoCloseable {
         this(connections,clock,beforePublication,Instant::now);
     }
     AgentCatalogService(ConnectionManager connections,java.util.function.LongSupplier clock,Runnable beforePublication,java.util.function.Supplier<Instant> observationClock) {
+        this(connections,clock,beforePublication,observationClock,()->{});
+    }
+    AgentCatalogService(ConnectionManager connections,java.util.function.LongSupplier clock,Runnable beforePublication,java.util.function.Supplier<Instant> observationClock,Runnable beforeSemanticInstall) {
         this.connections=Objects.requireNonNull(connections);this.clock=Objects.requireNonNull(clock);
         this.beforePublication=Objects.requireNonNull(beforePublication);
         this.observationClock=Objects.requireNonNull(observationClock);
+        this.beforeSemanticInstall=Objects.requireNonNull(beforeSemanticInstall);
     }
 
     /** Trusted host entry. Model arguments never reach this method. Replaces the previous grant. */
@@ -97,6 +104,7 @@ public final class AgentCatalogService implements AutoCloseable {
         private final ScopeAuthority authority;
         private final AtomicReference<Snapshot> snapshot=new AtomicReference<>();
         private final AtomicReference<Structures> structures=new AtomicReference<>(EMPTY_STRUCTURES);
+        private final AtomicReference<Preparation> semantics=new AtomicReference<>(DRAFT);
         private final AutoCloseable subscription;
         private CatalogGrant(ConnectionManager.AgentReadTarget target,String schema,Permissions permissions,Limits budget) {
             this.target=target;this.schema=schema;this.permissions=permissions;this.budget=budget;
@@ -105,8 +113,26 @@ public final class AgentCatalogService implements AutoCloseable {
         }
         public boolean current() { return !closed&&!revoked.get()&&activeGrant.get()==this&&target.current(); }
         public Input input(UserInput user,boolean stream) {
-            check();return new Input(user,List.of(),binding,authority,stream);
+            var semantic=seal(this);var context=new ArrayList<com.datacube.agent.protocol.ProtocolData.Context>();
+            if(semantic!=null) {
+                allowed();for(var object:semantic.objects.values())context.add(context(object.row(),object.observedAt(),Completeness.COMPLETE));
+                for(var entry:semantic.metrics.values())context.add(context(entry.row(),entry.observedAt(),entry.usable()?Completeness.COMPLETE:Completeness.UNKNOWN));
+                for(var entry:semantic.relations.values())context.add(context(entry.row(),entry.observedAt(),entry.usable()?Completeness.COMPLETE:Completeness.UNKNOWN));
+                context.add(context(semantic.manifest,semantic.provenance.observedAt(),Completeness.COMPLETE));allowed();
+                try {
+                    var envelopes=context.stream().map(item->AgentStructureSnapshot.json("source",AgentStructureSnapshot.json("scope",item.source().scope(),"revision",item.source().revision(),
+                            "observedAt",item.source().observedAt().toString(),"sensitivity",item.source().sensitivity().name(),"completeness",item.source().completeness().name()),"fact",item.fact())).toList();
+                    StrictJson.array(envelopes).utf8(budget.maxResponseBytes());
+                }catch(RuntimeException limited){throw fail(Code.RESULT_LIMIT);}
+            }check();return new Input(user,context,binding,authority,stream);
         }
+        private com.datacube.agent.protocol.ProtocolData.Context context(StrictJson.Value value,Instant at,Completeness completeness) {
+            return new com.datacube.agent.protocol.ProtocolData.Context(new Source(binding.scope(),binding.revision(),at,Sensitivity.METADATA,completeness),value);
+        }
+        /** Trusted host preparation only. To change it, close this grant and prepare a newly authorized grant with fresh IDs. */
+        public void installSemantics(CatalogSemantics.Snapshot snapshot){AgentCatalogService.this.install(this,snapshot);}
+        public ToolOutput searchFields(String query,List<String> objectIds,int limit){return fields(this,query,objectIds,limit,()->{},()->false,budget.maxRows(),budget.maxRowBytes());}
+        public ToolOutput metric(String key){return metricDefinition(this,key,()->{},()->false,budget.maxRows(),budget.maxRowBytes());}
         private void check() { if(!current())throw fail(Code.CHANGED); }
         private void allowed() {
             check();if(!permissions.readMetadata()||!permissions.sendMetadata())throw fail(Code.AUTHORIZATION);
@@ -124,7 +150,7 @@ public final class AgentCatalogService implements AutoCloseable {
             return AgentCatalogService.this.describe(this,objectIds,()->{},()->false,budget.maxRows(),budget.maxRowBytes());
         }
         private void invalidateIntent() {
-            revoked.set(true);authority.close();snapshot.set(REVOKED);structures.set(REVOKED_STRUCTURES);activeGrant.compareAndSet(this,null);
+            revoked.set(true);authority.close();snapshot.set(REVOKED);structures.set(REVOKED_STRUCTURES);semantics.set(REVOKED_SEMANTICS);activeGrant.compareAndSet(this,null);
             Job job=activeJob.get();if(job!=null&&job.grant==this)job.requestCancel();
         }
         @Override public void close() {
@@ -135,13 +161,17 @@ public final class AgentCatalogService implements AutoCloseable {
 
     public HostTools tools(CatalogGrant grant) {
         if(grant==null||grant.owner!=this)throw fail(Code.AUTHORIZATION);
-        grant.check();
+        var semantics=seal(grant);
         if(!grant.permissions.readMetadata()||!grant.permissions.sendMetadata())return new HostTools(Map.of(),Set.of());
         HostTools.Tool search=invocation->{
             invocation.requireAuthority(grant.authority);grant.allowed();
             if(!invocation.binding().equals(grant.binding))throw fail(Code.AUTHORIZATION);
             var args=invocation.call().arguments();
             int limit=args.field("limit").map(v->v.integer().intValueExact()).orElse(200);
+            if(args.field("domain").map(StrictJson.Value::string).orElse("OBJECTS").equals("FIELDS")) {
+                var array=args.field("object_ids").orElseThrow();var ids=new ArrayList<String>();for(int i=0;i<array.size();i++)ids.add(array.at(i).string());
+                return fields(grant,args.field("query").orElseThrow().string(),ids,limit,invocation::checkCurrent,invocation::cancelled,invocation.remainingRows(),invocation.remainingRowBytes());
+            }
             return search(grant,args.field("query").orElseThrow().string(),limit,
                     invocation::checkCurrent,invocation::cancelled,invocation.remainingRows(),invocation.remainingRowBytes());
         };
@@ -152,7 +182,97 @@ public final class AgentCatalogService implements AutoCloseable {
             for(int i=0;i<array.size();i++)ids.add(array.at(i).string());
             return describe(grant,ids,invocation::checkCurrent,invocation::cancelled,invocation.remainingRows(),invocation.remainingRowBytes());
         };
-        return new HostTools(Map.of(SyntheticTool.SEARCH_CATALOG,search,SyntheticTool.DESCRIBE_OBJECTS,describe),Set.of());
+        var tools=new EnumMap<SyntheticTool,HostTools.Tool>(SyntheticTool.class);tools.put(SyntheticTool.SEARCH_CATALOG,search);tools.put(SyntheticTool.DESCRIBE_OBJECTS,describe);
+        if(semantics!=null)tools.put(SyntheticTool.GET_METRIC_DEFINITION,invocation->{
+            invocation.requireAuthority(grant.authority);grant.allowed();if(!invocation.binding().equals(grant.binding))throw fail(Code.AUTHORIZATION);
+            return metricDefinition(grant,invocation.call().arguments().field("metric").orElseThrow().string(),invocation::checkCurrent,invocation::cancelled,invocation.remainingRows(),invocation.remainingRowBytes());
+        });return new HostTools(tools,Set.of());
+    }
+    private BoundSemantics seal(CatalogGrant grant) {
+        synchronized(admission) {
+            grant.check();if(activeJob.get()!=null)throw fail(Code.BUSY);var state=grant.semantics.get();
+            if(!state.sealed()){var sealed=state.installed()?new Preparation(state.snapshot(),true,true):EMPTY_SEALED;if(!grant.semantics.compareAndSet(state,sealed))throw fail(Code.CHANGED);state=sealed;}
+            grant.check();return state.snapshot();
+        }
+    }
+    private void install(CatalogGrant grant,CatalogSemantics.Snapshot snapshot) {
+        Preparation state;Structures structures;
+        synchronized(admission){grant.allowed();if(activeJob.get()!=null)throw fail(Code.BUSY);state=grant.semantics.get();if(state.installed()||state.sealed())throw fail(Code.CHANGED);structures=grant.structures.get();}
+        BoundSemantics candidate=BoundSemantics.bind(snapshot,structures.descriptions());beforeSemanticInstall.run();
+        synchronized(admission) {
+            grant.allowed();if(activeJob.get()!=null)throw fail(Code.BUSY);
+            if(grant.structures.get()!=structures||!grant.semantics.compareAndSet(state,new Preparation(candidate,true,false)))throw fail(Code.CHANGED);
+            grant.check();
+        }
+    }
+    @FunctionalInterface private interface MemoryWork {ToolOutput execute(Job job);}
+    private ToolOutput memory(CatalogGrant grant,Runnable check,BooleanSupplier cancelled,MemoryWork work) {
+        var job=new Job(grant,check,cancelled);
+        synchronized(admission){grant.allowed();if(!activeJob.compareAndSet(null,job))throw fail(Code.BUSY);}
+        try {
+            ToolOutput output;
+            try{job.check();job.start();job.check();output=work.execute(job);job.check();}
+            catch(Failure|RuntimeFailure safe){throw safe;}
+            catch(RuntimeException invalid){throw fail(Code.INVALID_METADATA);}
+            finally{job.finish();}
+            beforePublication.run();job.check();return output;
+        }finally{job.releaseSlot();}
+    }
+    private BoundSemantics requiredSemantics(CatalogGrant grant) {
+        grant.allowed();var value=grant.semantics.get().snapshot();if(value==null)throw fail(Code.AUTHORIZATION);return value;
+    }
+    private ToolOutput fields(CatalogGrant grant,String query,List<String> objectIds,int limit,Runnable check,BooleanSupplier cancelled,int remainingRows,int remainingBytes) {
+        var semantic=requiredSemantics(grant);text(query,256,Code.ARGUMENTS);if(query.isBlank()||limit<1||limit>200||objectIds==null||objectIds.isEmpty()||objectIds.size()>20)throw fail(Code.ARGUMENTS);
+        var unique=new HashSet<String>();var selected=new ArrayList<AgentStructureSnapshot.Description>();
+        for(String id:objectIds){if(id==null||!unique.add(id)||!semantic.objects.containsKey(id))throw fail(Code.AUTHORIZATION);selected.add(semantic.objects.get(id));}
+        selected.sort(Comparator.comparing(object->BoundSemantics.field(object.row(),"name").string()));
+        Instant originalObserved=selected.stream().map(AgentStructureSnapshot.Description::observedAt).max(Comparator.naturalOrder()).orElseThrow();
+        return memory(grant,check,cancelled,job->{
+            var rows=new ArrayList<StrictJson.Value>();String term=query.toLowerCase(Locale.ROOT);boolean truncated=false;int used=2;
+            outer:for(var object:selected) {
+                var columns=BoundSemantics.field(object.row(),"columns");
+                for(int i=0;i<columns.size();i++) {
+                    job.check();var column=columns.at(i);String name=BoundSemantics.field(column,"name").string();var comment=BoundSemantics.field(column,"comment");
+                    var matches=new ArrayList<String>();if(name.toLowerCase(Locale.ROOT).contains(term))matches.add("NAME");if(!comment.isNull()&&comment.string().toLowerCase(Locale.ROOT).contains(term))matches.add("COMMENT");if(matches.isEmpty())continue;
+                    var row=AgentStructureSnapshot.json("object_id",BoundSemantics.field(object.row(),"object_id"),"schema",grant.schema,
+                            "object_name",BoundSemantics.field(object.row(),"name"),"column_id",BoundSemantics.field(column,"column_id"),"column_name",name,
+                            "comment",comment,"comment_complete",true,"matched_fields",BoundSemantics.strings(matches),"observation_id",BoundSemantics.field(object.row(),"observation_id"),
+                            "observed_at",object.observedAt().toString(),"observation_boundary","PER_OBJECT_STATEMENT");
+                    int extra=row.utf8(1048576).length+(rows.isEmpty()?0:1);
+                    if(rows.size()>=Math.min(limit,Math.min(remainingRows,grant.budget.maxRows()))||extra>Math.min(remainingBytes,grant.budget.maxRowBytes())-used){truncated=true;break outer;}
+                    used+=extra;rows.add(row);
+                }
+            }
+            for(;;) {
+                job.check();
+                var output=new ToolOutput(new Source(grant.binding.scope(),grant.binding.revision(),originalObserved,Sensitivity.METADATA,truncated?Completeness.TRUNCATED:Completeness.COMPLETE),FactStatus.SUCCESS,
+                        AgentStructureSnapshot.json("domain","FIELDS","snapshot_identity",semantic.identity,"selection_boundary","HOST_SELECTION_REQUESTED_SUBSET",
+                                "notice",truncated?"Matching cached fields limited by the granted budget":"Visible matching cached fields within the requested host selection; absence outside that subset is not proven"),rows);
+                try{outputBudget(grant,output,SyntheticTool.SEARCH_CATALOG,remainingRows,remainingBytes);return output;}
+                catch(Failure limited){if(rows.isEmpty())throw limited;rows.removeLast();truncated=true;}
+            }
+        });
+    }
+    private ToolOutput metricDefinition(CatalogGrant grant,String key,Runnable check,BooleanSupplier cancelled,int remainingRows,int remainingBytes) {
+        var semantic=requiredSemantics(grant);CatalogSemantics.label(key,128);
+        return memory(grant,check,cancelled,job->{
+            var metric=semantic.lookup.get(key);var rows=new ArrayList<StrictJson.Value>();boolean usable=metric!=null&&metric.usable();
+            Instant observed=metric==null?semantic.provenance.observedAt():metric.observedAt();
+            List<String> missing=metric==null?List.of("metric_definition","statistical_grain","time_basis_payment_shipping_collection","inclusion_refund_reversal_rules"):metric.missing();
+            if(metric!=null){rows.add(metric.row());for(String id:metric.relationIds()){job.check();var relation=semantic.relations.get(id);if(relation!=null){rows.add(relation.row());if(relation.observedAt().isAfter(observed))observed=relation.observedAt();}}}
+            var output=new ToolOutput(new Source(grant.binding.scope(),grant.binding.revision(),observed,Sensitivity.METADATA,usable?Completeness.COMPLETE:Completeness.UNKNOWN),
+                    usable?FactStatus.SUCCESS:FactStatus.NEEDS_CLARIFICATION,
+                    AgentStructureSnapshot.json("snapshot_identity",semantic.identity,"source",BoundSemantics.source(semantic.provenance),"metric_key",key,
+                            "missing",BoundSemantics.strings(missing),"notice",usable?"Host-confirmed descriptive definition; no SQL or data-quality proof":"Confirm the missing definition, statistical grain, payment/shipping/collection time basis and inclusion/refund/reversal rules; no default business meaning was assumed"),rows);
+            outputBudget(grant,output,SyntheticTool.GET_METRIC_DEFINITION,remainingRows,remainingBytes);return output;
+        });
+    }
+    private void outputBudget(CatalogGrant grant,ToolOutput output,SyntheticTool tool,int remainingRows,int remainingBytes) {
+        try {
+            if(output.rows().size()>Math.min(remainingRows,grant.budget.maxRows()))throw fail(Code.RESULT_LIMIT);
+            StrictJson.array(output.rows()).utf8(Math.min(remainingBytes,grant.budget.maxRowBytes()));
+            HostTools.checkOutputBudget(output,grant.binding,new AgentProfile("semantic-grant",Set.of(tool),true,false,grant.budget.runtimeBudget()),tool);
+        }catch(RuntimeException limited){throw fail(Code.RESULT_LIMIT);}
     }
 
     private ToolOutput search(CatalogGrant grant,String query,int limit,Runnable externalCheck,
