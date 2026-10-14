@@ -92,6 +92,7 @@ public final class StrictJson {
         JsonNode node() { return node.deepCopy(); }
         public boolean isObject() { return node.isObject(); }
         public boolean isArray() { return node.isArray(); }
+        public boolean isNull() { return node.isNull(); }
         public int size() { return node.size(); }
         public java.util.Set<String> fieldNames() {
             if (!node.isObject()) throw new ProtocolException(JSON);
