@@ -547,3 +547,12 @@ A2.2a本地交付完成，实际说明/需求—证据/未验项见2026-10-14-ag
 root已读取A0契约/R11/R12、父路线及当前CatalogGrant/HostTools/Source/Context/ScopeAuthority实际API，形成2026-10-14-agent-a2-2b-task.md。决策：显式domain=FIELDS、只查宿主选集完整缓存；宿主有类型不可变业务定义/关系，不自动升级数据库声明；input/tools首次暴露封存，随后语义变更必须撤销grant，避免仅replace同标签authority使旧Input重用。选集20、指标16/关系16、每条16KiB、语义总256KiB、Context最多53，仍受原请求/行/信封预算。
 
 新任务在既有worktree新codex/agent-a2-2b-semantics-20261014分支实施，先源码和17筛选器相邻定向，root接受才P2完整冻结；root独立准备镜像验收，开发阶段不并行Gradle。当前只有计划与静态审查，没有b新测试通过；a旧615/5215记录不作本轮证据。下一步核新分支及任务SHA、审实现/需求断言与真实原件，必要时下发具体修正。生产默认无数据库工具，所有真服务/桌面/发布及A2后续能力仍未验。
+
+
+### C37.1 A2.2b 分支已启动与独立验收准备
+
+具体任务提交aa5b2cd49c18fec01cc701eff95d82b1a0c9a2ca已下发，同一worker已实核切到codex/agent-a2-2b-semantics-20261014、HEAD等于任务SHA，保留旧分支与原件。新实现尚未受验，root未运行Gradle；下一步以实际源码和新定向原件审查，不以线程“已开始”代替结果。
+
+root审查目录build/agent-a22b-root-e93ace09f3644f229b18f65be3d9b5a8保存基线、独立acceptance-design及合成RootSemanticFacts。复用旧root JDBC/假key保护/loopback辅助源码的派生哈希单列；主探针待API冻结，当前未编译/执行。准备新main campaign build/a22b-main-c78cd4075c894680805574b38ddda603仅含阶段生成与顺序启动助手、17筛选器；尚未冻结输入或启动验证，不计通过。
+
+独立场景安排包括两provider缓存边界、未选对象不外泄、复合关系顺序、R11/R12撤权后新grant缺项、旧Input和会话失效、实际两协议请求内容/证据及预算零HTTP。真实模型理解、DB方言/DDL与权限即时监测、人工桌面、MCP与报表导出继续未验。root只读准备时两次使用省略com/datacube的旧helper路径未找到，随后精确rg定位；没有运行失败验证或改动旧原件。
