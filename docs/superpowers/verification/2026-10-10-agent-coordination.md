@@ -563,3 +563,12 @@ root审查目录build/agent-a22b-root-e93ace09f3644f229b18f65be3d9b5a8保存基�
 root已直接读CatalogSemantics/BoundSemantics及服务/HostTools接入，review-01保留最初两个未冻结语义源码SHA；尚无测试证据。已指出record label同名accessor的潜在编译遮蔽，建议显式限定；语义引用已见真实列ID/observation绑定、有效状态/提交状态区分、复合成员/别名冲突和总预算校验。
 
 服务审查要求字段Source不能使用业务字典时间冒充结构观察，并明确初始Context完整source+fact数组也须在grant.maxResponseBytes内，运行器再核实际请求预算；工具行口径不套在Context计数。两项具体修正和固定时间/精确字节/零HTTP回归已下发并附到任务。另明确Conversation初始Context接入仍留A2.4，b通过单次Input及工具历史撤权分别验证。下一步读实际修正和完整测试断言；P1尚未冻结，不作接受结论。
+
+
+### C37.3 A2.2b 协议与容量断言审查
+
+root已读新CatalogSemanticRuntimeTest：Responses/Chat各自流式/非流式实际loopback，逐字节核RequestEvidence；R11/R12先成功后新grant删除定义/确认关系，并建立已接受Conversation工具历史后撤权。要求拒绝码精确SCOPE_CHANGED/AUTHORIZATION、澄清缺项具体字段，而非任意异常/非空。CatalogSemanticsTest的comment_complete长度断言和泛DATABASE_DECLARED包含判断已要求改精确true与实际FK成员/目标；预算重编码循环需逐次job.check。
+
+容量源码已见数量at/above及53 Context上限，继续补null注释、单边重复关系成员、confirmed未知基数、重复依赖/列引用、不同文本入口边界。仍在P1，未运行本片受验工程，root不以已写断言宣称通过。review-02封存当时8个未冻结源码/测试SHA，后续仍需重核最终字节。
+
+root独立实际镜像主探针已写16场景（尚未编译/运行），覆盖两provider字段选择、当前列归属、安装原子性/封存竞争、Context grant预算、两协议R11/R12和已接受历史撤权。新main环境C:独占UUID短路径DAB026~1与旧owned公共缓存samefile核验完成，未冻结工程输入。生成外层launcher首次假定def hashes前有空行导致ValueError/exit1，仅写出PS助手、未启动验证；preparation-failure-01.json明确为工具回复转录而非owned原始四流，随后按实际单换行修正。Python语法和PowerShell解析通过只说明助手语法，不是产品测试。一次rg把通配符放Windows路径参数产生123错误，改目录+-g后读取成功；旧原件未动。
