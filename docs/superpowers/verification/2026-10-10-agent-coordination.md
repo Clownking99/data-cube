@@ -496,3 +496,10 @@ root重读新增结构精确预算与runtime回归：独立JsonMapper公共wire 
 固定SQL限定Oracle SYS.ALL_*与PG系统目录；PG类型、函数及比较运算符显式限定pg_catalog，避免依赖可被配置改变的search_path解析。依据Oracle19 CREATE SYNONYM、PG18 schemas/operator-resolution官方定义，结论及推断边界记录在root catalog-resolution-review.md。只修改新Agent专用SQL，不改原编辑/迁移接口、不设置会话search_path，也未访问真库执行方言。
 
 root已通知同一worker完成静态核对后冻结首个候选并立即运行已有授权的相邻定向，结果后停审；当前main仍只有计划/审查记录，A2.2a未验收、b未下发。首轮编译/测试若失败保留原始scope与实际退出，修复后新冻结新UUID，不把旧结果当新证据。root无Gradle并发、未编译或运行准备好的镜像探针。
+
+
+### C34.4 A2.2a 首轮定向接受，进入完整冻结验证
+
+工程候选654c6003b86b867aacbf8762c9ceda16bac0d8c8首轮定向71ba59e878cf4d50877e399f2841d69e、owned691b0c2e8d524aafaf74c0e5dc1a0e5f实际退出0。root独立读取原XML并重数615/0/0/0，947输入、12工具、10进程/四流/自然Job结算均通过；21个Java变更的当前磁盘字节、受验输入与精确Git候选完全一致，没有行尾映射。新增100案例含预算16、精确字节5、服务63、SQL限定2、真实两协议循环14；计数不替代前述源码和具体断言审查。回执worker-654c-targeted-audit.json与worker-654c-source-audit.json保留在本轮root审查目录。
+
+root接受首片源码/定向，授权同一worker保持工程输入与工具冻结，在新UUID依次clean full、强制buildSrc、image、linked，首失败停。开发仍独占Gradle，root的镜像探针与main复验尚未运行；未合工程、未推送/tag。下一步审查全链当前XML/输入/原始进程及镜像，再接管独立探针和main集成。生产Agent仍默认空数据库工具；A2.2b、查询预览、MCP与授权UI、真实服务/人工桌面/发布均未完成。
