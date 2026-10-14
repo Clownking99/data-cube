@@ -595,3 +595,14 @@ root接受P1源码和新定向，已授权同一worker保持5aa4工程冻结，�
 
 
 C38.1：P1文档交付fd4ecf38的351条紧凑归档已由root逐条解包同原件比较，SHA0566cabaf983ebbf1aa38c55c3deb0f4b66ed6d99e135c634f92898728c232b4，含首失败与修正轮；review-04保存5aa4最终14Java。worker新clean full c9313d6a实际5345 total、5342 passed、0失败/错误、3既定live跳过。root独立核当前XML/958输入/12工具/10进程四流与自然结算，worker-5aa4-full-audit.json保留；Redis standalone、Oracle/PG Schema Diff三个真实服务测试跳过仍单列，不计通过。buildSrc/image/linked与root/main新验收尚待，工程冻结不变。
+
+
+## C39 A2.2b 开发侧完整接受与独立镜像
+
+root独立核worker buildSrc cd7dd288/0f7c21a8为8/0/0/0、image45466df2/ccb6786e为10进程/183文件、linked73928d5e/2a1d20d4为17进程；958工程输入和12工具、四流及自然Job结束均一致。开发首次linked准备误传相对spec，ABSOLUTE_PATH_REQUIRED/exit1未创建或运行阶段，改绝对路径后实际linked通过；开发P2说明保留该准备错误。完整1345条归档SHA08d00f67f689be68f4eeef0e5d2509108097e5ee1f881bf92d1dbad6c55cd218已逐条同原件，worker-p2-archive-audit.json保留。
+
+交还构建与镜像后root独立探针首scope d545817d/272f1c08编译失败：外部RootSemanticProbe第116行Limits被两个import同时导入，产品运行未启动。4实际进程及四流/自然结算已核，183镜像文件前后未变，worker-root-probe-first-failure-audit.json与全部原件保留。仅root助手显式AgentCatalogService.Limits，新scope4979cb1d/1176cb11通过全部16场景；5进程exit0/自然Job空，183文件前后同打包baseline，9许可同实际锁定JAR。源码预查也曾将同名View限定RuntimeData.View；无产品变更。
+
+16场景核两provider选择缓存、未选对象/跨列能力、失败安装原子性、初次暴露封存竞争、Context grant预算、两协议实际Context/RequestEvidence逐字节、当前公式/粒度/时区/币种、R11/R12缺项终止和已接受历史撤权。只是合成JDBC/数字loopback，不能当真实模型语义或DB验收。worker-image-semantic-audit.json绑定实际stdout/助手hash/源镜像。
+
+最终worker交付c22b6a9b7643b25356072d6094924495c57d3f0b已idle，5aa4工程不变。报告区分文本manifest原件CRLF和Git LF哈希，ZIP逐字节不变，未改原件/全局行尾配置。root接受开发侧并进入本地main集成、新环境完整复验；当前尚未完成main复验，不宣称b最终交付。无push/tag、外部服务/桌面/发布操作。
