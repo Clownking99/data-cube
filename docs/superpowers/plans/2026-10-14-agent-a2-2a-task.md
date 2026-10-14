@@ -11,7 +11,7 @@
 
 ## 读取、权限与一致性
 
-- 每个对象使用固定参数化SQL；优先一个statement以有类型行（对象头、列、约束成员）返回该对象所需结构。对象头缺失/重复、kind变化、源成员缺列、序号重复/缺口、同名不同身份、超限或中途异常不能生成完整结构。零列对象由明确对象头区分“对象存在但无可见列”和“对象不存在”。
+- 每个对象使用固定参数化SQL；优先一个statement以有类型行（对象头、列、约束成员）返回该对象所需结构。对象头缺失/重复、kind变化、源成员缺列、列号非正/重复、键成员position缺口/重复、同名不同身份、超限或中途异常不能生成完整结构。零列对象由明确对象头区分“对象存在但无可见列”和“对象不存在”。
 - Oracle基于ALL_TAB_COLUMNS/ALL_COL_COMMENTS及ALL_CONSTRAINTS/ALL_CONS_COLUMNS的必要投影，精确owner和table；PK/UK/FK只允许P/U/R，FK按同一个POSITION配对，不排序名字猜关系。DISABLED/NOT VALIDATED分别呈现；未知状态保守处理。
 - PG必须限定当前可见目标/列，基本列事实从information_schema.columns取得，约束关联必须与这些可见列相交。pg_constraint内部身份按OID等私有键分组，不仅按conname；conkey/confkey同位置配对。不调用set_config/pg_get_expr/pg_get_constraintdef，不引入用户函数。为兼容已有版本，不直接引用只在新版本存在的conenforced；未证明执行状态标UNKNOWN，不暗示已验证业务关联。
 - 跨Schema/不可见的关系目标在SQL投影或受信任映射边界遮蔽；model payload/Context、日志、异常、toString都没有该目标Schema/table/column。对应目标仅在当前授权目录中真实可见才签发对象引用。不能递归扩大目标或读全部被引用表。授权Schema之外的自定义类型细节同样不能意外外泄；保留明确UNKNOWN/REDACTED类别，不伪造内置类型。
@@ -41,7 +41,7 @@
 | 两provider精确结构 | 真实生产固定SQL、绑定值、rowLimit/timeout；名称大小写/引号/点/非ASCII、列序号与资源关闭次数 |
 | 复合PK/UK/FK | 顺序相反的名字仍按position配对；重复constraint name不合并；nullable/disabled/not validated/unknown状态不冒称业务保证 |
 | 权限与遮蔽 | 跨Schema/不可见目标、不可见源列、外部类型哨兵在工具事实和两协议wire均不出现；不扩大SQL目标 |
-| 结构闭合 | 空对象/对象消失/kind改变、序号缺口/重复、源键列缺失、畸形类型/Unicode、异常中止均准确失败/未知，不返回伪完整 |
+| 结构闭合 | 空对象/对象消失/kind改变、列号非正/重复、键position缺口/重复、源键列缺失、畸形类型/Unicode、异常中止均准确失败/未知，不返回伪完整 |
 | 预算 | 每个独立上限的at/above、UTF-8边界、重复行计费、驱动忽略行限本地止界；20缓存及总字节硬界限，全部请求结果容不下时不部分成功 |
 | 注释不可信 | 普通换行合法；注入文本仅为数据；超长有明确标记，未读取默认表达式/源码/业务行 |
 | 取消与清理 | blocked open/setup/execute/read/close/cancel、跨工具忙位、迟到资源、最终发布窗口撤权，UNKNOWN保持，释放屏障后物理结束，无新线程池 |
@@ -51,3 +51,10 @@
 复用A2.1的17个相邻筛选器并补新增结构测试；不要删除/放宽旧A2.1断言来适应新功能，ID增加导致的预算fixture需准确重算。报告给出Requirement | Evidence具体测试名、真实命令退出/输入/XML/owned进程和失败原件。工具/助手若失败也保留，转录不能冒充当时原始流。
 
 只做本任务，不实现A2.2b业务字典、查询预览、MCP/UI和写操作。沿用父计划全部安全边界。完成源码与新定向后交还审查，root接受后才允许完整冻结验证；不得自行合main或推送。
+
+## 启动审查补正（132c7c1c 后下发）
+
+- 列ordinal是数据库保留的正序号，删除列后允许缺口；只要求唯一、正值及真实成员映射。键内position必须为1..N连续顺序。用列号1,3合法和键position1,3非法分别回归，避免混为同一规则。
+- 目录到结构读取之间要识别已观察到的同名重建：新增Agent专用窄目录投影，私有捕获Oracle ALL_OBJECTS.object_id（精确owner/name/kind、SUBOBJECT_NAME为空）或PG当前可见tables关联的pg_class.oid；结构对象头必须同私有ID。缺失、多义或不匹配安全拒绝，要求重新授权，不从名字补发旧身份。普通visitTableAndViewNames接口行为保留。
+- 私有数据库ID是有界整数或有界数值文本，不能进入模型、Source、错误、日志或toString；不扩大既有256KiB名称预算。它只能发现观察间ID不匹配，不能排除数据库ID复用、同对象ALTER或缓存之后的DDL变化，更不能充当完整版本。缓存明确保留原观察时间。
+- 其余固定容量和生命周期裁决不变；尚未运行本轮测试。

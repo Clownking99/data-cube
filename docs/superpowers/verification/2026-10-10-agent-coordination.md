@@ -465,3 +465,10 @@ worker已停并交还Gradle与镜像使用权。root准备build/a21-main-8e311b6
 现有columns/constraints会整批累积并读取表达式，PG迁移快照还含set_config，因此不能直接作为Agent结构接口。新建2026-10-14-agent-a2-2-structure-context.md及a2-2a-task，先做当前grant的opaque对象/列ID和有界结构描述，再分步处理语义上下文。root核Oracle/PG官方目录定义，记录PG17/18字段差别、复合成员按位置对应、可见列过滤和未知执行状态。设计明确元数据声明不等于业务关系已确认，单对象观察不冒称跨对象DDL一致。
 
 本阶段继续worker开发独占Gradle，root审查；当前只有计划和源码阅读，没有A2.2验证通过。下一步下发任务提交，在既有worktree新codex分支实现A2.2a和相邻定向，root接受后再完整冻结。全部禁区、合成输入、真实服务和对外操作边界保持；不重新询问已有开发授权。
+
+
+### C34.1 A2.2a 开发分支与身份补正
+
+root实核既有worker已在codex/agent-a2-2a-structure-20261014、HEAD132c7c1c264810cd987430bd41d8a542f6015422；没有跟踪修改，旧未跟踪原件保留。已授权P1实现及相邻定向，尚无新验证通过，不允许自行full、b、合main或推送。
+
+只读设计审查确认列ordinal可因删除列有缺口，任务已改为列号正值/唯一、键内position连续，两者分别测试。采纳worker指出的目录与结构之间同名重建缺口，要求Agent私有目录对象ID与结构头比对，保留普通names SPI，失败关闭并明确ID复用/ALTER/缓存后变化的局限。root已把两项具体裁决发给同一线程，既有容量不变；下一步独立审查实际新增SQL、状态与测试断言。root本轮未启动Gradle。
