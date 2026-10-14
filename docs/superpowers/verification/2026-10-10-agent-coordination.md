@@ -485,3 +485,14 @@ root实核既有worker已在codex/agent-a2-2a-structure-20261014、HEAD132c7c1c2
 root已准备12场景实际镜像探针源码和独立JDBC夹具，覆盖两provider、精确/位置映射、整组遮蔽、整批失败、身份变化、完整结果预算、发布占位/撤权和失败关闭物理收尾；未编译、未运行。只复用了已有owned runner骨架与合成CredentialCipher，探针不写产品模块。另准备main campaign build/a22a-main-f056d8fb3a0b4e7d9a2903b0f57444cb，实际host临时短路径DA1C0C~1和旧owned公共cache均samefile核验；初版误取命令sandbox TEMP，仅创建空目录，已另存初始环境记录并改稳定host UUID目录，两者都没有运行Gradle。main工程输入尚未冻结，筛选器待新增测试类最终核定。
 
 当前仍无本轮定向/full/buildSrc/image通过证据，worker独占Gradle；root未合工程、未推送/tag。下一步审查完整测试矩阵与实际定向退出/XML/输入哈希，接受后才授权P2。A2.2b仅有root内部草案，未下发或实现；真实服务、人工桌面和发布验收仍未验。
+
+
+### C34.3 A2.2a 定向前最终边界审查
+
+root重读新增结构精确预算与runtime回归：独立JsonMapper公共wire fixture计量单对象262144/262145 bytes、grant1048576/1048577 bytes；固定观察时间只为去除时间字符串长度变化，不调用生产计量器计算预期值。重复输入事实在重复形状拒绝前计费；1024/1025标识符、512列、128键、32成员和20缓存分别覆盖。此前最终发布测试中恒为1的条件表达式已改为实际SEARCH/DESCRIBE行数、绑定与缓存断言。以上是源码审查，尚无测试通过证据。
+
+两协议流式/非流式SEARCH→DESCRIBE从真实请求里的工具结果提取opaque ID；新增DESCRIBE专属profile/grant发送关闭、伪造authority与SQL失败用例，检查零资源或单次失败关闭、无下一HTTP、无私有错误。root核实际代码，不仅采纳测试名称。
+
+固定SQL限定Oracle SYS.ALL_*与PG系统目录；PG类型、函数及比较运算符显式限定pg_catalog，避免依赖可被配置改变的search_path解析。依据Oracle19 CREATE SYNONYM、PG18 schemas/operator-resolution官方定义，结论及推断边界记录在root catalog-resolution-review.md。只修改新Agent专用SQL，不改原编辑/迁移接口、不设置会话search_path，也未访问真库执行方言。
+
+root已通知同一worker完成静态核对后冻结首个候选并立即运行已有授权的相邻定向，结果后停审；当前main仍只有计划/审查记录，A2.2a未验收、b未下发。首轮编译/测试若失败保留原始scope与实际退出，修复后新冻结新UUID，不把旧结果当新证据。root无Gradle并发、未编译或运行准备好的镜像探针。
