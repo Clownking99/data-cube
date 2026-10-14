@@ -592,3 +592,6 @@ root镜像助手增加实际RequestEvidence与loopback逐请求字节相等，�
 失败原件没有覆盖：worker-eb384863-first-failure-audit.json独立核742/2及所有退出/流；root审计助手首版误用了修正后新增诊断文本来匹配旧XML，自己AssertionError/exit1，已保存attempt1脚本与工具回复转录，随后依据旧冻结源码第24行和原XML精确匹配修正。该审计修正不改变测试原件，旧失败仍明确不接受。
 
 root接受P1源码和新定向，已授权同一worker保持5aa4工程冻结，完成当前两轮归档后顺序新UUID clean full、强制buildSrc、jpackageImage、linked，首失败停。开发继续独占Gradle；root仍未运行镜像探针，main仍无工程合并。下一步核全链原件，交还构建后root独立镜像及main完整新复验。真实模型/数据库、人工桌面、MCP/授权UI与发布继续未验。
+
+
+C38.1：P1文档交付fd4ecf38的351条紧凑归档已由root逐条解包同原件比较，SHA0566cabaf983ebbf1aa38c55c3deb0f4b66ed6d99e135c634f92898728c232b4，含首失败与修正轮；review-04保存5aa4最终14Java。worker新clean full c9313d6a实际5345 total、5342 passed、0失败/错误、3既定live跳过。root独立核当前XML/958输入/12工具/10进程四流与自然结算，worker-5aa4-full-audit.json保留；Redis standalone、Oracle/PG Schema Diff三个真实服务测试跳过仍单列，不计通过。buildSrc/image/linked与root/main新验收尚待，工程冻结不变。
