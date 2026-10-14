@@ -472,3 +472,16 @@ worker已停并交还Gradle与镜像使用权。root准备build/a21-main-8e311b6
 root实核既有worker已在codex/agent-a2-2a-structure-20261014、HEAD132c7c1c264810cd987430bd41d8a542f6015422；没有跟踪修改，旧未跟踪原件保留。已授权P1实现及相邻定向，尚无新验证通过，不允许自行full、b、合main或推送。
 
 只读设计审查确认列ordinal可因删除列有缺口，任务已改为列号正值/唯一、键内position连续，两者分别测试。采纳worker指出的目录与结构之间同名重建缺口，要求Agent私有目录对象ID与结构头比对，保留普通names SPI，失败关闭并明确ID复用/ALTER/缓存后变化的局限。root已把两项具体裁决发给同一线程，既有容量不变；下一步独立审查实际新增SQL、状态与测试断言。root本轮未启动Gradle。
+
+
+### C34.2 A2.2a 源码审查与独立验收准备
+
+当前目标仍为a的可信对象/列身份、有界结构及相邻定向。root已直接读取新增AgentObjectNamesReader/AgentStructureReader、两个固定方言SQL、SPI行模型、AgentStructureSnapshot及服务集成，而非只看开发摘要。两次未冻结源码快照和SHA保留在build/agent-a22-root-957f0e069fa04971a68a7f00b454e462/review-01、review-02；它们是审查依据，不是测试通过。
+
+具体返工已下发并在新源码见到修正方向：Oracle c.*改必要字段清单、排除subobject；FK目标私有身份与目录对应、任一目标不可见时整组遮蔽；长度单位/精度基数/类型类别明确，PG bit长度不得标字符。列号允许缺口而键position闭合；数据库声明/验证/执行状态仍分开。root重读Oracle19 ALL_TAB_COLUMNS与PG18 columns官方定义，补充单位依据，没有访问真实数据库。
+
+并发审查发现原job.finish先释放busy再进入发布/CAS的窗口，要求保持占位到安装/发布或失败的finally，CAS后失败只回滚自己的候选，不能盖过REVOKED。另要求comment不按String引用相等决定校验、重复FK目标成员拒绝、缺失/畸形源身份撤权。源码已出现独立releaseSlot和候选CAS回滚，仍待新回归及冻结检查，尚不作接受结论。
+
+root已准备12场景实际镜像探针源码和独立JDBC夹具，覆盖两provider、精确/位置映射、整组遮蔽、整批失败、身份变化、完整结果预算、发布占位/撤权和失败关闭物理收尾；未编译、未运行。只复用了已有owned runner骨架与合成CredentialCipher，探针不写产品模块。另准备main campaign build/a22a-main-f056d8fb3a0b4e7d9a2903b0f57444cb，实际host临时短路径DA1C0C~1和旧owned公共cache均samefile核验；初版误取命令sandbox TEMP，仅创建空目录，已另存初始环境记录并改稳定host UUID目录，两者都没有运行Gradle。main工程输入尚未冻结，筛选器待新增测试类最终核定。
+
+当前仍无本轮定向/full/buildSrc/image通过证据，worker独占Gradle；root未合工程、未推送/tag。下一步审查完整测试矩阵与实际定向退出/XML/输入哈希，接受后才授权P2。A2.2b仅有root内部草案，未下发或实现；真实服务、人工桌面和发布验收仍未验。
