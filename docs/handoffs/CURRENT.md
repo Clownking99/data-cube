@@ -2,11 +2,11 @@
 
 更新：2026-10-14（Asia/Shanghai）。此页是后续会话的首个入口；历史交接中的“当前/最新”均按各自日期理解。
 
-## 2026-10-14 当前推进 A2.2b
+## 2026-10-14 A2.2b main 新复验中
 
-从干净 main `734e7d1a40e4461ffc7081814c636b25bff6196f` 继续字段/注释检索、宿主语义快照和可信 Context。具体任务见[A2.2b](../superpowers/plans/2026-10-14-agent-a2-2b-task.md)。沿用既有 GPT-6.1-sol 线程，root规划/独立审查/验收；语义准备后一次封存，改变即撤销旧grant并重新绑定，R11/R12作为本片必需合成情景。
+字段/注释检索、宿主语义快照和可信 Context 已完成同一 GPT-6.1-sol 线程开发与root独立审查，最终worker交付 `c22b6a9b7643b25356072d6094924495c57d3f0b`，本地合并 main `ea88936be107964c044ca02ce6bc7f930eda0e10`。开发侧定向742通过、全量5342通过/3live跳过、buildSrc8、image/linked及root独立16场景已核；历史失败全部保留。见[A2.2b任务](../superpowers/plans/2026-10-14-agent-a2-2b-task.md)和[账本C38–C40](../superpowers/verification/2026-10-10-agent-coordination.md)。
 
-此检查点只完成实际API设计和任务下发准备，尚无A2.2b测试通过或产品交付。下一步worker新分支实施及相邻定向，root接受后完整冻结和main新复验。生产数据库工具仍默认空，不访问真实服务、不推送/tag，不扩大预览/MCP/UI/导出范围；A2整体未完成。
+main正在新UUID隔离环境重新执行定向/clean全量/buildSrc/image/linked，之后再跑独立镜像探针；此刻尚未完成本片最终交付，不能借用开发侧通过代替main验收。958工程输入已重新冻结，worker已idle。生产数据库工具仍默认空；Conversation初始Context/授权UI、查询预览、正式MCP和报表导出待后续，A2整体未完成。无真实服务、push/tag或发布。
 
 ## 2026-10-14 A2.2a 本地交付
 

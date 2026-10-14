@@ -606,3 +606,10 @@ root独立核worker buildSrc cd7dd288/0f7c21a8为8/0/0/0、image45466df2/ccb6786
 16场景核两provider选择缓存、未选对象/跨列能力、失败安装原子性、初次暴露封存竞争、Context grant预算、两协议实际Context/RequestEvidence逐字节、当前公式/粒度/时区/币种、R11/R12缺项终止和已接受历史撤权。只是合成JDBC/数字loopback，不能当真实模型语义或DB验收。worker-image-semantic-audit.json绑定实际stdout/助手hash/源镜像。
 
 最终worker交付c22b6a9b7643b25356072d6094924495c57d3f0b已idle，5aa4工程不变。报告区分文本manifest原件CRLF和Git LF哈希，ZIP逐字节不变，未改原件/全局行尾配置。root接受开发侧并进入本地main集成、新环境完整复验；当前尚未完成main复验，不宣称b最终交付。无push/tag、外部服务/桌面/发布操作。
+
+
+## C40 A2.2b main 本地合并与新环境启动
+
+预检main72535cea干净、worker c22b6a9b已idle且5aa4后的差异仅docs；本地无冲突合并为ea88936be107964c044ca02ce6bc7f930eda0e10。新campaign build/a22b-main-c78cd4075c894680805574b38ddda603，前缀g11-p3-agent-a22b-main-7a79194339614340b9e704007ed98ce2。合并后的958实际工程输入重新冻结，17筛选器覆盖7个新增语义测试类；同一owned公共依赖cache明确复用，每阶段新home/temp/build，不作空缓存声明。
+
+已启动顺序定向、clean全量、强制buildSrc、jpackageImage、linked，首失败停；main尚无新通过结论。之后在main新镜像使用同一冻结root助手重新16场景并归档，才标记b本地交付；未推送/tag，未扩大后续阶段或真实服务范围。
