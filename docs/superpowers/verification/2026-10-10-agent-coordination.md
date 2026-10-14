@@ -538,3 +538,12 @@ A2.2a本地交付完成，实际说明/需求—证据/未验项见2026-10-14-ag
 
 
 文档差异检查首轮因CURRENT新段与ignore追加的CRLF被Git作为尾随空白拒绝。保留实际退出2/stdout/stderr与前后文件，仅将本次新增部分改LF，旧前后缀字节不变；复查退出0。补正独立封存于agent-a22a-main-68c110a4b3ce46c58eb9449a9b0b1240.documentation-repair.zip及JSON索引，23454bytes、SHAe217953bec85be0af288cc7a2032365028dab406dd73fa26bee692e5affbd505。原1398归档及工程输入未改，普通Git输出明确不冒称owned工程四流；随后再次diff检查通过。
+
+
+## C37 A2.2b 具体任务与启动基线
+
+维护者继续推进。root实核main734e7d1a40e4461ffc7081814c636b25bff6196f干净、worker仍在a分支61cdcbcdf9fbd874366024c688395f8396869eb0，无受检跟踪修改；旧未跟踪验证原件保留。sandbox首次只读worker路径Permission denied，随后窄范围已授权读检查成功，不涉及禁区或工程修改。worker只读复核同意先宿主准备当前IDs再封存的接点，尚未运行Gradle。
+
+root已读取A0契约/R11/R12、父路线及当前CatalogGrant/HostTools/Source/Context/ScopeAuthority实际API，形成2026-10-14-agent-a2-2b-task.md。决策：显式domain=FIELDS、只查宿主选集完整缓存；宿主有类型不可变业务定义/关系，不自动升级数据库声明；input/tools首次暴露封存，随后语义变更必须撤销grant，避免仅replace同标签authority使旧Input重用。选集20、指标16/关系16、每条16KiB、语义总256KiB、Context最多53，仍受原请求/行/信封预算。
+
+新任务在既有worktree新codex/agent-a2-2b-semantics-20261014分支实施，先源码和17筛选器相邻定向，root接受才P2完整冻结；root独立准备镜像验收，开发阶段不并行Gradle。当前只有计划与静态审查，没有b新测试通过；a旧615/5215记录不作本轮证据。下一步核新分支及任务SHA、审实现/需求断言与真实原件，必要时下发具体修正。生产默认无数据库工具，所有真服务/桌面/发布及A2后续能力仍未验。
