@@ -572,3 +572,12 @@ root已读新CatalogSemanticRuntimeTest：Responses/Chat各自流式/非流式�
 容量源码已见数量at/above及53 Context上限，继续补null注释、单边重复关系成员、confirmed未知基数、重复依赖/列引用、不同文本入口边界。仍在P1，未运行本片受验工程，root不以已写断言宣称通过。review-02封存当时8个未冻结源码/测试SHA，后续仍需重核最终字节。
 
 root独立实际镜像主探针已写16场景（尚未编译/运行），覆盖两provider字段选择、当前列归属、安装原子性/封存竞争、Context grant预算、两协议R11/R12和已接受历史撤权。新main环境C:独占UUID短路径DAB026~1与旧owned公共缓存samefile核验完成，未冻结工程输入。生成外层launcher首次假定def hashes前有空行导致ValueError/exit1，仅写出PS助手、未启动验证；preparation-failure-01.json明确为工具回复转录而非owned原始四流，随后按实际单换行修正。Python语法和PowerShell解析通过只说明助手语法，不是产品测试。一次rg把通配符放Windows路径参数产生123错误，改目录+-g后读取成功；旧原件未动。
+
+
+### C37.4 A2.2b 首候选前的取消与独立验收核对
+
+root继续独立核服务与新Contract/GuardRuntime/Lifecycle断言：FIELDS/metric共同保留发布前busy，授权撤销、剩余行预算、伪authority、元数据发送关闭及成功事实后配置变化均有明确回归。要求再补用户取消在beforePublication屏障的FIELDS/metric两入口：取消后不得迟到成功，物理owner结束才释放busy；撤权和deadline测试不能替代用户取消。若首轮已启动则保留冻结输入/原件，补测另开新候选，不中途改受验文件。
+
+root镜像助手增加实际RequestEvidence与loopback逐请求字节相等，以及R11四项缺失规则的精确集合断言；仍仅源码准备，未编译或运行。main准备助手加入全部新语义类/测试类存在性检查，尚未冻结输入。一次把worker新测试误在main路径读取、一次误猜RequestEvidence独立文件/旧环境文件不存在，均为只读定位失败，随后从ConversationData实际定义确认body API；未产生产品验证结果。
+
+当前main仍无b工程合并，首候选/新定向待开发原始报告后审核，未授权P2。生产默认无数据库工具，Conversation初始Context/UI接入、真实模型/数据库、人工桌面与发布继续未验。下一步收首定向原XML、实际输入与进程退出/四流，独立审查后才推进完整链。
