@@ -457,3 +457,11 @@ worker已停并交还Gradle与镜像使用权。root准备build/a21-main-8e311b6
 封存1349条原件，docs/agent/evidence/agent-a21-main-882ba00ff4c34b129838a37d44da2373.raw.zip为2854911bytes，SHA 1942403f1c30a0302fd7592a35db180af9c452b8beec452e6744528042634afa。main-archive-audit.json逐条ZIP同原件；源助手、失败/拒绝说明及独立审计同存。收尾仅文档/证据和保留原字节前缀的精确ignore追加，最终再核工程934输入未变及main干净。A2.1本地交付，A2整体、正式MCP/授权页面/列结构/查询预览尚未完成；真实模型/数据库/桌面/签名发布未验。worker与本轮验证停止，不推送/tag、不创建新线程或自动化。
 
 文档diff检查发现CURRENT历史为混合行尾，生成脚本统一写CRLF造成整页格式差异；从受验main原blob只替换当前段落与一处历史时态，保留其余原字节。修正记录current-representation-repair.json及生成前文件另存campaign，冻结1349归档不改写；工程/测试字节不变，diff检查随后通过。最终只提交本轮准确文档与证据。
+
+## C34 2026-10-14 接续 A2.2 结构上下文
+
+维护者再次要求继续。root实核main807a17549e5e35a90a4a94300be769824d680a80及排除禁区后的干净状态；现有sol线程空闲，仍在A2.1交付d07128f8，无在途构建。memory轻量检索无相关命中，不借用其他项目记忆。root读取A2父计划、A2.1源码/验收、A0契约/R12和两个provider元数据路径；并行下发同一线程只读设计审查，不增加线程或代理。
+
+现有columns/constraints会整批累积并读取表达式，PG迁移快照还含set_config，因此不能直接作为Agent结构接口。新建2026-10-14-agent-a2-2-structure-context.md及a2-2a-task，先做当前grant的opaque对象/列ID和有界结构描述，再分步处理语义上下文。root核Oracle/PG官方目录定义，记录PG17/18字段差别、复合成员按位置对应、可见列过滤和未知执行状态。设计明确元数据声明不等于业务关系已确认，单对象观察不冒称跨对象DDL一致。
+
+本阶段继续worker开发独占Gradle，root审查；当前只有计划和源码阅读，没有A2.2验证通过。下一步下发任务提交，在既有worktree新codex分支实现A2.2a和相邻定向，root接受后再完整冻结。全部禁区、合成输入、真实服务和对外操作边界保持；不重新询问已有开发授权。
