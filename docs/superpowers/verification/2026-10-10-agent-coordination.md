@@ -503,3 +503,15 @@ root已通知同一worker完成静态核对后冻结首个候选并立即运行�
 工程候选654c6003b86b867aacbf8762c9ceda16bac0d8c8首轮定向71ba59e878cf4d50877e399f2841d69e、owned691b0c2e8d524aafaf74c0e5dc1a0e5f实际退出0。root独立读取原XML并重数615/0/0/0，947输入、12工具、10进程/四流/自然Job结算均通过；21个Java变更的当前磁盘字节、受验输入与精确Git候选完全一致，没有行尾映射。新增100案例含预算16、精确字节5、服务63、SQL限定2、真实两协议循环14；计数不替代前述源码和具体断言审查。回执worker-654c-targeted-audit.json与worker-654c-source-audit.json保留在本轮root审查目录。
 
 root接受首片源码/定向，授权同一worker保持工程输入与工具冻结，在新UUID依次clean full、强制buildSrc、image、linked，首失败停。开发仍独占Gradle，root的镜像探针与main复验尚未运行；未合工程、未推送/tag。下一步审查全链当前XML/输入/原始进程及镜像，再接管独立探针和main集成。生产Agent仍默认空数据库工具；A2.2b、查询预览、MCP与授权UI、真实服务/人工桌面/发布均未完成。
+
+
+随后worker clean full45b516e6/a7be8a22自然结束。root独立重数5218 total、5215 passed、0失败/错误、3既定live跳过（Redis standalone、Oracle/PG Schema Diff），947输入/12工具/10进程四流及自然Job结算一致；worker-654c-full-audit.json保留。当前只接受该全量阶段，buildSrc/image/linked、root镜像及main新环境仍待完成；工程候选不变。
+
+
+## C35 A2.2a 开发验证与独立镜像接受
+
+worker工程654c6003保持947字节输入冻结。root已独立审计buildSrc02d8939b/283ae3d4为8/0/0/0、image ce746174/2091f17f为10进程、linked52692c0d/8eebc9b8为17进程；12工具、原始退出/四流和自然Job结算通过。完整P2归档1154条、2873481bytes，SHA8e3352b8af1e0897711493d53da759853b4eb007c04e25e9f249563adf9d14d3逐条与原件相同；首定向168条归档另保留。相关worker-654c-*-audit和worker-p2-archive-audit在本轮root目录。
+
+worker交还构建与镜像使用权后，root用自己的合成JDBC夹具对实际模块运行12场景，首次编译/运行全部通过。scope g11-p3-a22a-root-d1db23154eb94b8787878733afe8f6a8-structure/470ce7d8489645479c00e5f1ace67b9b，5实际进程exit0/自然Job为空，183镜像文件前后等于打包baseline，9份模块许可同当前锁定JAR。两provider精确字段/有序键、整组遮蔽、非法ID零资源、整批失败不安装、同名替换撤权、响应预算、跨工具发布占位/撤权和失败关闭显式清理均通过，worker-image-structure-audit.json绑定实际stdout和源助手。未注入产品镜像，不访问真实服务。
+
+root接受开发侧源码、原件与镜像，等待仅文档/证据交付提交封存后本地合main。main新campaign已准备但尚未冻结/启动；main复验仍未完成，A2.2a此刻不宣称最终交付。b未下发，正式MCP/UI/查询预览与真实模型/数据库/桌面/发布继续单列未验。
