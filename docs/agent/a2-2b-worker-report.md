@@ -78,6 +78,8 @@ P2完整归档 [agent-a22b-9d882aa036d84bcf9ca139ff7420e1c6-p2.raw.zip](evidence
 
 完整归档含首失败、成功定向、四个P2阶段全部spec/proof、六轮input-before/after、原始XML、12工具source/frozen、67份实际进程的PID/创建时刻/退出与四流、自然Job空结算，以及P1归档/manifest副本。collector独立重数XML、逐轮核958输入before/after相同，五个成功阶段的958输入完全同已接受定向，所有12工具/四流和14Java磁盘/受验快照/提交blob三方SHA均核；压缩后逐项解出核SHA。原件和P1压缩包保留，未覆盖或清理。
 
+交接提交后的额外字节核对确认：两个ZIP与Git提交逐字节同SHA；两个文本manifest原件为CRLF，Git按现有配置规范化为LF。上文manifest哈希指磁盘/归档原件，Git blob的P1哈希为 `5d02d2c6161cf88a61989a7e0bc3c3a05df8d279e7b2ae787d9df9d22dca098b`，P2为 `3a37924d1a5b604f17f8e685eb603d3d9986c38e0b4a78c8026c7e078f28bda6`。已核差异仅CRLF→LF，解析后的JSON完全相同；未改原件或仓库换行设置。额外四文件逐字节断言因该文本规范化失败的工具返回也保留在聊天中，不作为任何owned验证阶段失败。
+
 正式镜像：`C:/Users/hetia/AppData/Local/Temp/a22b-60349b423a724e7691e110cf24329189/datacube-g11-f1a638fb8f764998925355cd9a403f3f/build/main/jpackage/DataCube`。image source scope绝对路径为 `C:/Users/hetia/.codex/worktrees/aed5/朝花夕拾/docs/superpowers/verification/evidence/g11-p3-a22b-45466df2d10d46a9ad0dedf153e8a42f-image/ccb6786efd024a8ba3aea29dc3772f77/scope.json`。image inventory与linked前后身份核验均在原件归档中。
 
 ## 交还边界
