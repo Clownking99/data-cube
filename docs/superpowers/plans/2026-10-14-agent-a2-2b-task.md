@@ -71,3 +71,10 @@
 复用 a 的17个相邻筛选器并确保所有新增测试类实际被涵盖。先实现和新定向，随后停止在 root 审查点；root 接受后再冻结新UUID运行 clean full、强制 buildSrc、jpackageImage、linked。失败原件保留，跳过不计通过，旧615/5215等结果只作历史基线。报告列 Requirement | 具体测试名/原始证据，绑定命令、退出、当前XML、输入/工具哈希和实际进程结算。root 接管后独立实际镜像探针、本地合 main、新隔离完整复验和交接。
 
 全程沿用父计划禁区：`.testagent`禁读改枚举、`.g10-verify-blobs.ps1`禁碰；不读原有配置/profile/凭据/SQL历史/业务文件。只用合成对象/口径/模型/假key、mock JDBC、数字loopback和独占UUID临时资源。不访问真服务，不push/fetch/tag/PR/发布/安装更新/全局设置/外部联系。开发阶段 worker 独占 Gradle，不能合main。人工桌面、真实模型/数据库/签名发布继续未验。
+
+
+## 启动审查补正
+
+- FIELDS 外层 Source.observedAt 使用本次所请求选集结构的实际观察时间（与a一致可取最大值），行内保留各自原时间；语义字典时间不能冒充结构观察。metric返回时保留记录/依赖的实际时间，缺定义才以快照时间说明缺失观察。分别测试不同固定时间，不能只验证非空。
+- Context 的 grant 发送字节门禁明确为整份 Context 数组的规范 JSON UTF-8，含每项完整 source+fact 封装，不能超过 grant.maxResponseBytes。运行器继续按实际协议请求整体/profile预算复核。maxRows/maxRowBytes仍是工具结果行口径，不混用为Context条数；本片53项上限和协议64项不变。小grant、独立计量 at/above、转义/Unicode和零HTTP分别核验。
+- 当前 Conversation.send 仍构造空初始 Context；b通过grant.input接单次运行证明真实语义wire。旧Conversation失效用工具成功事实进入接受历史再撤权验证，不顺手扩展会话/UI接口，不宣称页面已接入语义上下文。

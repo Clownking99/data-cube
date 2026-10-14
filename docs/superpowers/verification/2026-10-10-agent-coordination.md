@@ -556,3 +556,10 @@ root已读取A0契约/R11/R12、父路线及当前CatalogGrant/HostTools/Source/
 root审查目录build/agent-a22b-root-e93ace09f3644f229b18f65be3d9b5a8保存基线、独立acceptance-design及合成RootSemanticFacts。复用旧root JDBC/假key保护/loopback辅助源码的派生哈希单列；主探针待API冻结，当前未编译/执行。准备新main campaign build/a22b-main-c78cd4075c894680805574b38ddda603仅含阶段生成与顺序启动助手、17筛选器；尚未冻结输入或启动验证，不计通过。
 
 独立场景安排包括两provider缓存边界、未选对象不外泄、复合关系顺序、R11/R12撤权后新grant缺项、旧Input和会话失效、实际两协议请求内容/证据及预算零HTTP。真实模型理解、DB方言/DDL与权限即时监测、人工桌面、MCP与报表导出继续未验。root只读准备时两次使用省略com/datacube的旧helper路径未找到，随后精确rg定位；没有运行失败验证或改动旧原件。
+
+
+### C37.2 A2.2b 初版源码审查
+
+root已直接读CatalogSemantics/BoundSemantics及服务/HostTools接入，review-01保留最初两个未冻结语义源码SHA；尚无测试证据。已指出record label同名accessor的潜在编译遮蔽，建议显式限定；语义引用已见真实列ID/observation绑定、有效状态/提交状态区分、复合成员/别名冲突和总预算校验。
+
+服务审查要求字段Source不能使用业务字典时间冒充结构观察，并明确初始Context完整source+fact数组也须在grant.maxResponseBytes内，运行器再核实际请求预算；工具行口径不套在Context计数。两项具体修正和固定时间/精确字节/零HTTP回归已下发并附到任务。另明确Conversation初始Context接入仍留A2.4，b通过单次Input及工具历史撤权分别验证。下一步读实际修正和完整测试断言；P1尚未冻结，不作接受结论。
