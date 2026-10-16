@@ -650,3 +650,13 @@ root已读PreviewPlans/PreviewType/BoundPreviewPlans、批准封存差异与Prev
 worker目前已补结构SPI/两方言投影/缓存的datetime_precision及旧构造兼容、连续公历Calendar、整数先bitLength限制，并将首版字符支持限定VARCHAR类、拒绝CHAR/NCHAR。root已读对应草稿差异，仍需具体at/above/变更与相邻回归测试确认。另审查PG形态预检只核heap表而未排除表达式/部分索引及自定义索引AM/opclass，已要求固定存在性查询补拒绝，不能读取表达式源码。公开官方文档支持上述判定，真实DB行为未验。
 
 下一步审查最终固定预检SQL、资源owner/结果发布代码及新定向断言；P1b仍开发中，root未运行Gradle或镜像，P2/main集成未开始。所有失败/未验真实记录，安全和本地边界不变。
+
+## C45 A2.3 执行草稿与 Reader 归属审查
+
+root 已核 worker P1a 提交 f88d1fbe，逐段阅读当前 PreviewJdbcReader、PreviewPreflight、PreviewResults、HostTools publication、AgentRuntime 和服务接入草稿。形态/引用列用同一固定有界预检，实际 READ ONLY setup 在前；完整结果 envelope 预留、runtime 接受/丢弃及失败撤回方向已具现，尚未接受测试结论。
+
+发现 TEXT 分支 getCharacterStream 返回与 owner.own 之间先执行 owner.check 的取消窗口：getter 刚返回后取消可使 Reader 未登记。已向同一 worker 下发先登记、再在 try/finally 中检查与关闭的修正，并要求确定性取消和 close 阻塞/失败证据。rollback、ResultSet、Statement、Reader、Connection 及取消 helper 的实际收尾与显式重试仍是 P1b 验收重点，不能以逻辑取消代替物理结算。
+
+root 在独占 build/agent-a23-root-b354c562bbd64fefbc7015551e9154ef 准备了 26 场景实际镜像探针草稿：两方言精确类型/批准、两协议 stream/nonstream 的 preview→status→final、实际 wire/RequestEvidence、旧 run 句柄拒绝、预检形态/精度变化、profile/envelope 准入、rollback 重试和 Reader getter 返回边界取消。夹具只接合成 JDBC 与数字 loopback，包含未预期 JDBC 调用的独立失败记录；尚未编译或执行，不能作为通过证据。旧探针/原件未改。
+
+main 当前只有任务与审查文档改动；开发线程继续独占 Gradle，完整新定向后暂停给 root 审查。P2 冻结链、镜像验收及 main 新复验均待后续，不扩大范围或访问真实服务。
