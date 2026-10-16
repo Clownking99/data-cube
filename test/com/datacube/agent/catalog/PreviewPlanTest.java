@@ -16,7 +16,7 @@ class PreviewPlanTest {
     @ParameterizedTest @EnumSource(value=DbType.class,names={"ORACLE","POSTGRESQL"})
     void approvedConcreteBindingsAreOnlyInHostReviewAndSqlUsesFiniteProviderSyntax(DbType db) {
         var f=jdbc(db);try(var service=new AgentCatalogService(f.manager)) {
-            var p=prepare(service);int opens=f.opens.get(),executes=f.executes.get();p.grant().installPreviewPlans(snapshot(plan(p,"rows")));
+            var p=prepare(service);var textColumn=field(p.description().rows().getFirst(),"columns").at(1);for(String key:List.of("precision","scale","precision_radix","datetime_precision"))assertTrue(field(textColumn,key).isNull(),"Nullable metadata must not become synthetic zero: "+key);int opens=f.opens.get(),executes=f.executes.get();p.grant().installPreviewPlans(snapshot(plan(p,"rows")));
             var review=p.grant().reviewPreviewPlans();var entry=field(review,"plans").at(0);var description=field(entry,"description");String sql=field(description,"sql").string();
             assertEquals(db==DbType.POSTGRESQL?"SELECT \"amount\", \"note\" FROM \"s\".\"object0\" WHERE \"amount\" OPERATOR(pg_catalog.=) ?::pg_catalog.numeric ORDER BY \"amount\" ASC LIMIT 4":"SELECT \"amount\", \"note\" FROM \"s\".\"object0\" WHERE \"amount\" = ? ORDER BY \"amount\" ASC FETCH FIRST 4 ROWS ONLY",sql);
             assertEquals("1.25",field(field(description,"bindings").at(0),"value").string());assertTrue(field(entry,"fingerprint").string().matches("[0-9a-f]{64}"));
