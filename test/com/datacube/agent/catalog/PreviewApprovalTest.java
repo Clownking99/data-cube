@@ -14,6 +14,15 @@ import static com.datacube.service.PreviewTestFixtures.*;
 import static org.junit.jupiter.api.Assertions.*;
 
 class PreviewApprovalTest {
+    @ParameterizedTest @ValueSource(strings={"read-denied","send-denied"})
+    void previewReadAndSendPermissionsHaveSeparateEnforcementBeforeBusinessResources(String denied)throws Exception {
+        var f=jdbc(DbType.POSTGRESQL);try(var service=new AgentCatalogService(f.manager)) {
+            var p=prepare(service,true,new AgentCatalogService.Permissions(true,true,!denied.equals("read-denied"),!denied.equals("send-denied")));int opens=f.opens.get();
+            if(denied.equals("read-denied"))failure(AgentCatalogService.Code.AUTHORIZATION,()->p.grant().installPreviewPlans(snapshot(plan(p,"p"))));
+            else {p.grant().installPreviewPlans(snapshot(plan(p,"p")));assertNotNull(p.grant().reviewPreviewPlans());var probe=new com.datacube.agent.runtime.PreviewToolProbe(service,p.grant());assertEquals(com.datacube.agent.runtime.RuntimeFailure.Code.AUTHORIZATION,assertThrows(com.datacube.agent.runtime.RuntimeFailure.class,()->probe.preview("p")).code());}
+            assertEquals(opens,f.opens.get());
+        }
+    }
     @Test void oldMetadataPermissionsDoNotAuthorizePreviewAndFailedBatchLeavesNoApproval() {
         assertFalse(new AgentCatalogService.Permissions(true,true).readPreview());assertFalse(new AgentCatalogService.Permissions(true,true).sendPreview());
         var f=jdbc(DbType.POSTGRESQL);try(var service=new AgentCatalogService(f.manager)) {

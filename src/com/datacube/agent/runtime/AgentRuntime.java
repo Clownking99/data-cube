@@ -159,6 +159,7 @@ public final class AgentRuntime implements AutoCloseable {
         final ArrayDeque<RoundEvent> events=new ArrayDeque<>();final ArrayList<ToolFact> facts=new ArrayList<>();final ArrayList<Usage> usages=new ArrayList<>();final ArrayList<ModelRound> models=new ArrayList<>();
         final ArrayList<RequestEvidence> requests=new ArrayList<>();final Conversation conversation;final int acceptedItems;History initialHistory,candidateHistory;int evidenceBytes,eventBytes;int currentEvidenceIndex=-1;
         final Set<String> seenCalls=new HashSet<>(),issuedHandles=new HashSet<>();
+        final ArrayList<HostTools.Invocation> publications=new ArrayList<>();
         final FutureTask<Void> work;volatile boolean taskEnded;volatile JdkModelTransport transport;
         volatile AutoCloseable registration;volatile ScheduledFuture<?> ticker;
         State state=State.REQUESTING;State terminal;Settlement settlement=Settlement.PENDING;RuntimeFailure.Code failure;
@@ -169,9 +170,11 @@ public final class AgentRuntime implements AutoCloseable {
             if(markStopped(code,cancelled))work.cancel(true);
         }
         boolean markStopped(RuntimeFailure.Code code,boolean cancelled){
+            List<HostTools.Invocation> abandoned;
             synchronized(this){if(terminal!=null)return false;failure=code;terminal=cancelled?State.CANCELLED:State.FAILED;state=State.CANCELLING;settleDeadline=System.nanoTime()+settleNanos;candidateHistory=null;
                 if(currentEvidenceIndex>=0)requests.set(currentEvidenceIndex,requests.get(currentEvidenceIndex).failed(code));
-                for(int i=0;i<facts.size();i++){var fact=facts.get(i);if(fact.state()==ToolState.RUNNING)facts.set(i,new ToolFact(fact.callId(),fact.tool(),ToolState.OUTCOME_UNKNOWN,Optional.empty()));}notifyAll();return true;}
+                for(int i=0;i<facts.size();i++){var fact=facts.get(i);if(fact.state()==ToolState.RUNNING)facts.set(i,new ToolFact(fact.callId(),fact.tool(),ToolState.OUTCOME_UNKNOWN,Optional.empty()));}abandoned=List.copyOf(publications);notifyAll();}
+            abandoned.forEach(HostTools.Invocation::rejectPublication);return true;
         }
         public void check(){
             synchronized(this){if(terminal!=null)throw new RuntimeFailure(failure==null?CANCELLED:failure);if(System.nanoTime()>=deadline)throw new RuntimeFailure(TIMEOUT);}
@@ -273,7 +276,8 @@ public final class AgentRuntime implements AutoCloseable {
                         check();var call=calls.get(i);var contract=contracts.get(i);int factIndex;
                         synchronized(this){if(terminal!=null)throw new RuntimeFailure(CANCELLED);this.calls++;state=State.TOOL_RUNNING;factIndex=facts.size();facts.add(new ToolFact(call.callId(),call.name(),ToolState.RUNNING,Optional.empty()));}
                         var invocation=new HostTools.Invocation(id,snapshot.revision(),input.binding(),call,lease,this::check,this::stopped,
-                                input.scopeAuthority(),budget.maxRows()-rows,budget.maxRowBytes()-rowBytes);
+                                input.scopeAuthority(),budget.maxRows()-rows,budget.maxRowBytes()-rowBytes,budget.maxResponseBytes(),Math.toIntExact(Math.max(0,budget.maxHistoryBytes()-retainedFacts)));
+                        synchronized(this){if(terminal!=null)throw new RuntimeFailure(CANCELLED);publications.add(invocation);}
                         ToolOutput output;
                         try{output=tools.execute(contract,invocation,lease);if(output==null)throw new RuntimeFailure(TOOL_ERROR);}
                         catch(Throwable failed){synchronized(this){facts.set(factIndex,new ToolFact(call.callId(),call.name(),stopped()?ToolState.OUTCOME_UNKNOWN:ToolState.ERROR,Optional.empty()));}if(failed instanceof RuntimeFailure safe)throw safe;throw new RuntimeFailure(TOOL_ERROR);}
@@ -283,6 +287,7 @@ public final class AgentRuntime implements AutoCloseable {
                         catch(RuntimeException invalid){synchronized(this){facts.set(factIndex,new ToolFact(call.callId(),call.name(),ToolState.ERROR,Optional.empty()));}throw invalid;}
                         if(prepared.envelopeBytes()>budget.maxHistoryBytes()-retainedFacts){synchronized(this){facts.set(factIndex,new ToolFact(call.callId(),call.name(),ToolState.ERROR,Optional.empty()));}throw new RuntimeFailure(HISTORY_LIMIT);}
                         if(conversation!=null)conversation.retainContent(prepared.envelopeBytes());
+                        invocation.acceptPublication();
                         synchronized(this){facts.set(factIndex,new ToolFact(call.callId(),call.name(),switch(output.status()){case SUCCESS->ToolState.SUCCESS;case ERROR->ToolState.ERROR;case NEEDS_CLARIFICATION->ToolState.NEEDS_CLARIFICATION;},Optional.of(output)));
                             rows+=output.rows().size();rowBytes+=prepared.rowBytes();retainedFacts+=prepared.envelopeBytes();}
                         check();
@@ -300,6 +305,8 @@ public final class AgentRuntime implements AutoCloseable {
             catch(Error failed){stop(TOOL_ERROR,false);}
             finally{
                 Thread.interrupted();synchronized(this){if(terminal==null){failure=TOOL_ERROR;terminal=State.FAILED;}if(settleDeadline==0)settleDeadline=System.nanoTime()+settleNanos;}
+                List<HostTools.Invocation> retained;synchronized(this){retained=List.copyOf(publications);}
+                if(terminal!=State.COMPLETED)retained.forEach(HostTools.Invocation::rejectPublication);else retained.forEach(HostTools.Invocation::discardUnaccepted);
                 var http=transport;if(http!=null)http.settle(settleDeadline);Thread.interrupted();
                 var listener=registration;if(listener!=null)try{listener.close();}catch(Exception ignored){ }
                 synchronized(this){for(int i=0;i<facts.size();i++){var fact=facts.get(i);if(fact.state()==ToolState.RUNNING)facts.set(i,new ToolFact(fact.callId(),fact.tool(),ToolState.OUTCOME_UNKNOWN,Optional.empty()));}}

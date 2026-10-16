@@ -13,19 +13,29 @@ import static com.datacube.agent.runtime.RuntimeFailure.Code.*;
 /** Explicit host implementations only. Fixed contracts are not a general JSON Schema engine. */
 public final class HostTools {
     @FunctionalInterface public interface Tool { ToolOutput execute(Invocation invocation) throws Exception; }
+    /** Trusted nonblocking host publication. Neither method may do JDBC, wait, or call user code. */
+    public interface Publication { void accept();void discard(); }
     public static final class Invocation {
         private final UUID runId; private final long revision; private final Binding binding;
         private final ToolCall call; private final Object lease; private final Runnable check;
         private final BooleanSupplier cancelled;
         private final ScopeAuthority authority;
         private final int remainingRows,remainingRowBytes;
+        private final int maxEnvelopeBytes,remainingHistoryBytes;
+        private final java.util.concurrent.atomic.AtomicReference<Publication> publication=new java.util.concurrent.atomic.AtomicReference<>();
+        private final java.util.concurrent.atomic.AtomicBoolean rejected=new java.util.concurrent.atomic.AtomicBoolean(),accepted=new java.util.concurrent.atomic.AtomicBoolean();
         Invocation(UUID id,long revision,Binding binding,ToolCall call,Object lease,Runnable check,BooleanSupplier cancelled) {
             this(id,revision,binding,call,lease,check,cancelled,null,200,1048576);
         }
         Invocation(UUID id,long revision,Binding binding,ToolCall call,Object lease,Runnable check,BooleanSupplier cancelled,
                    ScopeAuthority authority,int remainingRows,int remainingRowBytes) {
+            this(id,revision,binding,call,lease,check,cancelled,authority,remainingRows,remainingRowBytes,1048576,1048576);
+        }
+        Invocation(UUID id,long revision,Binding binding,ToolCall call,Object lease,Runnable check,BooleanSupplier cancelled,
+                   ScopeAuthority authority,int remainingRows,int remainingRowBytes,int maxEnvelopeBytes,int remainingHistoryBytes) {
             runId=id;this.revision=revision;this.binding=binding;this.call=call;this.lease=lease;this.check=check;this.cancelled=cancelled;
             this.authority=authority;this.remainingRows=remainingRows;this.remainingRowBytes=remainingRowBytes;
+            this.maxEnvelopeBytes=maxEnvelopeBytes;this.remainingHistoryBytes=remainingHistoryBytes;
         }
         public UUID runId() { return runId; }
         public long configurationRevision() { return revision; }
@@ -39,6 +49,23 @@ public final class HostTools {
         }
         public int remainingRows() { return remainingRows; }
         public int remainingRowBytes() { return remainingRowBytes; }
+        public int maxEnvelopeBytes(){return maxEnvelopeBytes;}
+        public int remainingHistoryBytes(){return remainingHistoryBytes;}
+        public void stagePublication(Publication candidate) {
+            Objects.requireNonNull(candidate);
+            if(!publication.compareAndSet(null,candidate)){candidate.discard();throw new RuntimeFailure(SOURCE);}
+            try{checkCurrent();if(rejected.get())throw new RuntimeFailure(CANCELLED);}
+            catch(RuntimeException invalid){rejectPublication();throw invalid;}
+        }
+        void acceptPublication() {
+            var candidate=publication.get();if(candidate==null)return;
+            try{checkCurrent();if(rejected.get())throw new RuntimeFailure(CANCELLED);candidate.accept();accepted.set(true);checkCurrent();if(rejected.get())throw new RuntimeFailure(CANCELLED);}
+            catch(RuntimeException invalid){rejectPublication();throw invalid;}
+        }
+        void rejectPublication(){rejected.set(true);var candidate=publication.get();if(candidate!=null)candidate.discard();}
+        /** Host execute failures discard their reservation before returning to the runtime. */
+        public void rejectHostPublication(){rejectPublication();}
+        void discardUnaccepted(){if(!accepted.get())rejectPublication();}
         boolean belongs(Object expected) { return lease==expected; }
         @Override public String toString() { return "AgentToolInvocation[host-lease]"; }
     }
@@ -136,13 +163,18 @@ public final class HostTools {
             bytes+=length;if(bytes>budget.maxResponseBytes())throw new RuntimeFailure(ENVELOPE_LIMIT);
         }
         if(!output.resultHandles().isEmpty() && tool!=SyntheticTool.PREVIEW_QUERY && tool!=SyntheticTool.GET_JOB_STATUS)throw new RuntimeFailure(SOURCE);
-        var fact=new LinkedHashMap<String,Value>();fact.put("status",StrictJson.text(output.status().name()));fact.put("complete",StrictJson.parse((output.source().completeness()==Completeness.COMPLETE?"true":"false").getBytes(StandardCharsets.UTF_8),8));fact.put("payload",output.payload());fact.put("rows",StrictJson.array(output.rows()));fact.put("handles",StrictJson.array(output.resultHandles().stream().sorted().map(StrictJson::text).toList()));
-        var value=StrictJson.object(fact);var source=output.source();var provenance=new LinkedHashMap<String,Value>();
+        var value=fact(output);int envelopeBytes;try{envelopeBytes=outputEnvelope(output).utf8(budget.maxResponseBytes()).length;}catch(RuntimeException invalid){throw new RuntimeFailure(ENVELOPE_LIMIT);}
+        return new Prepared(value,rowBytes,envelopeBytes);
+    }
+    private static Value fact(ToolOutput output) {
+        var fact=new LinkedHashMap<String,Value>();fact.put("status",StrictJson.text(output.status().name()));fact.put("complete",StrictJson.parse((output.source().completeness()==Completeness.COMPLETE?"true":"false").getBytes(StandardCharsets.UTF_8),8));fact.put("payload",output.payload());fact.put("rows",StrictJson.array(output.rows()));fact.put("handles",StrictJson.array(output.resultHandles().stream().sorted().map(StrictJson::text).toList()));return StrictJson.object(fact);
+    }
+    /** Canonical complete provenance envelope, also used for host result-retention accounting. */
+    public static Value outputEnvelope(ToolOutput output) {
+        var source=output.source();var provenance=new LinkedHashMap<String,Value>();
         provenance.put("scope",StrictJson.text(source.scope()));provenance.put("revision",StrictJson.text(source.revision()));provenance.put("observedAt",StrictJson.text(source.observedAt().toString()));
         provenance.put("sensitivity",StrictJson.text(source.sensitivity().name()));provenance.put("completeness",StrictJson.text(source.completeness().name()));
-        var envelope=new LinkedHashMap<String,Value>();envelope.put("source",StrictJson.object(provenance));envelope.put("fact",value);
-        int envelopeBytes;try{envelopeBytes=StrictJson.object(envelope).utf8(budget.maxResponseBytes()).length;}catch(RuntimeException invalid){throw new RuntimeFailure(ENVELOPE_LIMIT);}
-        return new Prepared(value,rowBytes,envelopeBytes);
+        var envelope=new LinkedHashMap<String,Value>();envelope.put("source",StrictJson.object(provenance));envelope.put("fact",fact(output));return StrictJson.object(envelope);
     }
     @Override public String toString() { return "AgentHostTools[explicit]"; }
 }

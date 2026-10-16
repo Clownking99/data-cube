@@ -27,6 +27,7 @@ public final class CatalogJdbcFixture {
     public volatile IntFunction<String> name=i->"object"+i;
     public volatile java.util.function.IntToLongFunction nativeId=i->Integer.toUnsignedLong(name.apply(i).hashCode())+1;
     public volatile java.util.function.Function<String,List<Map<String,Object>>> structure=ignored->List.of();
+    public volatile java.util.function.Function<Connection,Connection> connectionAdapter=java.util.function.Function.identity();
     public volatile String boundObject;
     public final List<String> preparedSql=new CopyOnWriteArrayList<>();
     public volatile String failure="";
@@ -46,7 +47,7 @@ public final class CatalogJdbcFixture {
         ConnectionFactory factory=new ConnectionFactory() {
             public void ensureDriverLoaded() { throw new AssertionError("No driver load"); }
             public Connection open(ConnConfig config)throws SQLException {
-                opens.incrementAndGet();beforeOpen.run();fail("open");var owner=new Owner();owners.add(owner);return owner.connection;
+                opens.incrementAndGet();beforeOpen.run();fail("open");var owner=new Owner();owners.add(owner);return connectionAdapter.apply(owner.connection);
             }
             public String test(ConnConfig config) { throw new AssertionError("No real connection probe"); }
         };

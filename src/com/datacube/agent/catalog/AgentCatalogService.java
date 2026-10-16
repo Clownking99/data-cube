@@ -112,6 +112,7 @@ public final class AgentCatalogService implements AutoCloseable {
         private final AtomicReference<Snapshot> snapshot=new AtomicReference<>();
         private final AtomicReference<Structures> structures=new AtomicReference<>(EMPTY_STRUCTURES);
         private final AtomicReference<Preparation> semantics=new AtomicReference<>(DRAFT);
+        private final PreviewResults previewResults=new PreviewResults(()->!closed&&!revoked.get()&&activeGrant.get()==this);
         private final AutoCloseable subscription;
         private CatalogGrant(ConnectionManager.AgentReadTarget target,String schema,Permissions permissions,Limits budget) {
             this.target=target;this.schema=schema;this.permissions=permissions;this.budget=budget;
@@ -142,7 +143,11 @@ public final class AgentCatalogService implements AutoCloseable {
         /** Trusted host only; concrete bindings are immutable approvals, never model arguments. */
         public void installPreviewPlans(PreviewPlans.Snapshot snapshot){AgentCatalogService.this.installPreviews(this,snapshot);}
         /** Explicit host review of sensitive approvals. Never automatically sent as metadata. */
-        public StrictJson.Value reviewPreviewPlans(){check();if(!permissions.readPreview())throw fail(Code.AUTHORIZATION);var plans=semantics.get().preview();if(plans==null)throw fail(Code.AUTHORIZATION);return plans.envelope;}
+        public StrictJson.Value reviewPreviewPlans(){check();if(!permissions.readPreview())throw fail(Code.AUTHORIZATION);var plans=semantics.get().preview();if(plans==null)throw fail(Code.AUTHORIZATION);check();return plans.envelope;}
+        public int retainedPreviewResults(){return previewResults.accepted();}
+        public int reservedPreviewResults(){return previewResults.retained();}
+        public int retainedPreviewBytes(){return previewResults.bytes();}
+        private void previewAllowed(){allowed();if(!permissions.readPreview()||!permissions.sendPreview())throw fail(Code.AUTHORIZATION);}
         public ToolOutput searchFields(String query,List<String> objectIds,int limit){return fields(this,query,objectIds,limit,()->{},()->false,budget.maxRows(),budget.maxRowBytes());}
         public ToolOutput metric(String key){return metricDefinition(this,key,()->{},()->false,budget.maxRows(),budget.maxRowBytes());}
         private void check() { if(!current())throw fail(Code.CHANGED); }
@@ -162,7 +167,7 @@ public final class AgentCatalogService implements AutoCloseable {
             return AgentCatalogService.this.describe(this,objectIds,()->{},()->false,budget.maxRows(),budget.maxRowBytes());
         }
         private void invalidateIntent() {
-            revoked.set(true);authority.close();snapshot.set(REVOKED);structures.set(REVOKED_STRUCTURES);semantics.set(REVOKED_SEMANTICS);activeGrant.compareAndSet(this,null);
+            revoked.set(true);authority.close();snapshot.set(REVOKED);structures.set(REVOKED_STRUCTURES);semantics.set(REVOKED_SEMANTICS);previewResults.revoke();activeGrant.compareAndSet(this,null);
             Job job=activeJob.get();if(job!=null&&job.grant==this)job.requestCancel();
         }
         @Override public void close() {
@@ -198,7 +203,14 @@ public final class AgentCatalogService implements AutoCloseable {
         if(semantics!=null)tools.put(SyntheticTool.GET_METRIC_DEFINITION,invocation->{
             invocation.requireAuthority(grant.authority);grant.allowed();if(!invocation.binding().equals(grant.binding))throw fail(Code.AUTHORIZATION);
             return metricDefinition(grant,invocation.call().arguments().field("metric").orElseThrow().string(),invocation::checkCurrent,invocation::cancelled,invocation.remainingRows(),invocation.remainingRowBytes());
-        });return new HostTools(tools,Set.of());
+        });
+        var previews=grant.semantics.get().preview();
+        if(previews!=null&&!previews.plans.isEmpty()&&grant.permissions.readPreview()&&grant.permissions.sendPreview()) {
+            tools.put(SyntheticTool.PREVIEW_QUERY,invocation->preview(grant,invocation));
+            tools.put(SyntheticTool.GET_JOB_STATUS,invocation->previewStatus(grant,invocation));
+            return new HostTools(tools,previews.plans.keySet());
+        }
+        return new HostTools(tools,Set.of());
     }
     private BoundSemantics seal(CatalogGrant grant) {
         synchronized(admission) {
@@ -225,6 +237,50 @@ public final class AgentCatalogService implements AutoCloseable {
         var candidate=BoundPreviewPlans.bind(snapshot,grant.target.type(),state.snapshot(),nativeIds);beforePreviewInstall.run();
         synchronized(admission){grant.allowed();if(!grant.permissions.readPreview())throw fail(Code.AUTHORIZATION);if(activeJob.get()!=null)throw fail(Code.BUSY);
             if(grant.structures.get()!=structures||grant.snapshot.get()!=names||!grant.semantics.compareAndSet(state,new Preparation(state.snapshot(),candidate,true,false)))throw fail(Code.CHANGED);grant.check();}
+    }
+    private ToolOutput preview(CatalogGrant grant,HostTools.Invocation invocation) {
+        invocation.requireAuthority(grant.authority);grant.previewAllowed();if(!invocation.binding().equals(grant.binding))throw fail(Code.AUTHORIZATION);
+        var preparation=grant.semantics.get();var plans=preparation.preview();String id=invocation.call().arguments().field("query_id").orElseThrow().string();var plan=plans==null?null:plans.plans.get(id);grant.check();if(plan==null)throw fail(Code.AUTHORIZATION);
+        int cap=Math.min(plan.plan().maxRows(),Math.min(grant.budget.maxRows(),invocation.remainingRows()));int rowBytes=Math.min(grant.budget.maxRowBytes(),invocation.remainingRowBytes());
+        int envelope=Math.min(grant.budget.maxResponseBytes(),Math.min(invocation.maxEnvelopeBytes(),invocation.remainingHistoryBytes()));if(cap<1||rowBytes<2||envelope<1)throw fail(Code.RESULT_LIMIT);
+        var job=new Job(grant,invocation::checkCurrent,invocation::cancelled);PreviewResults.Reservation reservation;
+        synchronized(admission){grant.previewAllowed();if(!activeJob.compareAndSet(null,job))throw fail(Code.BUSY);}
+        boolean handed=false;
+        try {
+            reservation=grant.previewResults.reserve(invocation.runId(),invocation.configurationRevision(),plan.fingerprint(),envelope);invocation.stagePublication(reservation);
+            // Before JDBC, refuse even an empty complete provenance envelope that cannot fit.
+            var header=previewOutput(grant,preparation,plan,reservation.handle,List.of(),false,"ENVELOPE_BYTES",Instant.parse("2000-01-01T00:00:00.000000001Z"));
+            try{HostTools.outputEnvelope(header).utf8(reservation.envelopeCap);}catch(RuntimeException limited){throw fail(Code.RESULT_LIMIT);}
+            var observed=new AtomicReference<Instant>();ToolOutput output;
+            try {
+                job.check();job.start();job.check();
+                output=PreviewJdbcReader.execute(job,grant.target,plan,cap,rowBytes,reservation.envelopeCap,(rows,complete,reason)->{
+                    observed.compareAndSet(null,Objects.requireNonNull(observationClock.get()));return previewOutput(grant,preparation,plan,reservation.handle,rows,complete,reason,observed.get());
+                },grant::invalidateIntent);
+            }catch(Failure|RuntimeFailure safe){throw safe;}
+            catch(SQLException|RuntimeException invalid){throw fail(job.failureCode());}
+            finally{try{job.closePreviewResources();}catch(SQLException failed){throw fail(job.failureCode());}finally{job.finish();}}
+            beforePublication.run();job.check();grant.previewAllowed();reservation.stage(output);job.check();handed=true;return output;
+        }finally{if(!handed)invocation.rejectHostPublication();job.releaseSlot();}
+    }
+    private ToolOutput previewOutput(CatalogGrant grant,Preparation preparation,BoundPreviewPlans.Approved plan,String handle,List<StrictJson.Value> rows,boolean complete,String reason,Instant observed) {
+        var columns=plan.projection().stream().map(column->AgentStructureSnapshot.json("column_id",column.id(),"name",column.name(),"type",BoundSemantics.field(column.observed(),"type"),"value_kind",column.type().kind().name())).toList();
+        var payload=AgentStructureSnapshot.json("query_id",plan.plan().queryId(),"result_ref",handle,"plan_fingerprint",plan.fingerprint(),"purpose",plan.plan().purpose().name(),
+                "object_id",plan.plan().objectId(),"structure_observation_id",plan.observationId(),"semantic_snapshot_identity",preparation.snapshot().identity,
+                "plan_source",BoundSemantics.source(preparation.preview().provenance),"query_observed_at",observed.toString(),"observation_boundary","SINGLE_QUERY_IN_READ_ONLY_TRANSACTION",
+                "columns",StrictJson.array(columns),"retained_rows",rows.size(),"total_rows",complete?rows.size():null,"complete",complete,"truncated",!complete,"truncated_reason",reason);
+        return new ToolOutput(new Source(grant.binding.scope(),grant.binding.revision(),observed,Sensitivity.PREVIEW,complete?Completeness.COMPLETE:Completeness.TRUNCATED),FactStatus.SUCCESS,payload,rows,Set.of(handle));
+    }
+    private ToolOutput previewStatus(CatalogGrant grant,HostTools.Invocation invocation) {
+        invocation.requireAuthority(grant.authority);grant.previewAllowed();if(!invocation.binding().equals(grant.binding))throw fail(Code.AUTHORIZATION);
+        String handle=invocation.call().arguments().field("job_id").orElseThrow().string();
+        return memory(grant,invocation::checkCurrent,invocation::cancelled,job->{
+            job.check();grant.previewAllowed();var result=grant.previewResults.result(handle,invocation.runId(),invocation.configurationRevision());var payload=result.payload();
+            var status=AgentStructureSnapshot.json("result_ref",handle,"query_id",BoundSemantics.field(payload,"query_id"),"state","SETTLED","complete",BoundSemantics.field(payload,"complete"),"truncated",BoundSemantics.field(payload,"truncated"),
+                    "retained_rows",BoundSemantics.field(payload,"retained_rows"),"total_rows",BoundSemantics.field(payload,"total_rows"),"truncated_reason",BoundSemantics.field(payload,"truncated_reason"),
+                    "query_observed_at",BoundSemantics.field(payload,"query_observed_at"),"structure_observation_id",BoundSemantics.field(payload,"structure_observation_id"),"observation_boundary",BoundSemantics.field(payload,"observation_boundary"));
+            var output=new ToolOutput(result.source(),FactStatus.SUCCESS,status,List.of());job.check();HostTools.outputEnvelope(output).utf8(Math.min(grant.budget.maxResponseBytes(),Math.min(invocation.maxEnvelopeBytes(),invocation.remainingHistoryBytes())));return output;
+        });
     }
     @FunctionalInterface private interface MemoryWork {ToolOutput execute(Job job);}
     private ToolOutput memory(CatalogGrant grant,Runnable check,BooleanSupplier cancelled,MemoryWork work) {
@@ -438,12 +494,17 @@ public final class AgentCatalogService implements AutoCloseable {
         }
     }
 
-    private final class Job {
+    private final class Job implements PreviewJdbcReader.Owner {
         final CatalogGrant grant;final Runnable externalCheck;final BooleanSupplier externalCancelled;
         final Thread owner=Thread.currentThread();final SqlExecutionControl control=new SqlExecutionControl();
         final AtomicBoolean cancelled=new AtomicBoolean();volatile boolean workEnded;
         final long deadline;volatile boolean timedOut,cleanupOnlyCancellation;
         final AtomicLong cleanupRetries=new AtomicLong();
+        private final ArrayList<PreviewLease> previewLeases=new ArrayList<>();
+        private final class PreviewLease implements PreviewJdbcReader.Resource {
+            final PreviewJdbcReader.Close action;final PreviewJdbcReader.Closed probe;boolean released;
+            PreviewLease(PreviewJdbcReader.Close action,PreviewJdbcReader.Closed probe){this.action=action;this.probe=probe;}
+        }
         volatile Thread watcher,canceller;
         Job(CatalogGrant grant,Runnable externalCheck,BooleanSupplier externalCancelled) {
             this.grant=grant;this.externalCheck=externalCheck;this.externalCancelled=externalCancelled;
@@ -454,13 +515,33 @@ public final class AgentCatalogService implements AutoCloseable {
             if(timedOut)return Code.TIMEOUT;if(!grant.current())return Code.CHANGED;
             return externalCancelled.getAsBoolean()||owner.isInterrupted()||cancelled.get()&&!cleanupOnlyCancellation?Code.CANCELLED:Code.READ_FAILED;
         }
-        void check() {
+        public void check() {
             externalCheck.run();
             if(clock.getAsLong()>=deadline){timedOut=true;requestCancel();throw fail(Code.TIMEOUT);}
             if(!grant.current()){requestCancel();throw fail(Code.CHANGED);}
             if(cancelled.get()||externalCancelled.getAsBoolean()||owner.isInterrupted()) {
                 requestCancel();throw fail(timedOut?Code.TIMEOUT:Code.CANCELLED);
             }
+        }
+        public SqlExecutionControl control(){return control;}
+        public PreviewJdbcReader.Resource own(PreviewJdbcReader.Close action,PreviewJdbcReader.Closed probe) {
+            if(previewLeases.size()>=5)throw fail(Code.RESULT_LIMIT);var lease=new PreviewLease(action,probe);previewLeases.add(lease);return lease;
+        }
+        public void close(PreviewJdbcReader.Resource resource)throws SQLException {
+            var lease=(PreviewLease)resource;if(lease.released)return;SQLException failure=null;
+            try{lease.action.run();lease.released=true;}catch(Exception invalid){failure=new SQLException("Preview resource release failed");}
+            if(!lease.released) {
+                cleanupOnlyCancellation=!cancelled.get();long observed=cleanupRetries.get();boolean interrupted=Thread.interrupted();
+                try{while(!released(lease)){requestCancel();while(cleanupRetries.get()==observed){interrupted|=Thread.interrupted();LockSupport.parkNanos(10_000_000);}observed=cleanupRetries.get();try{lease.action.run();lease.released=true;}catch(Exception unknown){/* Explicit host retry only. */}}}
+                finally{if(interrupted)owner.interrupt();}
+            }
+            previewLeases.remove(lease);if(failure!=null)throw failure;
+        }
+        private boolean released(PreviewLease lease){if(lease.released)return true;try{lease.released=lease.probe.get();}catch(Exception unknown){/* Unknown retains owner. */}return lease.released;}
+        void closePreviewResources()throws SQLException {
+            SQLException first=null;var leases=new ArrayList<>(previewLeases);Collections.reverse(leases);
+            for(var lease:leases)try{close(lease);}catch(SQLException failed){if(first==null)first=failed;}
+            if(first!=null)throw first;
         }
         void start() {
             watcher=Thread.ofPlatform().daemon(true).name("agent-catalog-cancel-owner").unstarted(()->{

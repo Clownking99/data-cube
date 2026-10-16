@@ -18,8 +18,9 @@ final class BoundPreviewPlans {
     record Binding(PreviewType type,Value value) {
         @Override public String toString(){return "PreviewBinding[redacted]";}
     }
-    record Approved(Plan plan,String schema,String table,long nativeId,String observationId,String sql,String fingerprint,
+    record Approved(Plan plan,String schema,String table,long nativeId,String observationId,String sql,String body,DbType db,String fingerprint,
                     List<Column> projection,Map<String,Column> referenced,List<Binding> bindings,StrictJson.Value review,StrictJson.Value publicDescription) {
+        String sqlFor(int rows){if(rows<1||rows>plan.maxRows())throw PreviewPlans.bad();return body+(db==DbType.POSTGRESQL?" LIMIT ":" FETCH FIRST ")+(rows+1)+(db==DbType.ORACLE?" ROWS ONLY":"");}
         @Override public String toString(){return "ApprovedPreview[redacted]";}
     }
     final Map<String,Approved> plans;
@@ -65,7 +66,7 @@ final class BoundPreviewPlans {
         }
         if(!conditions.isEmpty())sql.append(" WHERE ").append(String.join(" AND ",conditions));
         if(!plan.order().isEmpty())sql.append(" ORDER BY ").append(String.join(", ",plan.order().stream().map(sort->quote(columns.get(sort.columnId()).name())+" "+sort.direction().name()).toList()));
-        sql.append(db==DbType.POSTGRESQL?" LIMIT ":" FETCH FIRST ").append(plan.maxRows()+1);if(db==DbType.ORACLE)sql.append(" ROWS ONLY");
+        String body=sql.toString();sql.append(db==DbType.POSTGRESQL?" LIMIT ":" FETCH FIRST ").append(plan.maxRows()+1);if(db==DbType.ORACLE)sql.append(" ROWS ONLY");
         var projectionDescription=projection.stream().map(column->json("column_id",column.id(),"name",column.name(),"type",field(column.observed(),"type"),"value_kind",column.type().kind().name())).toList();
         var sortDescription=plan.order().stream().map(sort->json("column_id",sort.columnId(),"direction",sort.direction().name())).toList();
         var publicDescription=json("query_id",plan.queryId(),"purpose",plan.purpose().name(),"metric_ids",strings(plan.metricIds()),"object_id",plan.objectId(),"observation_id",field(row,"observation_id"),
@@ -74,7 +75,7 @@ final class BoundPreviewPlans {
         byte[] encoded;try{encoded=review.utf8(32768);}catch(RuntimeException over){throw limit();}
         String fingerprint;try{fingerprint=HexFormat.of().formatHex(MessageDigest.getInstance("SHA-256").digest(encoded));}catch(NoSuchAlgorithmException impossible){throw new IllegalStateException("SHA-256 unavailable");}
         var full=json("description",review,"fingerprint",fingerprint);measure(full,32768);
-        return new Approved(plan,schema,table,nativeIds.get(plan.objectId()),field(row,"observation_id").string(),sql.toString(),fingerprint,projection,Collections.unmodifiableMap(columns),List.copyOf(bindings),full,publicDescription);
+        return new Approved(plan,schema,table,nativeIds.get(plan.objectId()),field(row,"observation_id").string(),sql.toString(),body,db,fingerprint,projection,Collections.unmodifiableMap(columns),List.copyOf(bindings),full,publicDescription);
     }
     private static void textLength(Column column,Value value) {
         if(!(value instanceof TextValue text))return;var length=field(column.observed(),"length");if(length.isNull())return;
