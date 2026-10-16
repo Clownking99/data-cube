@@ -42,7 +42,7 @@ UTC Calendar显式使用GregorianCalendar.setGregorianChange(Long.MIN_VALUE)，�
 
 固定预检SQL与setup原件位于 `src/com/datacube/agent/catalog/PreviewPreflight.java`，供root源码审查；没有接受宿主或模型传入的预检SQL。
 
-公开依据：[Oracle19 SET TRANSACTION](https://docs.oracle.com/en/database/oracle/oracle-database/19/sqlrf/SET-TRANSACTION.html)、[PG18 SET TRANSACTION](https://www.postgresql.org/docs/18/sql-set-transaction.html)、[PG pg_class](https://www.postgresql.org/docs/18/catalog-pg-class.html)、[Oracle ALL_TABLES](https://docs.oracle.com/en/database/oracle/oracle-database/19/refrn/ALL_TABLES.html)、[Oracle ALL_POLICIES](https://docs.oracle.com/en/database/oracle/oracle-database/19/refrn/ALL_POLICIES.html)。这是受支持形态/驱动契约，不是任意SELECT无副作用证明；校验后DDL竞态、管理员/策略变化、驱动内部行为及真实版本权限均未验。
+公开依据：[Oracle19 SET TRANSACTION](https://docs.oracle.com/en/database/oracle/oracle-database/19/sqlrf/SET-TRANSACTION.html)、[PG18 SET TRANSACTION](https://www.postgresql.org/docs/18/sql-set-transaction.html)、[PG pg_class](https://www.postgresql.org/docs/18/catalog-pg-class.html)、[PG18内建AM原始目录](https://raw.githubusercontent.com/postgres/postgres/REL_18_STABLE/src/include/catalog/pg_am.dat)、[Oracle ALL_TABLES](https://docs.oracle.com/en/database/oracle/oracle-database/19/refrn/ALL_TABLES.html)、[Oracle ALL_TAB_COLS](https://docs.oracle.com/en/database/oracle/oracle-database/19/refrn/ALL_TAB_COLS.html)、[Oracle ALL_POLICIES](https://docs.oracle.com/en/database/oracle/oracle-database/19/refrn/ALL_POLICIES.html)。这是受支持形态/驱动契约，不是任意SELECT无副作用证明；校验后DDL竞态、管理员/策略变化、驱动内部行为及真实版本权限均未验。
 
 ## 结果引用的两阶段发布
 
@@ -54,7 +54,7 @@ get_job_status只查本run已接受句柄和当前不可变记录，不重读JDB
 
 rollback/ResultSet/Statement/Connection/取消helper未物理结束时保留BUSY/UNKNOWN；close/rollback失败只响应显式retryCleanup，由原owner重试清理，绝不重跑SQL。取消或发布失败无成功引用。ResultSet/Statement关闭也必须有可验证所有权，不能仅try-with-resources返回异常就称已释放。
 
-## Requirement | 计划测试入口
+## Requirement | 测试入口
 
 | 要求 | 计划测试类/行为 |
 | --- | --- |
@@ -64,6 +64,7 @@ rollback/ResultSet/Statement/Connection/取消helper未物理结束时保留BUSY
 | cap-1/cap/cap+1、NULL/Unicode/精确数值/时间、整行字节/完整envelope、引用16/4MiB | PreviewResultTest / PreviewResultExactBytesTest |
 | 慢open/setup/prepare/execute/next/reader/rollback/close/cancel及最后发布 | PreviewLifecycleTest，屏障确定竞争，复核物理owner/helper与显式清理retry |
 | runtime后置envelope/history拒绝/取消不发布handle，容量可恢复；accept后run失败撤销 | PreviewPublicationRuntimeTest，屏障分别置于服务返回、runtime接受和下一次HTTP前 |
-| 两协议×stream/nonstream preview→status→final，R11/R12/R13/R15，RequestEvidence与wire | PreviewRuntimeTest |
+| 两协议×stream/nonstream preview→status→final，R13/R15，RequestEvidence与wire | PreviewRuntimeTest |
+| R11/R12旧历史/能力失效及新grant缺依赖零查询 | PreviewDependenciesRuntimeTest |
 
-测试名称/数量最终以已实现源码及新UUID当前XML为准，P1定向通过后停root审查，不自行P2。继续禁区与合成/mock/loopback边界，不访问真库/模型，不push/tag/发布。
+最终工程冻结a2593aa8，P1新定向929/929（13新增类187项+742相邻），0failure/error/skip；首轮929/16失败原件保留，详见a2-3-worker-report.md。已交还Gradle并停root审查，不自行P2。继续禁区与合成/mock/loopback边界，不访问真库/模型，不push/tag/发布。
