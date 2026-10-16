@@ -636,3 +636,10 @@ A2.2b本地交付完成，验收报告2026-10-14-agent-a22b-main.md、CURRENT及
 2026-10-16。维护者继续授权。root 核 main 90e97c8916e2e4cf0e7701eb811e37f06ea247b4 与显式排除禁区后的干净状态，读 A2 父计划、CURRENT、C39–C41、HostTools/RuntimeData/Catalog/ConnectionManager/结构模型和原验收题库；worker 原交付 idle，已向同一线程下发只读设计核对，不创建新线程。此时没有新的测试通过。
 
 root 写 2026-10-16-agent-a2-3-task.md：封闭单表类型计划、宿主批准固定绑定、当前对象/语义身份、数据库只读事务与形态预检、有界读取/引用、逐阶段独立审查。官方 Oracle/PG 文档用于核事务和名称解析限制，未访问真库。单表预览不冒充 A3 复杂报表，正式 MCP/授权 UI 留 A2.4。下一步同一 worker 从本任务提交新 codex 分支实施 P1a，再进入 P1b 定向和 root 审查；P2 未授权自动开始。旧验证不作新证据，真实服务/桌面/发布仍未验，所有既有安全边界保留。
+## C43 A2.3 开发分支与发布边界审查
+
+同一 worker 已从 c56a3d3bc770b13678777d6b617f23ab66d20023 建立 codex/agent-a2-3-preview-20261016。跟踪工程干净；worker 核未跟踪4298项均属历史 evidence，原样保留，未清理/暂存。root只读核分支/状态，尚未看到可验收工程或新测试结果。
+
+root独立阅读AgentRuntime工具结果发布顺序，发现Invocation目前只传剩余行/行字节，返回后仍可能在profile envelope、history、Conversation容量或取消检查处失败。已下发具体修正：服务暂存有界候选结果，runtime完成全部门禁再接受；拒绝释放预留，失败不能留下可用句柄。worker已采纳设计，最终以源码和确定性测试审查为准。官方Oracle ALL_TAB_COLS/ALL_POLICIES与PG pg_class/pg_attribute字段已核，仅读公开文档。
+
+root准备独立审查目录 build/agent-a23-root-b354c562bbd64fefbc7015551e9154ef，含baseline、22项反例、从旧原件复制的审计助手与新独立JDBC探针夹具草稿；旧归档及原件未改。没有运行Gradle/探针、没有A2.3通过结论。下一步审核worker P1a设计与具体源码，再核P1b定向原件，保持P2审查门槛；真实服务/桌面/发布未验。
