@@ -1,6 +1,6 @@
-# A2.3 P1a 实现裁决
+# A2.3 实现裁决
 
-任务起点 `c56a3d3bc770b13678777d6b617f23ab66d20023`，分支 `codex/agent-a2-3-preview-20261016`。入场核对无已跟踪变更；4298个未跟踪项全部位于旧验证evidence目录，保留不清理。本文是具体设计和待实现测试映射，不是通过记录。
+任务起点 `c56a3d3bc770b13678777d6b617f23ab66d20023`，分支 `codex/agent-a2-3-preview-20261016`。入场核对无已跟踪变更；4298个未跟踪项全部位于旧验证evidence目录，保留不清理。本文记录实现与支持边界，具体原始验证见worker报告；不能代替真实数据库/模型验收。
 
 ## 计划与批准接口
 
@@ -67,4 +67,4 @@ rollback/ResultSet/Statement/Connection/取消helper未物理结束时保留BUSY
 | 两协议×stream/nonstream preview→status→final，R13/R15，RequestEvidence与wire | PreviewRuntimeTest |
 | R11/R12旧历史/能力失效及新grant缺依赖零查询 | PreviewDependenciesRuntimeTest |
 
-最终工程冻结a2593aa8，P1新定向929/929（13新增类187项+742相邻），0failure/error/skip；首轮929/16失败原件保留，详见a2-3-worker-report.md。已交还Gradle并停root审查，不自行P2。继续禁区与合成/mock/loopback边界，不访问真库/模型，不push/tag/发布。
+最终工程冻结a2593aa8，P1定向929/929（13新增类187项+742相邻），0failure/error/skip；首轮929/16失败原件保留。root接受后授权P2：全新定向929、clean full5529通过/3live跳过、buildSrc8、image/linked均通过，详见a2-3-worker-report.md。所有worker阶段物理结算后已交还Gradle/镜像使用权，由root独立镜像审查与main集成复验。继续禁区与合成/mock/loopback边界，不访问真库/模型，不push/tag/发布。

@@ -1,6 +1,6 @@
-# A2.3 worker P1 交接
+# A2.3 worker 交接
 
-分支 `codex/agent-a2-3-preview-20261016`，任务起点 `c56a3d3bc770b13678777d6b617f23ab66d20023`，最终工程冻结 `a2593aa85c1a2c15c39b645c24b8a1e966f25bf1`。34个Java变更（14生产、20测试/夹具），无新增依赖。P1a检查点f88d1fbe、P1b首候选f3958bb3、收尾/夹具修正42e6d8b9、nullable回归a2593aa8。具体白名单/SQL/接口见[实现说明](a2-3-design-notes.md)。本交接停在root审查；未开展P2、未合main/推送/tag/发布。
+分支 `codex/agent-a2-3-preview-20261016`，任务起点 `c56a3d3bc770b13678777d6b617f23ab66d20023`，最终工程冻结 `a2593aa85c1a2c15c39b645c24b8a1e966f25bf1`。34个Java变更（14生产、20测试/夹具），无新增依赖。P1a检查点f88d1fbe、P1b首候选f3958bb3、收尾/夹具修正42e6d8b9、nullable回归a2593aa8。具体白名单/SQL/接口见[实现说明](a2-3-design-notes.md)。root独立接受P1后授权P2，本交接包括其五阶段完整原件；worker已交还Gradle/镜像，待root独立检查和main复验。未合main/推送/tag/发布。
 
 ## 实现与边界
 
@@ -81,4 +81,26 @@ Oracle字符串参数的附加逻辑长度检查采用VARCHAR2的UTF-8或NVARCHA
 
 ## 交还与未验
 
-成功定向全部owned进程结算后已明确停止Gradle并交还构建使用权，worker只整理本报告/归档，等待root接受P1。无本片full/buildSrc/image/linked通过声明，旧片结果不代替本片证据。真实Oracle/PG语法/权限/字符集/日期与系统目录、DDL/管理员并发、真实模型/账单、人工桌面、native强停止、安装签名发布继续未验。外部DDL可能发生在预检与SELECT之间，服务器策略/扩展/驱动不由mock消除；不称任意SELECT无副作用。旧4298项未跟踪evidence、旧分支和全部历史原件保留。
+成功定向全部owned进程结算后停止Gradle供root独立审查。root接受精确a259工程/982输入/34Java/P1归档后明确授权P2；随后五阶段结束已再次明确交还Gradle和镜像使用权，worker只整理本报告/归档。root后续26场景独立实际镜像探针不计本worker结果；不得用本报告替代main集成/新环境复验。真实Oracle/PG语法/权限/字符集/日期与系统目录、DDL/管理员并发、真实模型/账单、人工桌面、native强停止、安装签名发布继续未验。外部DDL可能发生在预检与SELECT之间，服务器策略/扩展/驱动不由mock消除；不称任意SELECT无副作用。旧4298项未跟踪evidence、旧分支和全部历史原件保留。
+
+## P2 冻结全链
+
+root的P1源码/原件/377项归档独立审计接受后，文档交接提交 `b208b0606048f254f9d4c9f50b30bc1424e9985e`。P2全部stage的testedCommit继续为a259工程；prepare proof另记实际HEAD为b208（仅文档差异）。每阶段重新核982项已接受输入与12工具源/冻结SHA，不写工程或转换换行，每阶段新UUID，顺序首失败停。没有用P1通过代替P2新定向。
+
+| P2阶段 | 新UUID / owned scope | 实际退出与结果 |
+| --- | --- | --- |
+| 全新完整targeted | `a3576d98c15142dab7245ff2c6433fe4` / `ef24c21288ea408aad926fae3f74ea39` | 退出0，55 suites、929/929、0failure/error/skip，17筛选器 |
+| clean full | `3eb87efc4c9a4c9f92158318c52aabe3` / `6184095d76c244b89c6aee33c8e5abf5` | 退出0，395 suites、5532总数、5529通过、0failure/error、3允许live skips |
+| 强制buildSrc | `f76ffedee8e04190bc41e6495d6e3fa7` / `95af6a9684a3457b8fb36b1a269112b5` | 退出0，1 suite、8/8、0failure/error/skip |
+| jpackageImage | `3af262d1b49c46b587d273a1b77ce829` / `6362994eeeab42678299aa236b774ef5` | 退出0，正式image与inventory成功、物理结算 |
+| linked | `c24bc0d1c2094c2bbf0100276aa645f8` / `079e440d75dc4ff09d189260bf498a02` | 退出0，实际image模块/许可/driver discovery及合成Redis linked通过，connectCalls=0、socketsSettled=true、realServices=0 |
+
+P2所有spec绝对路径为 `C:/Users/hetia/.codex/worktrees/aed5/朝花夕拾/build/a23-preview-281b5b860ffc47bb92df1c368dec24f4/<本表UUID>-spec.json`。stage原件绝对路径为 `C:/Users/hetia/.codex/worktrees/aed5/朝花夕拾/docs/superpowers/verification/evidence/g11-p3-a23-<UUID>-<mode>/<owned scope>`，mode为targeted/full/buildsrc/image/linked，outer目录同前缀加`-outer`。实际入口仍是bundled Python -I -S -B run-owned.py --spec；Gradle任务分别cleanTest test、clean test、:buildSrc:test、jpackageImage，均有--rerun-tasks --offline --no-daemon --console=plain；完整argv/env和实际返回在request/receipt。
+
+full跳过项为RedisLiveIntegrationTest.standaloneRedisSupportsFiveTypesScanTtlAndLifecycle，以及SchemaDiffLiveIntegrationTest.oracleSafeDeploymentConvergesInDisposableSchemas/postgresqlSafeDeploymentConvergesInDisposableSchemas；缺显式真实服务环境/写门禁，符合stage-policy，不计通过。各阶段分母独立、重复运行不相加为唯一用例；linked不是XML测试分母。本片P2没有编译/测试/准备助手失败轮，P1首失败继续保留。
+
+完整归档 [agent-a23-281b5b860ffc47bb92df1c368dec24f4-p2.raw.zip](evidence/agent-a23-281b5b860ffc47bb92df1c368dec24f4-p2.raw.zip)：4071601字节、1569 entries、SHA-256 `2a7ce9b9250377afe4eebcf936cc97f2b44f007411865f14d8c4fdb7d70ec3e5`。对应 [P2 manifest](evidence/agent-a23-281b5b860ffc47bb92df1c368dec24f4-p2.manifest.json) SHA-256 `073e75e364bf8e467aa607941466ac34b8a16491d6b0bd39bdbc08618faf65b3`，显式LF写入。
+
+归档包含P1失败/成功原件、P2五阶段全部spec/proof、七轮inputs-before/after、原始XML、12工具每轮source/frozen、77份实际进程PID/创建时刻/退出与四流、自然空Job结算，以及P1归档/manifest副本。collector独立重数XML、核每轮982输入前后同字节，六个成功stage完整输入同P1已接受绑定，12工具/四流/34Java磁盘-受验-提交blob均同SHA；压缩后逐项解出核SHA。原件、旧归档及未启动的27fe准备记录均保留。
+
+正式镜像绝对路径：`C:/Users/hetia/AppData/Local/Temp/a23-3e79ece60d4243f59f46c1adaaede591/datacube-g11-1b0e94ead3b4461fbf6edddbe5afe9cb/build/main/jpackage/DataCube`。image source scope：`C:/Users/hetia/.codex/worktrees/aed5/朝花夕拾/docs/superpowers/verification/evidence/g11-p3-a23-3af262d1b49c46b587d273a1b77ce829-image/6362994eeeab42678299aa236b774ef5/scope.json`。linked spec已在交还时明确提供给root；镜像前后身份与原始audit在归档中。worker交还后没有重复探针、重建或触碰镜像。
