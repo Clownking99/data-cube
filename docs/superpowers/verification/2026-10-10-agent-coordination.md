@@ -668,3 +668,11 @@ worker 冻结候选 f3958bb38a4d1b4d14b8ac93175db19c33b2fb8e 的首轮完整定�
 11 项失败来自取消/物理收尾测试，5 项来自日期、时间戳和布尔标量。root 独立确认 Gate 在阻塞期间捕获并清除 interrupt，释放后才恢复，不能用它证明阻塞时持久取消意图；已下发采用实际 run 取消意图、保留 busy/UNKNOWN/零结果/helper 结算及最后发布 interrupt 的断言。标量定位以受验 Git 原文为准：PreviewScalarReadTest 的 precision_radix 嵌套 int/Integer 三元表达式会在非数字列 null 分支拆箱，已改显式分支并加直接构造断言。root 曾把通用 CatalogJdbcFixture 的 Number/long 表达式列为候选根因；worker 指出首轮该 getter 的 null 路径已有通过，此假设未证实，不作为失败归因；明确分支仅消除歧义。不能改生产异常脱敏或放宽类型约束。当前仍属根因修正，不将首轮失败解释为通过。
 
 下一步 worker 保留失败原件，修正后冻结新提交并在新 UUID 完整定向；成功后停止 Gradle 交 root 审查。P2、实际镜像探针、main 功能合并和新环境复验仍未开始。生产工具默认空，真实服务/人工桌面/发布继续未验。
+
+## C47 A2.3 P1b 独立接受，进入 P2 冻结验收
+
+新候选 a2593aa85c1a2c15c39b645c24b8a1e966f25bf1 的第二轮完整定向已由 root 独立接受：929/929、0 失败/错误/跳过、55 suites。scope 9d24da7d/8b65c3e0 的当前 XML 逐项与报告一致，982 输入前后且与当前工程字节一致，34 变更 Java 与受验精确 Git 提交相同；10 owned 进程、实际 PID/创建时间/退出、四流 SHA/EOF、无强停和自然 Job 空均通过。原件审计为 root 独占目录 p1b-targeted-audit.json、p1b-source-audit.json；旧首轮16失败仍保留，不被覆盖。
+
+root 已审核修正差异：持久 run 取消替代会清掉 interrupt 的阻塞夹具，最后发布 interrupt 检查保留；nullable precision_radix 显式构造及直接断言；ResultSet 登记后检查放入自己的 try/finally，确保取消时先收尾结果集再关闭 Statement。生产权限/预算/类型条件未放宽。开发线程已停止 P1 Gradle，正提交两轮报告/归档；root 授权其在提交后继续 P2 新冻结完整定向、clean full、强制 buildSrc、jpackageImage/linked，首失败停。
+
+下一步 P2 成功后再交还 root 独立实际镜像26场景，之后才本地 main 集成及新隔离完整复验。当前只接受 P1b 定向与源码，不称 A2.3 交付；功能尚未合 main，P2结果/镜像/真实服务/人工桌面/发布未验。
