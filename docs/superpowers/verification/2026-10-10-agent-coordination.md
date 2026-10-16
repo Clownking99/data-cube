@@ -643,3 +643,10 @@ root 写 2026-10-16-agent-a2-3-task.md：封闭单表类型计划、宿主批准
 root独立阅读AgentRuntime工具结果发布顺序，发现Invocation目前只传剩余行/行字节，返回后仍可能在profile envelope、history、Conversation容量或取消检查处失败。已下发具体修正：服务暂存有界候选结果，runtime完成全部门禁再接受；拒绝释放预留，失败不能留下可用句柄。worker已采纳设计，最终以源码和确定性测试审查为准。官方Oracle ALL_TAB_COLS/ALL_POLICIES与PG pg_class/pg_attribute字段已核，仅读公开文档。
 
 root准备独立审查目录 build/agent-a23-root-b354c562bbd64fefbc7015551e9154ef，含baseline、22项反例、从旧原件复制的审计助手与新独立JDBC探针夹具草稿；旧归档及原件未改。没有运行Gradle/探针、没有A2.3通过结论。下一步审核worker P1a设计与具体源码，再核P1b定向原件，保持P2审查门槛；真实服务/桌面/发布未验。
+## C44 A2.3 P1a 源码预审返工
+
+root已读PreviewPlans/PreviewType/BoundPreviewPlans、批准封存差异与PreviewPreflight初版，草稿原字节保存在root审查目录source-review-01。接受封闭计划与两阶段发布方向，未接受任何工程/测试通过。发现并下发：PG时间戳必须观察datetime_precision，不能只用统一微秒免责；UTC Calendar默认历法与LocalDate古日期不一致；固定宽CHAR转换为text会改变尾空格语义；BigInteger拒绝前先toString存在大分配；未知metadata单位/schema必须安全拒绝。
+
+worker目前已补结构SPI/两方言投影/缓存的datetime_precision及旧构造兼容、连续公历Calendar、整数先bitLength限制，并将首版字符支持限定VARCHAR类、拒绝CHAR/NCHAR。root已读对应草稿差异，仍需具体at/above/变更与相邻回归测试确认。另审查PG形态预检只核heap表而未排除表达式/部分索引及自定义索引AM/opclass，已要求固定存在性查询补拒绝，不能读取表达式源码。公开官方文档支持上述判定，真实DB行为未验。
+
+下一步审查最终固定预检SQL、资源owner/结果发布代码及新定向断言；P1b仍开发中，root未运行Gradle或镜像，P2/main集成未开始。所有失败/未验真实记录，安全和本地边界不变。
