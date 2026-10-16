@@ -676,3 +676,13 @@ worker 冻结候选 f3958bb38a4d1b4d14b8ac93175db19c33b2fb8e 的首轮完整定�
 root 已审核修正差异：持久 run 取消替代会清掉 interrupt 的阻塞夹具，最后发布 interrupt 检查保留；nullable precision_radix 显式构造及直接断言；ResultSet 登记后检查放入自己的 try/finally，确保取消时先收尾结果集再关闭 Statement。生产权限/预算/类型条件未放宽。开发线程已停止 P1 Gradle，正提交两轮报告/归档；root 授权其在提交后继续 P2 新冻结完整定向、clean full、强制 buildSrc、jpackageImage/linked，首失败停。
 
 下一步 P2 成功后再交还 root 独立实际镜像26场景，之后才本地 main 集成及新隔离完整复验。当前只接受 P1b 定向与源码，不称 A2.3 交付；功能尚未合 main，P2结果/镜像/真实服务/人工桌面/发布未验。
+
+## C48 A2.3 P2 与独立实际镜像通过
+
+工程仍冻结 a2593aa85c1a2c15c39b645c24b8a1e966f25bf1。root 独立核新 P2 五阶段原件：a3576d98 定向929/929；3eb87efc clean full5529通过、3既定live跳过（5532总数）；f76ffede强制buildSrc8/8；3af262d1 jpackageImage和c24bc0d1 linked通过。982输入前后/当前磁盘、12工具、当前XML、实际命令/退出、四流SHA/EOF、root PID/创建时刻/退出、自然Job空逐项核验；前四阶段各10个owned进程、linked17个。root审计目录中p2-*-audit.json绑定原件。3跳过不是通过，未连接真实服务。
+
+开发侧明确交还Gradle与镜像后，root对该实际183文件镜像独立编译/运行26场景。前两次helper尝试a44e7d46与52fc41cd失败：前6个纯宿主场景通过，首Responses工具往返失败；第二次增加诊断确认root的wireFact只按call_id取项，误取function_call而非function_call_output，导致合成mock NPE和NETWORK。仅root助手增加实际消息类型匹配，产品工程未改；失败5进程均自然结束、镜像before/after相同，原件和两份failure-audit均保留。
+
+第三次新scope feb48f45/e88034fa实际通过全部26场景，worker-image-preview-audit.json核5进程exit0/自然结算、183镜像文件同baseline、9份许可同锁定依赖JAR。观察覆盖两方言宿主批准/类型、两协议stream/nonstream的实际Context和RequestEvidence、精确整数/小数/Unicode/NULL/古日期、EOF/cap+1、status与旧run句柄拒绝、预检形态/精度变化、profile/envelope前拒绝、rollback显式重试和Reader返回时撤权。只是合成JDBC/数字loopback，不作真库/真实模型或桌面验收。
+
+P1归档377项也已独立逐字节核过，SHA ab0726f4ef059c4f3e5aa67a6712ea8cabca2812b9c03e312222259409b8da16。下一步worker仅提交P2报告/归档，root核最终交付后本地main合并并用新隔离环境完整复验；尚未完成main复验或A2.3交付。未push/tag/外部操作。
