@@ -1,7 +1,10 @@
 # DataCube 当前状态
 
-更新：2026-10-14（Asia/Shanghai）。此页是后续会话的首个入口；历史交接中的“当前/最新”均按各自日期理解。
+更新：2026-10-16（Asia/Shanghai）。此页是后续会话的首个入口；历史交接中的“当前/最新”均按各自日期理解。
 
+## 2026-10-16 当前推进 A2.3 受控查询预览
+
+维护者继续授权，main 起点 `90e97c8916e2e4cf0e7701eb811e37f06ea247b4` 干净。root 已具体规划[本片任务](../superpowers/plans/2026-10-16-agent-a2-3-task.md)，由同一 GPT-6.1-sol 线程实施；root 负责独立审查、main 集成与新环境复验。目标是宿主批准的单表类型计划、专用只读事务、有界预览与当前 run 结果引用。当前仅任务准备，没有 A2.3 测试通过；生产数据库工具仍默认空，正式 MCP/授权 UI 和复杂报表后续推进。真实服务/人工桌面/发布未验，不推送/tag。
 ## 2026-10-14 A2.2b 本地交付
 
 字段/注释检索、宿主语义快照和可信Context已合入受验main `ea88936be107964c044ca02ce6bc7f930eda0e10`。同一GPT-6.1-sol线程开发，root独立源码/原件和实际镜像审核后，在main新隔离环境复验：定向742通过、clean全量5342通过/3live跳过、buildSrc8、jpackageImage/linked及独立16场景全部通过，958输入绑定。详见[本轮验收](../superpowers/verification/2026-10-14-agent-a22b-main.md)、[实现裁决](../agent/a2-2b-design-notes.md)和[协调账本](../superpowers/verification/2026-10-10-agent-coordination.md)。首轮边界夹具失败、root探针编译错误及修正证据完整保留。

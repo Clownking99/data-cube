@@ -630,3 +630,9 @@ main新五阶段首轮完成：image owned40b26a4dc5a341369e36fde22b0960bc、lin
 封存main及根审查1508条原件，docs/agent/evidence/agent-a22b-main-7a79194339614340b9e704007ed98ce2.raw.zip为3218461bytes，SHA4c55984aff3ed3eae67a25cda20b844d417e55e214819152f76f27e057788834，main-archive-audit.json逐条ZIP同原件。包括五阶段、两次成功独立镜像与根首次编译失败、审计/助手及四份源码快照；worker P1/P2含首定向失败已另合入main。原件未删除，旧证据未覆盖。
 
 A2.2b本地交付完成，验收报告2026-10-14-agent-a22b-main.md、CURRENT及三份计划已更新。收尾只改文档、紧凑归档及11个精确raw-scope ignore条目，保留历史文件前后缀字节；最终提交后再次核958工程字节及排除禁区后的干净main。worker已idle，全部本轮验证进程已物理结束，未push/tag。A2.2a+b服务切片完成，生产数据库工具仍默认空，A2整体、A2.3预览、A2.4正式MCP/可信授权与对话接入、真实模型/DB/人工桌面/发布均未完成；下一步按既定路线具体规划A2.3，不自动启动新轮或外部操作。
+
+## C42 A2.3 受控查询预览启动
+
+2026-10-16。维护者继续授权。root 核 main 90e97c8916e2e4cf0e7701eb811e37f06ea247b4 与显式排除禁区后的干净状态，读 A2 父计划、CURRENT、C39–C41、HostTools/RuntimeData/Catalog/ConnectionManager/结构模型和原验收题库；worker 原交付 idle，已向同一线程下发只读设计核对，不创建新线程。此时没有新的测试通过。
+
+root 写 2026-10-16-agent-a2-3-task.md：封闭单表类型计划、宿主批准固定绑定、当前对象/语义身份、数据库只读事务与形态预检、有界读取/引用、逐阶段独立审查。官方 Oracle/PG 文档用于核事务和名称解析限制，未访问真库。单表预览不冒充 A3 复杂报表，正式 MCP/授权 UI 留 A2.4。下一步同一 worker 从本任务提交新 codex 分支实施 P1a，再进入 P1b 定向和 root 审查；P2 未授权自动开始。旧验证不作新证据，真实服务/桌面/发布仍未验，所有既有安全边界保留。
