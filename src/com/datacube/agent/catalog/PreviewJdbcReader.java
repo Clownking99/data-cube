@@ -37,8 +37,8 @@ final class PreviewJdbcReader {
         try {
             activation=owner.control().activate(statement,15);owner.check();statement.setMaxRows(cap+1);owner.check();statement.setFetchSize(Math.min(64,cap+1));owner.check();
             for(int i=0;i<plan.bindings().size();i++){owner.check();var binding=plan.bindings().get(i);binding.type().bind(statement,i+1,binding.value());owner.check();}
-            owner.control().ensureNotCancelled(activation);owner.check();var rows=statement.executeQuery();var rowLease=owner.own(rows::close,rows::isClosed);owner.check();
-            try{return read(owner,rows,plan,cap,rowBytes,envelopeBytes,output);}
+            owner.control().ensureNotCancelled(activation);owner.check();var rows=statement.executeQuery();var rowLease=owner.own(rows::close,rows::isClosed);
+            try{owner.check();return read(owner,rows,plan,cap,rowBytes,envelopeBytes,output);}
             finally{owner.close(rowLease);}
         }finally{try{owner.close(lease);}finally{if(activation!=null)owner.control().release(activation);}}
     }
@@ -52,8 +52,9 @@ final class PreviewJdbcReader {
         var statement=connection.prepareStatement(PreviewPreflight.sql(plan.db()),ResultSet.TYPE_FORWARD_ONLY,ResultSet.CONCUR_READ_ONLY);var lease=owner.own(statement::close,statement::isClosed);owner.check();SqlExecutionControl.Activation activation=null;
         try {
             activation=owner.control().activate(statement,15);statement.setMaxRows(514);owner.check();statement.setFetchSize(64);owner.check();statement.setString(1,plan.schema());owner.check();statement.setString(2,plan.table());owner.check();owner.control().ensureNotCancelled(activation);
-            var rows=statement.executeQuery();var rowLease=owner.own(rows::close,rows::isClosed);owner.check();var observed=new HashSet<String>();var ordinals=new HashSet<Integer>();int count=0;
+            var rows=statement.executeQuery();var rowLease=owner.own(rows::close,rows::isClosed);var observed=new HashSet<String>();var ordinals=new HashSet<Integer>();int count=0;
             try {
+                owner.check();
                 while(next(owner,rows)) {
                     if(++count>512)throw denied();owner.check();long nativeId=rows.getLong("object_id");owner.check();if(rows.wasNull()||nativeId!=plan.nativeId())changed(changed);
                     if(plan.db()==DbType.POSTGRESQL) {

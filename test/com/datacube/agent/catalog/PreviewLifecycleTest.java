@@ -40,8 +40,8 @@ class PreviewLifecycleTest {
         var f=new PreviewJdbcFixture(DbType.POSTGRESQL);try(var gate=new Gate();var service=new AgentCatalogService(f.catalog.manager)) {
             var p=prepare(service);p.grant().installPreviewPlans(snapshot(plan(p,"p")));var probe=new PreviewToolProbe(service,p.grant());if(phase.equals("open"))f.catalog.beforeOpen=gate;else f.hooks.put(phase,gate);
             try(var call=new Call(()->probe.preview("p"))) {
-                try{gate.await();call.thread.interrupt();awaitUnknown(service);assertTrue(call.thread.isAlive());assertFalse(call.future.isDone());int opens=f.catalog.opens.get();failure(AgentCatalogService.Code.BUSY,()->p.grant().search("object",200));assertEquals(opens,f.catalog.opens.get());assertEquals(0,p.grant().retainedPreviewResults());}
-                finally{gate.close();f.catalog.beforeOpen=()->{};f.hooks.clear();}call.failed(AgentCatalogService.Code.CANCELLED);
+                try{gate.await();probe.discardRun();awaitUnknown(service);assertTrue(call.thread.isAlive());assertFalse(call.future.isDone());int opens=f.catalog.opens.get();failure(AgentCatalogService.Code.BUSY,()->p.grant().search("object",200));assertEquals(opens,f.catalog.opens.get());assertEquals(0,p.grant().retainedPreviewResults());}
+                finally{gate.close();f.catalog.beforeOpen=()->{};f.hooks.clear();}var error=assertThrows(ExecutionException.class,call::get);assertEquals(com.datacube.agent.runtime.RuntimeFailure.Code.CANCELLED,((com.datacube.agent.runtime.RuntimeFailure)error.getCause()).code());
             }settled(service);assertEquals(0,p.grant().reservedPreviewResults());assertEquals(0,f.commits.get());assertTrue(f.catalog.owners.stream().allMatch(owner->owner.closed));
         }
     }
@@ -61,9 +61,9 @@ class PreviewLifecycleTest {
         var f=new PreviewJdbcFixture(DbType.POSTGRESQL);try(var executing=new Gate();var cancelling=new Gate();var service=new AgentCatalogService(f.catalog.manager)) {
             var p=prepare(service);p.grant().installPreviewPlans(snapshot(plan(p,"p")));var probe=new PreviewToolProbe(service,p.grant());f.hooks.put("business-execute",executing);f.hooks.put("cancel",cancelling);
             try(var call=new Call(()->probe.preview("p"))) {
-                try{executing.await();if(event.equals("cancel"))call.thread.interrupt();else p.grant().close();cancelling.await();executing.close();awaitUnknown(service);assertFalse(call.future.isDone());assertTrue(service.view().livingHelpers()>=1);assertEquals(0,p.grant().retainedPreviewResults());}
+                try{executing.await();if(event.equals("cancel"))probe.discardRun();else p.grant().close();cancelling.await();executing.close();awaitUnknown(service);assertFalse(call.future.isDone());assertTrue(service.view().livingHelpers()>=1);assertEquals(0,p.grant().retainedPreviewResults());}
                 finally{executing.close();cancelling.close();f.hooks.clear();}
-                var failed=assertThrows(ExecutionException.class,call::get);if(event.equals("cancel"))assertEquals(AgentCatalogService.Code.CANCELLED,((AgentCatalogService.Failure)failed.getCause()).code());else assertTrue(failed.getCause() instanceof AgentCatalogService.Failure||failed.getCause() instanceof com.datacube.agent.runtime.RuntimeFailure);
+                var failed=assertThrows(ExecutionException.class,call::get);assertEquals(event.equals("cancel")?com.datacube.agent.runtime.RuntimeFailure.Code.CANCELLED:com.datacube.agent.runtime.RuntimeFailure.Code.SCOPE_CHANGED,((com.datacube.agent.runtime.RuntimeFailure)failed.getCause()).code());
             }settled(service);assertEquals(0,p.grant().reservedPreviewResults());assertTrue(f.catalog.owners.stream().allMatch(owner->owner.closed));
         }
     }
