@@ -686,3 +686,17 @@ root 已审核修正差异：持久 run 取消替代会清掉 interrupt 的阻�
 第三次新scope feb48f45/e88034fa实际通过全部26场景，worker-image-preview-audit.json核5进程exit0/自然结算、183镜像文件同baseline、9份许可同锁定依赖JAR。观察覆盖两方言宿主批准/类型、两协议stream/nonstream的实际Context和RequestEvidence、精确整数/小数/Unicode/NULL/古日期、EOF/cap+1、status与旧run句柄拒绝、预检形态/精度变化、profile/envelope前拒绝、rollback显式重试和Reader返回时撤权。只是合成JDBC/数字loopback，不作真库/真实模型或桌面验收。
 
 P1归档377项也已独立逐字节核过，SHA ab0726f4ef059c4f3e5aa67a6712ea8cabca2812b9c03e312222259409b8da16。下一步worker仅提交P2报告/归档，root核最终交付后本地main合并并用新隔离环境完整复验；尚未完成main复验或A2.3交付。未push/tag/外部操作。
+
+## C49 A2.3 main 新复验与本地交付
+
+2026-10-16。worker最终4f2b56003f41f4ef18a60f2bd2db4c83b13faf29包含工程a2593aa8和P1/P2归档；root核P2归档1569项逐字节同原件、SHA 2a7ce9b9250377afe4eebcf936cc97f2b44f007411865f14d8c4fdb7d70ec3e5后，以no-ff本地合main a1f832974b30be2cf44d308d98e472f338c199e7。worker已完成并idle，之后由root独占构建和镜像。
+
+main新UUID隔离链：定向929通过、clean全量5529通过/3既定live跳过、强制buildSrc8通过、jpackageImage/linked及独立26场景实际镜像全部通过。main-all-stages-audit.json逐项核982输入、12工具、当前XML、真实命令/退出、PID/创建时间/退出事件、四流哈希/EOF及自然Job空；main-source-audit.json绑定34变更Java与受验main，明确记录磁盘CRLF与Git LF表示差异，不宣称原字节相同。定向和full重复不相加为唯一测试数，3项真实服务跳过不算通过。
+
+同一冻结root助手在本次main实际镜像新scope `g11-p3-a23-root-9e67088fe6c84098bf1e22dfbb773e69-preview/d19a31def2a14896919a29fafa7a737c` 通过26场景；5进程实际exit0且自然结束，183镜像文件before/after同baseline，9许可同锁定JAR。main-image-preview-audit.json绑定实际stdout、源哈希及进程回执。两协议stream/nonstream实际Context/RequestEvidence、两方言精确值与批准、截断/EOF、旧引用、形态/精度变化、资源前预算拒绝、rollback显式重试和Reader返回取消均由合成JDBC/数字loopback观察，非真实服务证据。
+
+main及root独立原件归档1581项，3324878bytes，SHA 838ffebd3cff8a1e194c093432bc47164fc6cf54d46950d2ae8c9d2c554b5065。main-archive-audit.json核每项ZIP同owned原件。保留worker首轮16测试失败、两次root wireFact夹具失败、全部修正和未启动的准备；旧结果未覆盖，也未替代main新验证。原始scope保留，仅main本次11个精确raw路径加入.gitignore。
+
+A2.3本地服务切片完成。验收报告、CURRENT及任务/父计划更新；最终本地文档提交后再核982工程输入和排除禁区后的干净main。生产数据库工具仍默认空；A2.4正式MCP/可信授权与对话接入、A3复杂报表/导出未实施。本轮不自动开始下一片。真实Oracle/PG/模型/人工桌面、外部并发/native强停止、签名安装和完整发布未验；没有push/fetch/tag/PR/发布/更新或外部联系。
+
+文档收尾首次diff --check识别CURRENT新段和.gitignore追加段的CRLF为尾空白；这是root交接助手沿用混合行尾判断造成。仅这两处新增区段改为LF，历史前后缀字节保持；未改工程或任何测试/镜像证据。最终diff检查及提交后工程字节复核另行记录。

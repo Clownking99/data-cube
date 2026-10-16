@@ -2,9 +2,13 @@
 
 更新：2026-10-16（Asia/Shanghai）。此页是后续会话的首个入口；历史交接中的“当前/最新”均按各自日期理解。
 
-## 2026-10-16 当前推进 A2.3 受控查询预览
+## 2026-10-16 A2.3 受控查询预览本地交付
 
-维护者继续授权，main 起点 `90e97c8916e2e4cf0e7701eb811e37f06ea247b4` 干净。root 按[本片任务](../superpowers/plans/2026-10-16-agent-a2-3-task.md)规划和独立验收，由同一 GPT-6.1-sol 线程实施。工程 `a2593aa8` 的开发侧新 P2：定向929通过、clean全量5529通过/3live跳过、buildSrc8、jpackageImage/linked通过；root 已核982输入和原始进程/XML，并在实际镜像独立26场景通过。首轮16测试失败和两次root夹具失败均保留，见协调账本 C46–C48。现在整理最终开发归档，随后本地main合并和新隔离完整复验；尚未交付A2.3。生产数据库工具仍默认空，正式MCP/授权UI和复杂报表后续推进。真实服务/人工桌面/发布未验，不推送/tag。
+受验main `a1f832974b30be2cf44d308d98e472f338c199e7`，同一GPT-6.1-sol线程最终交付 `4f2b56003f41f4ef18a60f2bd2db4c83b13faf29`，工程 `a2593aa85c1a2c15c39b645c24b8a1e966f25bf1`。root独立审核源码、原件和实际镜像后本地合并，再在main新隔离环境完成：定向929通过、clean全量5529通过/3既定live跳过、强制buildSrc8通过、jpackageImage/linked及独立26场景实际镜像全部通过。982工程输入、12工具、实际进程/四流/XML/镜像身份已核；3跳过不计通过。见[本轮验收](../superpowers/verification/2026-10-16-agent-a23-main.md)、[实现裁决](../agent/a2-3-design-notes.md)和[协调账本C49](../superpowers/verification/2026-10-10-agent-coordination.md)。
+
+本片实现宿主批准的Oracle/PG单表类型计划、专用只读事务和固定形态预检、有界精确预览、当前run结果引用、runtime两阶段发布及物理收尾/显式重试。首轮16测试失败、两次root夹具失败及修正原件均保留。生产数据库工具仍默认空；下一片按既定路线规划A2.4正式MCP、可信范围/发送授权与对话初始Context接入，A2整体和A3复杂报表/导出未完成。本轮止于A2.3，不自动扩展功能。
+
+worker已idle，本轮owned验证进程均实际结算。真实模型/数据库、人工桌面、外部DDL和驱动并发、native强停止、安装签名及完整发布未验；没有push/fetch/tag/发布或外部操作。最终文档提交保持受验工程字节，受验SHA与文档交付SHA分别记录。
 
 ## 2026-10-14 A2.2b 本地交付
 
