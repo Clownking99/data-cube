@@ -660,3 +660,11 @@ root 已核 worker P1a 提交 f88d1fbe，逐段阅读当前 PreviewJdbcReader、
 root 在独占 build/agent-a23-root-b354c562bbd64fefbc7015551e9154ef 准备了 26 场景实际镜像探针草稿：两方言精确类型/批准、两协议 stream/nonstream 的 preview→status→final、实际 wire/RequestEvidence、旧 run 句柄拒绝、预检形态/精度变化、profile/envelope 准入、rollback 重试和 Reader getter 返回边界取消。夹具只接合成 JDBC 与数字 loopback，包含未预期 JDBC 调用的独立失败记录；尚未编译或执行，不能作为通过证据。旧探针/原件未改。
 
 main 当前只有任务与审查文档改动；开发线程继续独占 Gradle，完整新定向后暂停给 root 审查。P2 冻结链、镜像验收及 main 新复验均待后续，不扩大范围或访问真实服务。
+
+## C46 A2.3 首轮定向失败审计与修正下发
+
+worker 冻结候选 f3958bb38a4d1b4d14b8ac93175db19c33b2fb8e 的首轮完整定向已结束：929 项、913 通过、16 失败、0 跳过，不予通过。scope d4da7cd2/f369f039 的当前 XML 已由 root 独立逐项复数，982 个受验输入前后相同；实际 Gradle/root/outer exit1，四流哈希/EOF、实际 PID/创建时间/退出事件和自然 Job 空已核，无强制终止。root 原件审计在 build/agent-a23-root-b354c562bbd64fefbc7015551e9154ef/first-targeted-failure-audit.json；审计助手初次因将 failure 状态误写 failed 自行拒绝，改正枚举后重新完成核对，未改测试原件。
+
+11 项失败来自取消/物理收尾测试，5 项来自日期、时间戳和布尔标量。root 独立确认 Gate 在阻塞期间捕获并清除 interrupt，释放后才恢复，不能用它证明阻塞时持久取消意图；已下发采用实际 run 取消意图、保留 busy/UNKNOWN/零结果/helper 结算及最后发布 interrupt 的断言。另定位 CatalogJdbcFixture 的 Number/primitive long 条件表达式会对 null 元数据拆箱，已下发明确分支修正并要求新运行确认，不能改生产异常脱敏或放宽类型约束。当前仍属根因修正，不将首轮失败解释为通过。
+
+下一步 worker 保留失败原件，修正后冻结新提交并在新 UUID 完整定向；成功后停止 Gradle 交 root 审查。P2、实际镜像探针、main 功能合并和新环境复验仍未开始。生产工具默认空，真实服务/人工桌面/发布继续未验。
