@@ -14,8 +14,8 @@ import java.util.function.IntFunction;
 
 /** Synthetic JDBC only. Unknown API calls fail, rather than defaulting to an accidental success. */
 public final class CatalogJdbcFixture {
-    private static final Set<String> STRUCTURE_FIELDS=Set.of("row_kind","object_token","object_kind","name","ordinal","type_name","type_schema","type_visibility","type_length","type_precision","type_scale","nullable","comment_text","constraint_token","constraint_name","key_kind","arity","validation","enforcement","deferrable","deferred","target_schema","target_name","target_column","target_visibility","target_token","length_unit","precision_radix","type_category");
-    private static final Set<String> NUMBER_FIELDS=Set.of("ordinal","type_length","type_precision","type_scale","arity","precision_radix");
+    private static final Set<String> STRUCTURE_FIELDS=Set.of("row_kind","object_token","object_kind","name","ordinal","type_name","type_schema","type_visibility","type_length","type_precision","type_scale","nullable","comment_text","constraint_token","constraint_name","key_kind","arity","validation","enforcement","deferrable","deferred","target_schema","target_name","target_column","target_visibility","target_token","length_unit","precision_radix","type_category","datetime_precision");
+    private static final Set<String> NUMBER_FIELDS=Set.of("ordinal","type_length","type_precision","type_scale","arity","precision_radix","datetime_precision");
     public final DbType type;
     public final ConnectionManager manager;
     public volatile DatabaseProvider provider;
@@ -27,6 +27,7 @@ public final class CatalogJdbcFixture {
     public volatile IntFunction<String> name=i->"object"+i;
     public volatile java.util.function.IntToLongFunction nativeId=i->Integer.toUnsignedLong(name.apply(i).hashCode())+1;
     public volatile java.util.function.Function<String,List<Map<String,Object>>> structure=ignored->List.of();
+    public volatile java.util.function.Function<Connection,Connection> connectionAdapter=java.util.function.Function.identity();
     public volatile String boundObject;
     public final List<String> preparedSql=new CopyOnWriteArrayList<>();
     public volatile String failure="";
@@ -46,7 +47,7 @@ public final class CatalogJdbcFixture {
         ConnectionFactory factory=new ConnectionFactory() {
             public void ensureDriverLoaded() { throw new AssertionError("No driver load"); }
             public Connection open(ConnConfig config)throws SQLException {
-                opens.incrementAndGet();beforeOpen.run();fail("open");var owner=new Owner();owners.add(owner);return owner.connection;
+                opens.incrementAndGet();beforeOpen.run();fail("open");var owner=new Owner();owners.add(owner);return connectionAdapter.apply(owner.connection);
             }
             public String test(ConnConfig config) { throw new AssertionError("No real connection probe"); }
         };
@@ -95,7 +96,7 @@ public final class CatalogJdbcFixture {
             return (ResultSet)Proxy.newProxyInstance(ResultSet.class.getClassLoader(),new Class<?>[]{ResultSet.class},(p,m,a)->switch(m.getName()) {
                 case "next"->{nextCalls.incrementAndGet();beforeNext.run();int i=index.incrementAndGet();if(i==failAt)throw new SQLException("SYNTHETIC_PRIVATE_READ");yield i<(describing?facts.size():rows);}
                 case "getString"->{getters.incrementAndGet();beforeGet.run();fail("get");if(describing?!STRUCTURE_FIELDS.contains(a[0]):!a[0].equals(1)&&!a[0].equals(2))throw new AssertionError("Unadmitted string projection");Object value=describing?facts.get(index.get()).get((String)a[0]):a[0].equals(1)?name.apply(index.get()):kind;wasNull.set(value==null);yield value==null?null:value.toString();}
-                case "getInt","getLong"->{getters.incrementAndGet();beforeGet.run();fail("get");if(describing?!NUMBER_FIELDS.contains(a[0]):!m.getName().equals("getLong")||!a[0].equals(3))throw new AssertionError("Unadmitted numeric projection");Number value=describing?(Number)facts.get(index.get()).get((String)a[0]):nativeId.applyAsLong(index.get());wasNull.set(value==null);if(m.getName().equals("getLong"))yield value==null?0L:value.longValue();yield value==null?0:value.intValue();}
+                case "getInt","getLong"->{getters.incrementAndGet();beforeGet.run();fail("get");if(describing?!NUMBER_FIELDS.contains(a[0]):!m.getName().equals("getLong")||!a[0].equals(3))throw new AssertionError("Unadmitted numeric projection");Number value;if(describing)value=(Number)facts.get(index.get()).get((String)a[0]);else value=Long.valueOf(nativeId.applyAsLong(index.get()));wasNull.set(value==null);if(m.getName().equals("getLong"))yield value==null?0L:value.longValue();yield value==null?0:value.intValue();}
                 case "wasNull"->wasNull.get();
                 case "close"->{resultCloses.incrementAndGet();beforeResultClose.run();fail("result-close");yield null;}
                 case "toString"->"SyntheticCatalogCursor";

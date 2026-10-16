@@ -12,7 +12,7 @@ final class OracleAgentStructureSql {
           FROM SYS.ALL_OBJECTS WHERE OWNER = ? AND OBJECT_NAME = ? AND OBJECT_TYPE IN ('TABLE','VIEW') AND SUBOBJECT_NAME IS NULL
         ), cols AS (
           SELECT c.OWNER,c.TABLE_NAME,c.COLUMN_NAME,c.COLUMN_ID,c.DATA_TYPE,c.DATA_TYPE_OWNER,
-                 c.DATA_LENGTH,c.DATA_PRECISION,c.DATA_SCALE,c.NULLABLE,o.object_token,o.object_kind FROM SYS.ALL_TAB_COLUMNS c
+                 c.DATA_LENGTH,c.DATA_PRECISION,c.DATA_SCALE,CASE WHEN c.DATA_TYPE='DATE' THEN 0 WHEN c.DATA_TYPE LIKE 'TIMESTAMP%' THEN c.DATA_SCALE END AS datetime_precision,c.NULLABLE,o.object_token,o.object_kind FROM SYS.ALL_TAB_COLUMNS c
           JOIN obj o ON c.OWNER=o.schema_name AND c.TABLE_NAME=o.object_name
         ), facts AS (
           SELECT 0 AS section, 'OBJECT' AS row_kind,o.object_token,o.object_kind,o.object_name AS name,
@@ -25,7 +25,7 @@ final class OracleAgentStructureSql {
             CAST(NULL AS VARCHAR2(128)) AS target_schema,CAST(NULL AS VARCHAR2(128)) AS target_name,
             CAST(NULL AS VARCHAR2(128)) AS target_column,CAST(NULL AS VARCHAR2(32)) AS target_visibility,
             CAST(NULL AS VARCHAR2(40)) AS target_token,CAST(NULL AS VARCHAR2(32)) AS length_unit,
-            CAST(NULL AS NUMBER) AS precision_radix,CAST(NULL AS VARCHAR2(32)) AS type_category FROM obj o
+            CAST(NULL AS NUMBER) AS precision_radix,CAST(NULL AS VARCHAR2(32)) AS type_category,CAST(NULL AS NUMBER) AS datetime_precision FROM obj o
           UNION ALL
           SELECT 1,'COLUMN',c.object_token,c.object_kind,c.COLUMN_NAME,c.COLUMN_ID,
             CASE WHEN c.DATA_TYPE_OWNER IS NULL OR c.DATA_TYPE_OWNER=c.OWNER THEN c.DATA_TYPE END,
@@ -36,7 +36,7 @@ final class OracleAgentStructureSql {
             SUBSTR(cm.COMMENTS,1,4097),NULL,NULL,NULL,NULL,NULL,NULL,NULL,NULL,NULL,NULL,NULL,NULL,
             NULL,CASE WHEN c.DATA_LENGTH IS NOT NULL THEN 'BYTES' ELSE 'UNKNOWN' END,
             CASE c.DATA_TYPE WHEN 'FLOAT' THEN 2 WHEN 'NUMBER' THEN 10 ELSE NULL END,
-            CASE WHEN c.DATA_TYPE_OWNER IS NULL THEN 'BUILTIN' WHEN c.DATA_TYPE_OWNER=c.OWNER THEN 'USER_DEFINED' ELSE 'REDACTED' END
+            CASE WHEN c.DATA_TYPE_OWNER IS NULL THEN 'BUILTIN' WHEN c.DATA_TYPE_OWNER=c.OWNER THEN 'USER_DEFINED' ELSE 'REDACTED' END,c.datetime_precision
           FROM cols c LEFT JOIN SYS.ALL_COL_COMMENTS cm ON cm.OWNER=c.OWNER AND cm.TABLE_NAME=c.TABLE_NAME AND cm.COLUMN_NAME=c.COLUMN_NAME
           UNION ALL
           SELECT 2,'KEY_MEMBER',o.object_token,o.object_kind,visible.COLUMN_NAME,cc.POSITION,
@@ -51,7 +51,7 @@ final class OracleAgentStructureSql {
             CASE WHEN targetcol.COLUMN_NAME IS NOT NULL THEN ref.OWNER END,
             CASE WHEN targetcol.COLUMN_NAME IS NOT NULL THEN ref.TABLE_NAME END,targetcol.COLUMN_NAME,
             CASE WHEN k.CONSTRAINT_TYPE<>'R' THEN 'NONE' WHEN targetcol.COLUMN_NAME IS NOT NULL THEN 'VISIBLE' ELSE 'REDACTED' END,
-            CASE WHEN targetcol.COLUMN_NAME IS NOT NULL THEN CAST(targetobj.OBJECT_ID AS VARCHAR2(40)) END,NULL,NULL,NULL
+            CASE WHEN targetcol.COLUMN_NAME IS NOT NULL THEN CAST(targetobj.OBJECT_ID AS VARCHAR2(40)) END,NULL,NULL,NULL,NULL
           FROM obj o JOIN SYS.ALL_CONSTRAINTS k ON k.OWNER=o.schema_name AND k.TABLE_NAME=o.object_name AND k.CONSTRAINT_TYPE IN ('P','U','R')
           LEFT JOIN SYS.ALL_CONS_COLUMNS cc ON cc.OWNER=k.OWNER AND cc.TABLE_NAME=k.TABLE_NAME AND cc.CONSTRAINT_NAME=k.CONSTRAINT_NAME
           LEFT JOIN cols visible ON visible.COLUMN_NAME=cc.COLUMN_NAME
@@ -61,6 +61,6 @@ final class OracleAgentStructureSql {
           LEFT JOIN SYS.ALL_OBJECTS targetobj ON targetobj.OWNER=ref.OWNER AND targetobj.OBJECT_NAME=ref.TABLE_NAME AND targetobj.OBJECT_TYPE='TABLE' AND targetobj.SUBOBJECT_NAME IS NULL
         ) SELECT row_kind,object_token,object_kind,name,ordinal,type_name,type_schema,type_visibility,type_length,type_precision,type_scale,
           nullable,comment_text,constraint_token,constraint_name,key_kind,arity,validation,enforcement,deferrable,deferred,
-          target_schema,target_name,target_column,target_visibility,target_token,length_unit,precision_radix,type_category FROM facts ORDER BY section,constraint_token,ordinal
+          target_schema,target_name,target_column,target_visibility,target_token,length_unit,precision_radix,type_category,datetime_precision FROM facts ORDER BY section,constraint_token,ordinal
         """;
 }

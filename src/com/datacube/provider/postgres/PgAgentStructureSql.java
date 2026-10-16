@@ -15,7 +15,7 @@ final class PgAgentStructureSql {
           WHERE t.table_schema OPERATOR(pg_catalog.=) ? AND t.table_name OPERATOR(pg_catalog.=) ? AND (t.table_type OPERATOR(pg_catalog.=) 'BASE TABLE' OR t.table_type OPERATOR(pg_catalog.=) 'VIEW')
         ), cols AS (
           SELECT c.table_schema,c.table_name,c.column_name,c.ordinal_position,c.data_type,c.udt_schema,c.udt_name,c.domain_schema,c.domain_name,
-                 c.character_maximum_length,c.numeric_precision,c.numeric_precision_radix,c.numeric_scale,c.is_nullable,o.object_oid,o.object_token,o.object_kind
+                 c.character_maximum_length,c.numeric_precision,c.numeric_precision_radix,c.numeric_scale,c.datetime_precision,c.is_nullable,o.object_oid,o.object_token,o.object_kind
           FROM information_schema.columns c JOIN obj o ON c.table_schema OPERATOR(pg_catalog.=) o.schema_name AND c.table_name OPERATOR(pg_catalog.=) o.object_name
         ), facts AS (
           SELECT 0 AS section,'OBJECT'::pg_catalog.text AS row_kind,o.object_token,o.object_kind,o.object_name::pg_catalog.text AS name,
@@ -24,7 +24,7 @@ final class PgAgentStructureSql {
             NULL::pg_catalog.text AS constraint_token,NULL::pg_catalog.text AS constraint_name,NULL::pg_catalog.text AS key_kind,NULL::pg_catalog.int4 AS arity,
             NULL::pg_catalog.text AS validation,NULL::pg_catalog.text AS enforcement,NULL::pg_catalog.text AS deferrable,NULL::pg_catalog.text AS deferred,
             NULL::pg_catalog.text AS target_schema,NULL::pg_catalog.text AS target_name,NULL::pg_catalog.text AS target_column,NULL::pg_catalog.text AS target_visibility,
-            NULL::pg_catalog.text AS target_token,NULL::pg_catalog.text AS length_unit,NULL::pg_catalog.int4 AS precision_radix,NULL::pg_catalog.text AS type_category FROM obj o
+            NULL::pg_catalog.text AS target_token,NULL::pg_catalog.text AS length_unit,NULL::pg_catalog.int4 AS precision_radix,NULL::pg_catalog.text AS type_category,NULL::pg_catalog.int4 AS datetime_precision FROM obj o
           UNION ALL
           SELECT 1,'COLUMN',c.object_token,c.object_kind,c.column_name,c.ordinal_position,
             CASE WHEN c.domain_schema IS NOT NULL THEN CASE WHEN c.domain_schema OPERATOR(pg_catalog.=) c.table_schema THEN c.domain_name::pg_catalog.text END
@@ -35,7 +35,7 @@ final class PgAgentStructureSql {
             CASE WHEN c.is_nullable OPERATOR(pg_catalog.=) 'YES' THEN 'TRUE' WHEN c.is_nullable OPERATOR(pg_catalog.=) 'NO' THEN 'FALSE' ELSE 'UNKNOWN' END,
             pg_catalog.substr(d.description,1,4097),NULL,NULL,NULL,NULL,NULL,NULL,NULL,NULL,NULL,NULL,NULL,NULL,
             NULL,CASE WHEN c.character_maximum_length IS NULL THEN 'UNKNOWN' WHEN c.data_type OPERATOR(pg_catalog.=) 'bit' OR c.data_type OPERATOR(pg_catalog.=) 'bit varying' THEN 'BITS' ELSE 'CHARACTERS' END,c.numeric_precision_radix,
-            CASE WHEN c.domain_name IS NOT NULL THEN 'DOMAIN' WHEN c.data_type OPERATOR(pg_catalog.=) 'ARRAY' THEN 'ARRAY' WHEN c.udt_schema OPERATOR(pg_catalog.=) 'pg_catalog' THEN 'BUILTIN' ELSE 'USER_DEFINED' END
+            CASE WHEN c.domain_name IS NOT NULL THEN 'DOMAIN' WHEN c.data_type OPERATOR(pg_catalog.=) 'ARRAY' THEN 'ARRAY' WHEN c.udt_schema OPERATOR(pg_catalog.=) 'pg_catalog' THEN 'BUILTIN' ELSE 'USER_DEFINED' END,c.datetime_precision
           FROM cols c LEFT JOIN pg_catalog.pg_description d ON d.objoid OPERATOR(pg_catalog.=) c.object_oid AND d.objsubid OPERATOR(pg_catalog.=) c.ordinal_position AND d.classoid OPERATOR(pg_catalog.=) 'pg_catalog.pg_class'::pg_catalog.regclass
           UNION ALL
           SELECT 2,'KEY_MEMBER',o.object_token,o.object_kind,visible.column_name,positions.position,
@@ -46,7 +46,7 @@ final class PgAgentStructureSql {
             CASE WHEN targetcol.column_name IS NOT NULL THEN targetcol.table_schema::pg_catalog.text END,
             CASE WHEN targetcol.column_name IS NOT NULL THEN targetcol.table_name::pg_catalog.text END,targetcol.column_name::pg_catalog.text,
             CASE WHEN k.contype OPERATOR(pg_catalog.<>) 'f' THEN 'NONE' WHEN targetcol.column_name IS NOT NULL THEN 'VISIBLE' ELSE 'REDACTED' END,
-            CASE WHEN targetcol.column_name IS NOT NULL THEN k.confrelid::pg_catalog.text END,NULL,NULL,NULL
+            CASE WHEN targetcol.column_name IS NOT NULL THEN k.confrelid::pg_catalog.text END,NULL,NULL,NULL,NULL
           FROM obj o JOIN pg_catalog.pg_constraint k ON k.conrelid OPERATOR(pg_catalog.=) o.object_oid AND (k.contype OPERATOR(pg_catalog.=) 'p' OR k.contype OPERATOR(pg_catalog.=) 'u' OR k.contype OPERATOR(pg_catalog.=) 'f')
           LEFT JOIN LATERAL pg_catalog.generate_subscripts(k.conkey,1) positions(position) ON true
           LEFT JOIN cols visible ON visible.ordinal_position OPERATOR(pg_catalog.=) k.conkey[positions.position]
@@ -55,6 +55,6 @@ final class PgAgentStructureSql {
           LEFT JOIN information_schema.columns targetcol ON targetcol.table_schema OPERATOR(pg_catalog.=) tn.nspname AND targetcol.table_name OPERATOR(pg_catalog.=) target.relname AND targetcol.ordinal_position OPERATOR(pg_catalog.=) k.confkey[positions.position]
         ) SELECT row_kind,object_token,object_kind,name,ordinal,type_name,type_schema,type_visibility,type_length,type_precision,type_scale,
           nullable,comment_text,constraint_token,constraint_name,key_kind,arity,validation,enforcement,deferrable,deferred,
-          target_schema,target_name,target_column,target_visibility,target_token,length_unit,precision_radix,type_category FROM facts ORDER BY section,constraint_token,ordinal
+          target_schema,target_name,target_column,target_visibility,target_token,length_unit,precision_radix,type_category,datetime_precision FROM facts ORDER BY section,constraint_token,ordinal
         """;
 }

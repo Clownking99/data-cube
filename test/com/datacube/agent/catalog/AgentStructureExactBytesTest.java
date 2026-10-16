@@ -23,7 +23,7 @@ class AgentStructureExactBytesTest {
         for(int i=0;i<comments.size();i++) {
             var column=new LinkedHashMap<String,Object>();column.put("column_id",UUID);column.put("name","c"+(i+1));column.put("ordinal",i+1);
             column.put("type","numeric");column.put("type_schema","pg_catalog");column.put("type_visibility","VISIBLE");column.put("type_category","BUILTIN");column.put("type_semantics","CATALOG_ONLY");
-            column.put("length",null);column.put("length_unit","UNKNOWN");column.put("precision",18);column.put("precision_radix",10);column.put("scale",2);column.put("nullable","FALSE");column.put("comment",comments.get(i));column.put("comment_complete",true);columns.add(column);
+            column.put("length",null);column.put("length_unit","UNKNOWN");column.put("precision",18);column.put("precision_radix",10);column.put("scale",2);column.put("datetime_precision",null);column.put("nullable","FALSE");column.put("comment",comments.get(i));column.put("comment_complete",true);columns.add(column);
         }
         var row=new LinkedHashMap<String,Object>();row.put("object_id",UUID);row.put("schema","s");row.put("name",object);row.put("kind","TABLE");row.put("observation_id",UUID);row.put("observed_at",OBSERVED.toString());
         row.put("observation_boundary","PER_OBJECT_STATEMENT");row.put("structure_status","DATABASE_DECLARED");row.put("column_visibility","CURRENT_ACCOUNT_VISIBLE");row.put("columns",columns);row.put("keys",List.of());return row;
