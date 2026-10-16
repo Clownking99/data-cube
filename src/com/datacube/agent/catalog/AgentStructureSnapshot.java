@@ -14,7 +14,7 @@ final class AgentStructureSnapshot {
     record Target(String id,long databaseId) { @Override public String toString(){return "VisibleTarget[host-bound]";} }
     record Description(StrictJson.Value row,int bytes,Instant observedAt) { @Override public String toString(){return "ObjectDescription[observed]";} }
     private record Column(String id,String name,int ordinal,String type,String typeSchema,String typeVisibility,
-                          String category,Long length,String lengthUnit,Integer precision,Integer radix,Integer scale,String nullable,String comment) {
+                          String category,Long length,String lengthUnit,Integer precision,Integer radix,Integer scale,Integer datetimePrecision,String nullable,String comment) {
         @Override public String toString(){return "ColumnDescription[data]";}
     }
     private record Member(String source,String targetObject,String targetColumn) { @Override public String toString(){return "KeyMember[data]";} }
@@ -66,12 +66,12 @@ final class AgentStructureSnapshot {
             category=state(row.typeCategory(),"BUILTIN","USER_DEFINED","ARRAY","DOMAIN");
         }else if(!"REDACTED".equals(row.typeVisibility())&&row.typeSchema()==null)throw reject(Code.INVALID_METADATA);
         if(row.length()!=null&&row.length()<0||row.precision()!=null&&row.precision()<0
-                ||row.precisionRadix()!=null&&row.precisionRadix()!=2&&row.precisionRadix()!=10)throw reject(Code.INVALID_METADATA);
+                ||row.precisionRadix()!=null&&row.precisionRadix()!=2&&row.precisionRadix()!=10||row.datetimePrecision()!=null&&(row.datetimePrecision()<0||row.datetimePrecision()>9))throw reject(Code.INVALID_METADATA);
         if(row.comment()!=null)comment(row.comment());
         if(40>MAX_BYTES-bytes)throw reject(Code.STRUCTURE_LIMIT);bytes+=40; // Generated column ID length prefix + UUID UTF-8.
         var column=new Column(UUID.randomUUID().toString(),row.name(),row.ordinal(),type,typeSchema,visible?"VISIBLE":"REDACTED",category,
                 visible?row.length():null,visible?state(row.lengthUnit(),"BYTES","CHARACTERS","BITS"):"UNKNOWN",visible?row.precision():null,
-                visible?row.precisionRadix():null,visible?row.scale():null,truth(row.nullable()),row.comment());
+                visible?row.precisionRadix():null,visible?row.scale():null,visible?row.datetimePrecision():null,truth(row.nullable()),row.comment());
         columns.put(column.name(),column);
     }
     private void key(AgentStructureRow row) {
@@ -98,7 +98,7 @@ final class AgentStructureSnapshot {
         for(Column c:columns.values().stream().sorted(Comparator.comparingInt(Column::ordinal)).toList()) {
             columnRows.add(json("column_id",c.id(),"name",c.name(),"ordinal",c.ordinal(),"type",c.type(),"type_schema",c.typeSchema(),
                     "type_visibility",c.typeVisibility(),"type_category",c.category(),"type_semantics","CATALOG_ONLY", "length",c.length(),"length_unit",c.lengthUnit(),
-                    "precision",c.precision(),"precision_radix",c.radix(),"scale",c.scale(),"nullable",c.nullable(),"comment",c.comment(),"comment_complete",true));
+                    "precision",c.precision(),"precision_radix",c.radix(),"scale",c.scale(),"datetime_precision",c.datetimePrecision(),"nullable",c.nullable(),"comment",c.comment(),"comment_complete",true));
         }
         var keyRows=new ArrayList<StrictJson.Value>();
         for(Key key:keys.values()) {
@@ -132,7 +132,7 @@ final class AgentStructureSnapshot {
             if(index==7)comment(value);else identifier(value);
             bytes+=4+value.getBytes(StandardCharsets.UTF_8).length;
         }}
-        for(Number value:new Number[]{r.ordinal(),r.length(),r.precision(),r.scale(),r.arity(),r.precisionRadix()})if(value!=null)bytes+=8;
+        for(Number value:new Number[]{r.ordinal(),r.length(),r.precision(),r.scale(),r.arity(),r.precisionRadix(),r.datetimePrecision()})if(value!=null)bytes+=8;
         return bytes;
     }
     private static void comment(String value) {

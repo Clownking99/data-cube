@@ -22,13 +22,15 @@ import java.util.function.BooleanSupplier;
 /** Host-only service slice. No default application registration, configuration loading or shared JDBC. */
 public final class AgentCatalogService implements AutoCloseable {
     public static final int MAX_OBJECTS=10_000, MAX_IDENTITY_BYTES=256*1024;
-    public enum Code { AUTHORIZATION, CHANGED, BUSY, CANCELLED, TIMEOUT, DIRECTORY_LIMIT, STRUCTURE_LIMIT, SEMANTIC_LIMIT, RESULT_LIMIT, INVALID_METADATA, READ_FAILED, ARGUMENTS }
+    public enum Code { AUTHORIZATION, CHANGED, BUSY, CANCELLED, TIMEOUT, DIRECTORY_LIMIT, STRUCTURE_LIMIT, SEMANTIC_LIMIT, PREVIEW_LIMIT, UNSUPPORTED_PREVIEW, NEEDS_CLARIFICATION, RESULT_LIMIT, INVALID_METADATA, READ_FAILED, ARGUMENTS }
     public static final class Failure extends RuntimeException {
         private final Code code;
         private Failure(Code code) { super(code.name(),null,false,false); this.code=code; }
         public Code code() { return code; }
     }
-    public record Permissions(boolean readMetadata,boolean sendMetadata) {}
+    public record Permissions(boolean readMetadata,boolean sendMetadata,boolean readPreview,boolean sendPreview) {
+        public Permissions(boolean readMetadata,boolean sendMetadata){this(readMetadata,sendMetadata,false,false);}
+    }
     /** Service-owned limits; model turns, history and request budgets remain owned by AgentRuntime. */
     public record Limits(int maxRows,int maxRowBytes,int maxResponseBytes,int runTimeoutMs) {
         public Limits {
@@ -44,8 +46,8 @@ public final class AgentCatalogService implements AutoCloseable {
     private record Snapshot(List<ObjectName> objects,Instant observedAt) {}
     private record Structures(Map<String,AgentStructureSnapshot.Description> descriptions,int bytes) {}
     private static final Structures EMPTY_STRUCTURES=new Structures(Map.of(),0),REVOKED_STRUCTURES=new Structures(Map.of(),0);
-    private record Preparation(BoundSemantics snapshot,boolean installed,boolean sealed) {}
-    private static final Preparation DRAFT=new Preparation(null,false,false),EMPTY_SEALED=new Preparation(null,false,true),REVOKED_SEMANTICS=new Preparation(null,true,true);
+    private record Preparation(BoundSemantics snapshot,BoundPreviewPlans preview,boolean installed,boolean sealed) {}
+    private static final Preparation DRAFT=new Preparation(null,null,false,false),EMPTY_SEALED=new Preparation(null,null,false,true),REVOKED_SEMANTICS=new Preparation(null,null,true,true);
     private static final Snapshot REVOKED=new Snapshot(List.of(),Instant.EPOCH);
     private final ConnectionManager connections;
     private final Object admission=new Object();
@@ -53,6 +55,7 @@ public final class AgentCatalogService implements AutoCloseable {
     private final Runnable beforePublication;
     private final java.util.function.Supplier<Instant> observationClock;
     private final Runnable beforeSemanticInstall;
+    private final Runnable beforePreviewInstall;
     private long issuance;
     private final AtomicReference<CatalogGrant> activeGrant=new AtomicReference<>();
     private final AtomicReference<Job> activeJob=new AtomicReference<>();
@@ -69,10 +72,14 @@ public final class AgentCatalogService implements AutoCloseable {
         this(connections,clock,beforePublication,observationClock,()->{});
     }
     AgentCatalogService(ConnectionManager connections,java.util.function.LongSupplier clock,Runnable beforePublication,java.util.function.Supplier<Instant> observationClock,Runnable beforeSemanticInstall) {
+        this(connections,clock,beforePublication,observationClock,beforeSemanticInstall,()->{});
+    }
+    AgentCatalogService(ConnectionManager connections,java.util.function.LongSupplier clock,Runnable beforePublication,java.util.function.Supplier<Instant> observationClock,Runnable beforeSemanticInstall,Runnable beforePreviewInstall) {
         this.connections=Objects.requireNonNull(connections);this.clock=Objects.requireNonNull(clock);
         this.beforePublication=Objects.requireNonNull(beforePublication);
         this.observationClock=Objects.requireNonNull(observationClock);
         this.beforeSemanticInstall=Objects.requireNonNull(beforeSemanticInstall);
+        this.beforePreviewInstall=Objects.requireNonNull(beforePreviewInstall);
     }
 
     /** Trusted host entry. Model arguments never reach this method. Replaces the previous grant. */
@@ -119,6 +126,7 @@ public final class AgentCatalogService implements AutoCloseable {
                 for(var entry:semantic.metrics.values())context.add(context(entry.row(),entry.observedAt(),entry.usable()?Completeness.COMPLETE:Completeness.UNKNOWN));
                 for(var entry:semantic.relations.values())context.add(context(entry.row(),entry.observedAt(),entry.usable()?Completeness.COMPLETE:Completeness.UNKNOWN));
                 context.add(context(semantic.manifest,semantic.provenance.observedAt(),Completeness.COMPLETE));allowed();
+                var preview=semantics.get().preview();if(preview!=null)context.add(context(preview.manifest,preview.provenance.observedAt(),Completeness.COMPLETE));
                 try {
                     var envelopes=context.stream().map(item->AgentStructureSnapshot.json("source",AgentStructureSnapshot.json("scope",item.source().scope(),"revision",item.source().revision(),
                             "observedAt",item.source().observedAt().toString(),"sensitivity",item.source().sensitivity().name(),"completeness",item.source().completeness().name()),"fact",item.fact())).toList();
@@ -131,6 +139,10 @@ public final class AgentCatalogService implements AutoCloseable {
         }
         /** Trusted host preparation only. To change it, close this grant and prepare a newly authorized grant with fresh IDs. */
         public void installSemantics(CatalogSemantics.Snapshot snapshot){AgentCatalogService.this.install(this,snapshot);}
+        /** Trusted host only; concrete bindings are immutable approvals, never model arguments. */
+        public void installPreviewPlans(PreviewPlans.Snapshot snapshot){AgentCatalogService.this.installPreviews(this,snapshot);}
+        /** Explicit host review of sensitive approvals. Never automatically sent as metadata. */
+        public StrictJson.Value reviewPreviewPlans(){check();if(!permissions.readPreview())throw fail(Code.AUTHORIZATION);var plans=semantics.get().preview();if(plans==null)throw fail(Code.AUTHORIZATION);return plans.envelope;}
         public ToolOutput searchFields(String query,List<String> objectIds,int limit){return fields(this,query,objectIds,limit,()->{},()->false,budget.maxRows(),budget.maxRowBytes());}
         public ToolOutput metric(String key){return metricDefinition(this,key,()->{},()->false,budget.maxRows(),budget.maxRowBytes());}
         private void check() { if(!current())throw fail(Code.CHANGED); }
@@ -191,7 +203,7 @@ public final class AgentCatalogService implements AutoCloseable {
     private BoundSemantics seal(CatalogGrant grant) {
         synchronized(admission) {
             grant.check();if(activeJob.get()!=null)throw fail(Code.BUSY);var state=grant.semantics.get();
-            if(!state.sealed()){var sealed=state.installed()?new Preparation(state.snapshot(),true,true):EMPTY_SEALED;if(!grant.semantics.compareAndSet(state,sealed))throw fail(Code.CHANGED);state=sealed;}
+            if(!state.sealed()){var sealed=state.installed()?new Preparation(state.snapshot(),state.preview(),true,true):EMPTY_SEALED;if(!grant.semantics.compareAndSet(state,sealed))throw fail(Code.CHANGED);state=sealed;}
             grant.check();return state.snapshot();
         }
     }
@@ -201,9 +213,18 @@ public final class AgentCatalogService implements AutoCloseable {
         BoundSemantics candidate=BoundSemantics.bind(snapshot,structures.descriptions());beforeSemanticInstall.run();
         synchronized(admission) {
             grant.allowed();if(activeJob.get()!=null)throw fail(Code.BUSY);
-            if(grant.structures.get()!=structures||!grant.semantics.compareAndSet(state,new Preparation(candidate,true,false)))throw fail(Code.CHANGED);
+            if(grant.structures.get()!=structures||!grant.semantics.compareAndSet(state,new Preparation(candidate,null,true,false)))throw fail(Code.CHANGED);
             grant.check();
         }
+    }
+    private void installPreviews(CatalogGrant grant,PreviewPlans.Snapshot snapshot) {
+        Preparation state;Structures structures;Snapshot names;var nativeIds=new HashMap<String,Long>();
+        synchronized(admission){grant.allowed();if(!grant.permissions.readPreview())throw fail(Code.AUTHORIZATION);if(activeJob.get()!=null)throw fail(Code.BUSY);
+            state=grant.semantics.get();if(state.sealed()||state.preview()!=null)throw fail(Code.CHANGED);if(state.snapshot()==null)throw fail(Code.AUTHORIZATION);structures=grant.structures.get();names=grant.snapshot.get();
+            if(names==null||names==REVOKED)throw fail(Code.AUTHORIZATION);for(var object:names.objects())nativeIds.put(object.id(),object.databaseId());}
+        var candidate=BoundPreviewPlans.bind(snapshot,grant.target.type(),state.snapshot(),nativeIds);beforePreviewInstall.run();
+        synchronized(admission){grant.allowed();if(!grant.permissions.readPreview())throw fail(Code.AUTHORIZATION);if(activeJob.get()!=null)throw fail(Code.BUSY);
+            if(grant.structures.get()!=structures||grant.snapshot.get()!=names||!grant.semantics.compareAndSet(state,new Preparation(state.snapshot(),candidate,true,false)))throw fail(Code.CHANGED);grant.check();}
     }
     @FunctionalInterface private interface MemoryWork {ToolOutput execute(Job job);}
     private ToolOutput memory(CatalogGrant grant,Runnable check,BooleanSupplier cancelled,MemoryWork work) {

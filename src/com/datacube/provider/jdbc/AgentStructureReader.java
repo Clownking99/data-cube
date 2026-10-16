@@ -30,7 +30,7 @@ public final class AgentStructureReader {
                                 rows.getString("constraint_token"),rows.getString("constraint_name"),rows.getString("key_kind"),integer(rows,"arity"),
                                 rows.getString("validation"),rows.getString("enforcement"),rows.getString("deferrable"),rows.getString("deferred"),
                                 rows.getString("target_schema"),rows.getString("target_name"),rows.getString("target_column"),rows.getString("target_visibility"),
-                                rows.getString("target_token"),rows.getString("length_unit"),integer(rows,"precision_radix"),rows.getString("type_category"));
+                                rows.getString("target_token"),rows.getString("length_unit"),integer(rows,"precision_radix"),rows.getString("type_category"),integer(rows,"datetime_precision"));
                         check.run();control.ensureNotCancelled(activation);consumer.accept(row);
                     }
                 }

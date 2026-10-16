@@ -14,8 +14,8 @@ import java.util.function.IntFunction;
 
 /** Synthetic JDBC only. Unknown API calls fail, rather than defaulting to an accidental success. */
 public final class CatalogJdbcFixture {
-    private static final Set<String> STRUCTURE_FIELDS=Set.of("row_kind","object_token","object_kind","name","ordinal","type_name","type_schema","type_visibility","type_length","type_precision","type_scale","nullable","comment_text","constraint_token","constraint_name","key_kind","arity","validation","enforcement","deferrable","deferred","target_schema","target_name","target_column","target_visibility","target_token","length_unit","precision_radix","type_category");
-    private static final Set<String> NUMBER_FIELDS=Set.of("ordinal","type_length","type_precision","type_scale","arity","precision_radix");
+    private static final Set<String> STRUCTURE_FIELDS=Set.of("row_kind","object_token","object_kind","name","ordinal","type_name","type_schema","type_visibility","type_length","type_precision","type_scale","nullable","comment_text","constraint_token","constraint_name","key_kind","arity","validation","enforcement","deferrable","deferred","target_schema","target_name","target_column","target_visibility","target_token","length_unit","precision_radix","type_category","datetime_precision");
+    private static final Set<String> NUMBER_FIELDS=Set.of("ordinal","type_length","type_precision","type_scale","arity","precision_radix","datetime_precision");
     public final DbType type;
     public final ConnectionManager manager;
     public volatile DatabaseProvider provider;
