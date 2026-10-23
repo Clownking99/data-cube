@@ -65,7 +65,7 @@ final class AgentModelConfigurationWindow {
         keyStatus.setWrapText(true); error.setWrapText(true); state.setWrapText(true);
         error.getStyleClass().add("error-label");
         Label connection=new Label("真实连接未验证"); connection.setId("agent-connection-status");
-        Label note=new Label("本窗口只保存模型设置。模型连接由 Agent 对话页发送消息时触发，数据库工具尚未接入。默认不授权工具，也不发送元数据或预览。"); note.setWrapText(true);
+        Label note=new Label("本窗口只保存模型设置。模型连接由 Agent 对话页发送消息时触发；数据库工具仅在对话页通过“数据库范围…”显式授权后启用。默认不授权工具，也不发送元数据或预览。"); note.setWrapText(true);
         add("显示名",display); add("协议",protocol); add("Base URL",base); add("模型名",model);
         add("认证",auth); add("超时（毫秒，100–120000）",timeout); add("密钥存储",mode); add("本次密钥操作",intent); add("新密钥（不回填已有密钥）",key);
         keyAction.setWrapText(true); keyAction.setId("agent-key-action");

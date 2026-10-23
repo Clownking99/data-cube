@@ -15,28 +15,36 @@ import static com.datacube.agent.runtime.RuntimeFailure.Code.*;
 /** One owner, one physically unsettled run. No callbacks or unbounded event queues. */
 public final class AgentRuntime implements AutoCloseable {
     private final AgentConfigurationService configuration;private final HostTools tools;private final long settleNanos;
-    private final ExecutorService worker;private final ScheduledExecutorService clock;
+    private final ToolRouter.Factory routerFactory;private final ExecutorService worker;private final ScheduledExecutorService clock;
     private volatile boolean closed;private Run active;private volatile Conversation currentConversation;
     public AgentRuntime(AgentConfigurationService configuration,HostTools tools) { this(configuration,tools,Duration.ofSeconds(2)); }
     public AgentRuntime(AgentConfigurationService configuration,HostTools tools,Duration settlementTimeout) {
-        this(configuration,tools,settlementTimeout,
+        this(configuration,tools,settlementTimeout,DirectToolRouter.FACTORY,
+            Executors.newSingleThreadExecutor(r->{var t=new Thread(r,"agent-run-owner");t.setDaemon(true);return t;}),
+            Executors.newSingleThreadScheduledExecutor(r->{var t=new Thread(r,"agent-deadline-owner");t.setDaemon(true);return t;}));
+    }
+    public AgentRuntime(AgentConfigurationService configuration,HostTools tools,Duration settlementTimeout,ToolRouter.Factory routerFactory) {
+        this(configuration,tools,settlementTimeout,routerFactory,
             Executors.newSingleThreadExecutor(r->{var t=new Thread(r,"agent-run-owner");t.setDaemon(true);return t;}),
             Executors.newSingleThreadScheduledExecutor(r->{var t=new Thread(r,"agent-deadline-owner");t.setDaemon(true);return t;}));
     }
     AgentRuntime(AgentConfigurationService configuration,HostTools tools,Duration settlementTimeout,ExecutorService worker,ScheduledExecutorService clock) {
-        if(configuration==null || tools==null)throw new RuntimeFailure(ARGUMENTS);
+        this(configuration,tools,settlementTimeout,DirectToolRouter.FACTORY,worker,clock);
+    }
+    AgentRuntime(AgentConfigurationService configuration,HostTools tools,Duration settlementTimeout,ToolRouter.Factory routerFactory,ExecutorService worker,ScheduledExecutorService clock) {
+        if(configuration==null || tools==null || routerFactory==null)throw new RuntimeFailure(ARGUMENTS);
         long nanos=RuntimeData.nanos(settlementTimeout);if(nanos<TimeUnit.MILLISECONDS.toNanos(20)||nanos>TimeUnit.SECONDS.toNanos(5))throw new RuntimeFailure(ARGUMENTS);
-        this.configuration=configuration;this.tools=tools;settleNanos=nanos;
+        this.configuration=configuration;this.tools=tools;this.routerFactory=routerFactory;settleNanos=nanos;
         this.worker=worker;this.clock=clock;
     }
     public RunHandle start(Input input) {
         if(input==null)throw new RuntimeFailure(ARGUMENTS);RunSnapshot snapshot;
         synchronized(this){if(closed)throw new RuntimeFailure(CLOSED);if(active!=null)throw new RuntimeFailure(BUSY);}
         try{snapshot=configuration.snapshot();}catch(RuntimeException invalid){throw new RuntimeFailure(CONFIG_CHANGED);}
-        return startBound(input,snapshot,History.empty(snapshot.settings().model().protocol()),null);
+        return startBound(input,snapshot,History.empty(snapshot.settings().model().protocol()),null,tools);
     }
-    private RunHandle startBound(Input input,RunSnapshot snapshot,History history,Conversation conversation){
-        Run run=new Run(snapshot,input,history,conversation);
+    private RunHandle startBound(Input input,RunSnapshot snapshot,History history,Conversation conversation,HostTools runTools){
+        Run run=new Run(snapshot,input,history,conversation,runTools);
         synchronized(this){if(closed)throw new RuntimeFailure(CLOSED);if(active!=null)throw new RuntimeFailure(BUSY);active=run;}
         if(conversation!=null&&currentConversation!=conversation){synchronized(this){if(active==run)active=null;}throw new RuntimeFailure(CONTINUATION);}
         try{
@@ -56,9 +64,18 @@ public final class AgentRuntime implements AutoCloseable {
     }
     /** Publish an already acquired owner snapshot; this path never performs configuration IO. */
     public Conversation openConversation(RunSnapshot snapshot,Binding binding,ScopeAuthority authority,ConversationLimits limits){
-        if(snapshot==null||binding==null||authority==null||limits==null)throw new RuntimeFailure(ARGUMENTS);
+        return openConversation(snapshot,binding,authority,limits,tools,List.of());
+    }
+    /** A scoped conversation seals one immutable Context list and one grant-bound tool instance. */
+    public Conversation openConversation(RunSnapshot snapshot,Binding binding,ScopeAuthority authority,ConversationLimits limits,
+                                         HostTools scopedTools,List<Context> contexts){
+        if(snapshot==null||binding==null||authority==null||limits==null||scopedTools==null||contexts==null)throw new RuntimeFailure(ARGUMENTS);
+        if(contexts.size()>64)throw new RuntimeFailure(REQUEST_LIMIT);
+        var profile=snapshot.settings().profile();
+        for(var context:contexts){if(context==null)throw new RuntimeFailure(ARGUMENTS);HostTools.source(context.source(),binding,profile);}
+        contexts=List.copyOf(contexts);
         if(!snapshot.belongsTo(configuration)||!snapshot.isCurrent())throw new RuntimeFailure(CONFIG_CHANGED);
-        var conversation=new Conversation(snapshot,binding,authority,limits);Conversation old;
+        var conversation=new Conversation(snapshot,binding,authority,limits,scopedTools,contexts);Conversation old;
         synchronized(this){if(closed)throw new RuntimeFailure(CLOSED);if(active!=null)throw new RuntimeFailure(BUSY);if(!snapshot.isCurrent())throw new RuntimeFailure(CONFIG_CHANGED);old=currentConversation;currentConversation=conversation;}
         if(old!=null)old.close();return conversation;
     }
@@ -70,6 +87,7 @@ public final class AgentRuntime implements AutoCloseable {
     public final class Conversation implements AutoCloseable {
         private final UUID id=UUID.randomUUID();private final RunSnapshot snapshot;private final Binding binding;private final ScopeAuthority authority;
         private final ScopeAuthority.Lease scopeLease;private final ConversationLimits limits;private final ArrayList<Attempt> attempts=new ArrayList<>();
+        private final HostTools scopedTools;private final List<Context> contexts;
         private History history;private Continuation token;private volatile boolean closed;private String draft="";private long draftVersion,contentBytes,evidenceBytes;private int evidenceRecords;
         private final ArrayDeque<RoundEvent> pendingEvents=new ArrayDeque<>();private int pendingEventBytes;
         private final class Attempt {
@@ -77,8 +95,8 @@ public final class AgentRuntime implements AutoCloseable {
             Attempt(UserInput user,RunHandle running){this.user=user;this.running=running;submittedDraftVersion=draftVersion;}
             AttemptView view(){return new AttemptView(user,running==null?saved:running.view(),running==null?requests:running.requests(),accepted);}
         }
-        private Conversation(RunSnapshot snapshot,Binding binding,ScopeAuthority authority,ConversationLimits limits){
-            this.snapshot=snapshot;this.binding=binding;this.authority=authority;this.limits=limits;scopeLease=authority.lease(binding);
+        private Conversation(RunSnapshot snapshot,Binding binding,ScopeAuthority authority,ConversationLimits limits,HostTools scopedTools,List<Context> contexts){
+            this.snapshot=snapshot;this.binding=binding;this.authority=authority;this.limits=limits;this.scopedTools=scopedTools;this.contexts=contexts;scopeLease=authority.lease(binding);
             history=History.empty(snapshot.settings().model().protocol());token=new Continuation(this);
         }
         private boolean current(){return !closed&&!AgentRuntime.this.closed&&currentConversation==this&&snapshot.isCurrent()&&authority.isCurrent(scopeLease);}
@@ -111,7 +129,7 @@ public final class AgentRuntime implements AutoCloseable {
             refresh();checkCurrent();if(expected==null||expected.owner!=this||expected!=token)throw new RuntimeFailure(CONTINUATION);
             if(user==null)throw new RuntimeFailure(ARGUMENTS);int bytes=ConversationData.utf8(user.text(),limits.draftBytes(),REQUEST_LIMIT);
             if(attempts.size()>=limits.attempts()||bytes>limits.contentBytes()-contentBytes)throw new RuntimeFailure(CONVERSATION_LIMIT);
-            var handle=startBound(new Input(user,List.of(),binding,authority,stream),snapshot,history,this);
+            var handle=startBound(new Input(user,contexts,binding,authority,stream),snapshot,history,this,scopedTools);
             contentBytes+=bytes;attempts.add(new Attempt(user,handle));return handle;
         }
         synchronized void submitted(UUID runId){for(var attempt:attempts)if(attempt.running!=null&&attempt.running.run.id.equals(runId)&&attempt.submittedDraftVersion==draftVersion&&draft.equals(attempt.user.text())){draft="";draftVersion++;break;}}
@@ -155,26 +173,28 @@ public final class AgentRuntime implements AutoCloseable {
     }
     private final class Run {
         final UUID id=UUID.randomUUID();final Object lease=new Object();final RunSnapshot snapshot;final Input input;
-        final AgentProfile profile;final Budget budget;final long deadline;final ScopeAuthority.Lease scopeLease;
+        final AgentProfile profile;final Budget budget;final long deadline;final ScopeAuthority.Lease scopeLease;final HostTools hostTools;
         final ArrayDeque<RoundEvent> events=new ArrayDeque<>();final ArrayList<ToolFact> facts=new ArrayList<>();final ArrayList<Usage> usages=new ArrayList<>();final ArrayList<ModelRound> models=new ArrayList<>();
         final ArrayList<RequestEvidence> requests=new ArrayList<>();final Conversation conversation;final int acceptedItems;History initialHistory,candidateHistory;int evidenceBytes,eventBytes;int currentEvidenceIndex=-1;
         final Set<String> seenCalls=new HashSet<>(),issuedHandles=new HashSet<>();
         final ArrayList<HostTools.Invocation> publications=new ArrayList<>();
         final FutureTask<Void> work;volatile boolean taskEnded;volatile JdkModelTransport transport;
-        volatile AutoCloseable registration;volatile ScheduledFuture<?> ticker;
-        State state=State.REQUESTING;State terminal;Settlement settlement=Settlement.PENDING;RuntimeFailure.Code failure;
+        volatile AutoCloseable registration;volatile ScheduledFuture<?> ticker;volatile ToolRouter router;
+        State state=State.REQUESTING;State terminal;Settlement settlement=Settlement.PENDING;RuntimeFailure.Code failure;boolean settlementUnknownReported;
         Response model;int rounds,calls,rows,rowBytes;long received,requestTokens,estimate,retainedFacts;long requestDeadline,settleDeadline;
-        Run(RunSnapshot snapshot,Input input,History history,Conversation conversation){this.snapshot=snapshot;this.input=input;initialHistory=history;acceptedItems=history.itemCount();this.conversation=conversation;profile=snapshot.settings().profile();budget=profile.budget();scopeLease=input.scopeAuthority().lease(input.binding());deadline=System.nanoTime()+TimeUnit.MILLISECONDS.toNanos(budget.runTimeoutMs());work=new FutureTask<>(()->{execute();return null;});}
+        Run(RunSnapshot snapshot,Input input,History history,Conversation conversation,HostTools hostTools){this.snapshot=snapshot;this.input=input;initialHistory=history;acceptedItems=history.itemCount();this.conversation=conversation;this.hostTools=hostTools;profile=snapshot.settings().profile();budget=profile.budget();scopeLease=input.scopeAuthority().lease(input.binding());deadline=System.nanoTime()+TimeUnit.MILLISECONDS.toNanos(budget.runTimeoutMs());work=new FutureTask<>(()->{execute();return null;});}
         synchronized boolean stopped(){return terminal!=null;}
         void stop(RuntimeFailure.Code code,boolean cancelled){
             if(markStopped(code,cancelled))work.cancel(true);
         }
         boolean markStopped(RuntimeFailure.Code code,boolean cancelled){
-            List<HostTools.Invocation> abandoned;
+            List<HostTools.Invocation> abandoned;ToolRouter abandonedRouter;
             synchronized(this){if(terminal!=null)return false;failure=code;terminal=cancelled?State.CANCELLED:State.FAILED;state=State.CANCELLING;settleDeadline=System.nanoTime()+settleNanos;candidateHistory=null;
                 if(currentEvidenceIndex>=0)requests.set(currentEvidenceIndex,requests.get(currentEvidenceIndex).failed(code));
-                for(int i=0;i<facts.size();i++){var fact=facts.get(i);if(fact.state()==ToolState.RUNNING)facts.set(i,new ToolFact(fact.callId(),fact.tool(),ToolState.OUTCOME_UNKNOWN,Optional.empty()));}abandoned=List.copyOf(publications);notifyAll();}
-            abandoned.forEach(HostTools.Invocation::rejectPublication);return true;
+                for(int i=0;i<facts.size();i++){var fact=facts.get(i);if(fact.state()==ToolState.RUNNING)facts.set(i,new ToolFact(fact.callId(),fact.tool(),ToolState.OUTCOME_UNKNOWN,Optional.empty()));}abandoned=List.copyOf(publications);abandonedRouter=router;notifyAll();}
+            abandoned.forEach(HostTools.Invocation::rejectPublication);
+            if(abandonedRouter!=null)abandonedRouter.abort();
+            return true;
         }
         public void check(){
             synchronized(this){if(terminal!=null)throw new RuntimeFailure(failure==null?CANCELLED:failure);if(System.nanoTime()>=deadline)throw new RuntimeFailure(TIMEOUT);}
@@ -235,6 +255,32 @@ public final class AgentRuntime implements AutoCloseable {
         Limits limits(){return new Limits(budget.maxRequestBytes(),budget.maxResponseBytes(),budget.maxHistoryBytes(),64,Math.min(262144,budget.maxResponseBytes()),budget.maxResponseBytes(),4096);}
         void outbound(){check();for(var context:input.context())HostTools.source(context.source(),input.binding(),profile);List<ToolFact> copy;synchronized(this){copy=List.copyOf(facts);}
             for(var fact:copy)fact.output().ifPresent(output->HostTools.source(output.source(),input.binding(),profile));}
+        /** One immutable manifest and one router per run; a gateway failure never falls back to direct execution. */
+        private ToolRouter router(List<ToolDefinition> definitions){
+            var existing=router;if(existing!=null)return existing;
+            synchronized(this){if(terminal!=null)throw new RuntimeFailure(failure==null?CANCELLED:failure);}
+            GatewayProcessSpec process;
+            try{process=routerFactory.prepare(id,input.binding());}
+            catch(RuntimeFailure safe){throw safe;}catch(Exception failed){throw new RuntimeFailure(TOOL_ERROR);}
+            ToolRouter created;
+            try{created=routerFactory.open(new ToolRouter.OpenRequest(id,input.binding(),definitions,
+                    new HostCallsImpl(hostTools,profile,input.binding(),lease),process));}
+            catch(RuntimeFailure safe){discard(process);throw safe;}
+            catch(Exception failed){discard(process);throw new RuntimeFailure(TOOL_ERROR);}
+            if(created==null){discard(process);throw new RuntimeFailure(TOOL_ERROR);}
+            synchronized(this){router=created;if(terminal==null)return created;}
+            created.abort();
+            throw new RuntimeFailure(failure==null?CANCELLED:failure);
+        }
+        private void discard(GatewayProcessSpec process){
+            // Prepared scratch already belongs to this run even if factory.open fails. A failed
+            // deletion cannot be forgotten: the existing work owner retries, keeping UNKNOWN/BUSY.
+            boolean interrupted=Thread.interrupted();
+            try{for(;;){
+                try{routerFactory.discard(process);return;}
+                catch(RuntimeException pending){stop(TOOL_ERROR,false);interrupted|=Thread.interrupted();java.util.concurrent.locks.LockSupport.parkNanos(10_000_000L);}
+            }}finally{if(interrupted)Thread.currentThread().interrupt();}
+        }
         void executeOwned(){
             try{work.run();}finally{
                 // FutureTask.run waits out a concurrent cancellation interrupt before worker reuse.
@@ -245,7 +291,7 @@ public final class AgentRuntime implements AutoCloseable {
             try{
                 check();registration=configuration.onInvalidated(event->{if(!snapshot.isCurrent())stop(CONFIG_CHANGED,true);});check();
                 check();for(var context:input.context())HostTools.source(context.source(),input.binding(),profile);
-                var definitions=tools.definitions(profile,input.binding());var settings=snapshot.settings().model();
+                var definitions=hostTools.definitions(profile,input.binding());var settings=snapshot.settings().model();
                 Request request=new Request(settings.protocol(),settings.baseUri(),settings.modelName(),input.user(),input.context(),definitions,initialHistory,input.stream(),limits());
                 while(true){
                     synchronized(this){currentEvidenceIndex=-1;}
@@ -270,20 +316,21 @@ public final class AgentRuntime implements AutoCloseable {
                     }
                     var calls=response.executableCalls();var contracts=new ArrayList<SyntheticTool>();var unique=new HashSet<String>();
                     synchronized(this){if(calls.size()>budget.maxToolCalls()-this.calls)throw new RuntimeFailure(CALL_LIMIT);}
-                    for(var call:calls){check();if(!unique.add(call.callId())||seenCalls.contains(call.callId()))throw new RuntimeFailure(REPLAY);contracts.add(tools.validate(call,profile,input.binding(),issuedHandles));}
+                    for(var call:calls){check();if(!unique.add(call.callId())||seenCalls.contains(call.callId()))throw new RuntimeFailure(REPLAY);contracts.add(hostTools.validate(call,profile,input.binding(),issuedHandles));}
                     check();seenCalls.addAll(unique);var results=new ArrayList<ToolResult>();boolean clarification=false;
+                    if(!contracts.isEmpty())router(definitions);
                     for(int i=0;i<calls.size();i++){
                         check();var call=calls.get(i);var contract=contracts.get(i);int factIndex;
                         synchronized(this){if(terminal!=null)throw new RuntimeFailure(CANCELLED);this.calls++;state=State.TOOL_RUNNING;factIndex=facts.size();facts.add(new ToolFact(call.callId(),call.name(),ToolState.RUNNING,Optional.empty()));}
                         var invocation=new HostTools.Invocation(id,snapshot.revision(),input.binding(),call,lease,this::check,this::stopped,
                                 input.scopeAuthority(),budget.maxRows()-rows,budget.maxRowBytes()-rowBytes,budget.maxResponseBytes(),Math.toIntExact(Math.max(0,budget.maxHistoryBytes()-retainedFacts)));
                         synchronized(this){if(terminal!=null)throw new RuntimeFailure(CANCELLED);publications.add(invocation);}
-                        ToolOutput output;
-                        try{output=tools.execute(contract,invocation,lease);if(output==null)throw new RuntimeFailure(TOOL_ERROR);}
+                        ToolOutput output;ToolRouter.Routed routed;
+                        try{routed=router.call(contract,call,invocation);if(routed==null)throw new RuntimeFailure(TOOL_ERROR);output=routed.output();}
                         catch(Throwable failed){synchronized(this){facts.set(factIndex,new ToolFact(call.callId(),call.name(),stopped()?ToolState.OUTCOME_UNKNOWN:ToolState.ERROR,Optional.empty()));}if(failed instanceof RuntimeFailure safe)throw safe;throw new RuntimeFailure(TOOL_ERROR);}
                         check();
                         HostTools.Prepared prepared;
-                        try{prepared=HostTools.result(output,input.binding(),profile,contract,budget.maxRows()-rows,budget.maxRowBytes()-rowBytes);}
+                        try{prepared=new HostTools.Prepared(routed.fact(),routed.rowBytes(),routed.envelopeBytes());}
                         catch(RuntimeException invalid){synchronized(this){facts.set(factIndex,new ToolFact(call.callId(),call.name(),ToolState.ERROR,Optional.empty()));}throw invalid;}
                         if(prepared.envelopeBytes()>budget.maxHistoryBytes()-retainedFacts){synchronized(this){facts.set(factIndex,new ToolFact(call.callId(),call.name(),ToolState.ERROR,Optional.empty()));}throw new RuntimeFailure(HISTORY_LIMIT);}
                         if(conversation!=null)conversation.retainContent(prepared.envelopeBytes());
@@ -307,6 +354,7 @@ public final class AgentRuntime implements AutoCloseable {
                 Thread.interrupted();synchronized(this){if(terminal==null){failure=TOOL_ERROR;terminal=State.FAILED;}if(settleDeadline==0)settleDeadline=System.nanoTime()+settleNanos;}
                 List<HostTools.Invocation> retained;synchronized(this){retained=List.copyOf(publications);}
                 if(terminal!=State.COMPLETED)retained.forEach(HostTools.Invocation::rejectPublication);else retained.forEach(HostTools.Invocation::discardUnaccepted);
+                var activeRouter=router;if(activeRouter!=null)try{activeRouter.close();}catch(RuntimeException ignored){ }
                 var http=transport;if(http!=null)http.settle(settleDeadline);Thread.interrupted();
                 var listener=registration;if(listener!=null)try{listener.close();}catch(Exception ignored){ }
                 synchronized(this){for(int i=0;i<facts.size();i++){var fact=facts.get(i);if(fact.state()==ToolState.RUNNING)facts.set(i,new ToolFact(fact.callId(),fact.tool(),ToolState.OUTCOME_UNKNOWN,Optional.empty()));}}
@@ -315,15 +363,17 @@ public final class AgentRuntime implements AutoCloseable {
         void complete(State outcome){check();synchronized(this){if(terminal!=null)throw new RuntimeFailure(CANCELLED);terminal=outcome;settleDeadline=System.nanoTime()+settleNanos;}}
         void observe(){
             var http=transport;boolean client=http==null||http.clientTerminated(),executor=http==null||http.executorTerminated();
-            boolean complete=taskEnded&&client&&executor;if(complete)settled(this);
+            var activeRouter=router;var routerView=activeRouter==null?null:activeRouter.view();
+            boolean complete=taskEnded&&client&&executor&&(routerView==null||routerView.settled());if(complete)settled(this);
             synchronized(this){if(terminal==null)return;
                 if(complete){settlement=Settlement.COMPLETE;state=terminal;}
-                else if(settlement!=Settlement.COMPLETE&&settleDeadline!=0&&System.nanoTime()>=settleDeadline){settlement=Settlement.UNKNOWN;state=State.SETTLEMENT_UNKNOWN;}
+                else if(settlement!=Settlement.COMPLETE&&settleDeadline!=0&&System.nanoTime()>=settleDeadline){settlement=Settlement.UNKNOWN;state=State.SETTLEMENT_UNKNOWN;settlementUnknownReported=true;if(router!=null)router.settlementUnknown();}
                 notifyAll();}
             if(complete&&conversation!=null)conversation.completed(this);
         }
-        void publishUnknownIfDue(){if(terminal!=null&&settlement==Settlement.PENDING&&settleDeadline!=0&&System.nanoTime()>=settleDeadline){settlement=Settlement.UNKNOWN;state=State.SETTLEMENT_UNKNOWN;}}
-        synchronized View view(){publishUnknownIfDue();var http=transport;return new View(id,snapshot.revision(),state,settlement,Optional.ofNullable(failure),Optional.ofNullable(model),facts,usages,rounds,calls,rows,rowBytes,received,new Estimate(estimate),taskEnded,http==null||http.clientTerminated(),http==null||http.executorTerminated(),models,budget);}
+        void publishUnknownIfDue(){if(terminal!=null&&settlement==Settlement.PENDING&&settleDeadline!=0&&System.nanoTime()>=settleDeadline){settlement=Settlement.UNKNOWN;state=State.SETTLEMENT_UNKNOWN;settlementUnknownReported=true;if(router!=null)router.settlementUnknown();}}
+        View view(){var activeRouter=router;var routerView=activeRouter==null?null:activeRouter.view();
+            synchronized(this){publishUnknownIfDue();var http=transport;return new View(id,snapshot.revision(),state,settlement,Optional.ofNullable(failure),Optional.ofNullable(model),facts,usages,rounds,calls,rows,rowBytes,received,new Estimate(estimate),taskEnded,http==null||http.clientTerminated(),http==null||http.executorTerminated(),models,budget,Optional.ofNullable(routerView),settlementUnknownReported);}}
     }
     public synchronized boolean closedAndSettled(){return closed&&active==null&&worker.isTerminated()&&clock.isTerminated();}
     @Override public void close(){

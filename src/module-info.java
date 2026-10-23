@@ -18,6 +18,9 @@ module com.datacube {
     requires tools.jackson.core;
     requires org.fxmisc.richtext; // SQL 编辑器语法高亮（CodeArea，自动模块，由 jlink forceMerge 合并）
     requires org.fxmisc.flowless; // CodeArea 滚动容器 VirtualizedScrollPane（自动模块）
+    requires io.modelcontextprotocol.sdk.mcp.core; // A2.4 official MCP client/server SDK
+    requires mcp.json.jackson3;                    // SDK Jackson 3 mapper service (derived module name)
+    requires jdk.httpserver;                        // A2.4 loopback bridge (127.0.0.1:0)
 
     // JavaFX 通过反射实例化 Application 子类（DataCubeFx），需向 javafx.graphics 开放入口包。
     opens com.datacube to javafx.graphics;

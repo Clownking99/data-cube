@@ -10,10 +10,14 @@ import java.util.concurrent.atomic.AtomicReference;
 final class AgentConversationTabs {
     private final ContentTabPane tabs;
     private final AgentModelSession session;
-    private final Runnable configure;
+    private final Runnable configure,scope;
     private AgentConversationPane pane;
     AgentConversationTabs(ContentTabPane tabs,AgentModelSession session,Runnable configure){
+        this(tabs,session,configure,()->{});
+    }
+    AgentConversationTabs(ContentTabPane tabs,AgentModelSession session,Runnable configure,Runnable scope){
         this.tabs=Objects.requireNonNull(tabs);this.session=Objects.requireNonNull(session);this.configure=Objects.requireNonNull(configure);
+        this.scope=Objects.requireNonNull(scope);
     }
     Tab open(){
         if(!Platform.isFxApplicationThread())throw new IllegalStateException("FX_THREAD_REQUIRED");
@@ -23,7 +27,7 @@ final class AgentConversationTabs {
         }
         var created=new AtomicReference<AgentConversationPane>();
         Tab tab=tabs.openManagedTab("Agent 对话",binding -> ManagedTabFactorySequence.create(
-                () -> new AgentConversationPane(session,configure),
+                () -> new AgentConversationPane(session,configure,scope),
                 value -> {created.set(value);binding.bind(value::abortFromBackground);},
                 AgentConversationPane::start,
                 value -> new ContentTabPane.ManagedTabSpec(value.getNode(),() -> value.requestClose(false),

@@ -121,19 +121,31 @@ public final class AgentCatalogService implements AutoCloseable {
         }
         public boolean current() { return !closed&&!revoked.get()&&activeGrant.get()==this&&target.current(); }
         public Input input(UserInput user,boolean stream) {
-            var semantic=seal(this);var context=new ArrayList<com.datacube.agent.protocol.ProtocolData.Context>();
-            if(semantic!=null) {
-                allowed();for(var object:semantic.objects.values())context.add(context(object.row(),object.observedAt(),Completeness.COMPLETE));
-                for(var entry:semantic.metrics.values())context.add(context(entry.row(),entry.observedAt(),entry.usable()?Completeness.COMPLETE:Completeness.UNKNOWN));
-                for(var entry:semantic.relations.values())context.add(context(entry.row(),entry.observedAt(),entry.usable()?Completeness.COMPLETE:Completeness.UNKNOWN));
-                context.add(context(semantic.manifest,semantic.provenance.observedAt(),Completeness.COMPLETE));allowed();
-                var preview=semantics.get().preview();if(preview!=null)context.add(context(preview.manifest,preview.provenance.observedAt(),Completeness.COMPLETE));
-                try {
-                    var envelopes=context.stream().map(item->AgentStructureSnapshot.json("source",AgentStructureSnapshot.json("scope",item.source().scope(),"revision",item.source().revision(),
-                            "observedAt",item.source().observedAt().toString(),"sensitivity",item.source().sensitivity().name(),"completeness",item.source().completeness().name()),"fact",item.fact())).toList();
-                    StrictJson.array(envelopes).utf8(budget.maxResponseBytes());
-                }catch(RuntimeException limited){throw fail(Code.RESULT_LIMIT);}
-            }check();return new Input(user,context,binding,authority,stream);
+            var semantic=seal(this);List<com.datacube.agent.protocol.ProtocolData.Context> context=List.of();
+            if(semantic!=null) { allowed();context=contexts(semantic);allowed(); }
+            check();return new Input(user,context,binding,authority,stream);
+        }
+        /** Host-only candidate directory; exact schema and bounded by the same A2.1 read rules. */
+        public List<CatalogScope.ScopeObject> listObjects() {
+            return AgentCatalogService.this.listObjects(this);
+        }
+        /** Host-only atomic apply: validate exact selection, describe all, install object-only semantics, seal one bundle. */
+        public CatalogScope applyObjects(List<String> selectedIds,String label,String version,AgentProfile profile) {
+            return AgentCatalogService.this.applyObjects(this,selectedIds,label,version,profile);
+        }
+        private List<com.datacube.agent.protocol.ProtocolData.Context> contexts(BoundSemantics semantic) {
+            var context=new ArrayList<com.datacube.agent.protocol.ProtocolData.Context>();
+            for(var object:semantic.objects.values())context.add(context(object.row(),object.observedAt(),Completeness.COMPLETE));
+            for(var entry:semantic.metrics.values())context.add(context(entry.row(),entry.observedAt(),entry.usable()?Completeness.COMPLETE:Completeness.UNKNOWN));
+            for(var entry:semantic.relations.values())context.add(context(entry.row(),entry.observedAt(),entry.usable()?Completeness.COMPLETE:Completeness.UNKNOWN));
+            context.add(context(semantic.manifest,semantic.provenance.observedAt(),Completeness.COMPLETE));
+            var preview=semantics.get().preview();if(preview!=null)context.add(context(preview.manifest,preview.provenance.observedAt(),Completeness.COMPLETE));
+            try {
+                var envelopes=context.stream().map(item->AgentStructureSnapshot.json("source",AgentStructureSnapshot.json("scope",item.source().scope(),"revision",item.source().revision(),
+                        "observedAt",item.source().observedAt().toString(),"sensitivity",item.source().sensitivity().name(),"completeness",item.source().completeness().name()),"fact",item.fact())).toList();
+                StrictJson.array(envelopes).utf8(budget.maxResponseBytes());
+            }catch(RuntimeException limited){throw fail(Code.RESULT_LIMIT);}
+            return List.copyOf(context);
         }
         private com.datacube.agent.protocol.ProtocolData.Context context(StrictJson.Value value,Instant at,Completeness completeness) {
             return new com.datacube.agent.protocol.ProtocolData.Context(new Source(binding.scope(),binding.revision(),at,Sensitivity.METADATA,completeness),value);
@@ -212,6 +224,93 @@ public final class AgentCatalogService implements AutoCloseable {
         }
         return new HostTools(tools,Set.of());
     }
+    /** Host-only candidate names. Never a tool result and never a capability by itself. */
+    private List<CatalogScope.ScopeObject> listObjects(CatalogGrant grant) {
+        try { return listObjectsBound(grant); }
+        catch(RuntimeException failed) { if(grant!=null&&grant.owner==this)grant.close(); throw failed; }
+    }
+    private List<CatalogScope.ScopeObject> listObjectsBound(CatalogGrant grant) {
+        if(grant==null||grant.owner!=this)throw fail(Code.AUTHORIZATION);
+        grant.allowed();
+        Snapshot current=grant.snapshot.get();
+        if(current==null||current==REVOKED) {
+            var job=new Job(grant,()->{},()->false);
+            synchronized(admission){grant.allowed();if(closed)throw fail(Code.CHANGED);if(!activeJob.compareAndSet(null,job))throw fail(Code.BUSY);}
+            Snapshot loaded=null;
+            try {
+                try {
+                    job.check();job.start();job.check();loaded=load(job);job.check();
+                }catch(Failure|RuntimeFailure safe){grant.forgetSnapshot();throw safe;}
+                catch(Exception invalid){grant.forgetSnapshot();throw fail(job.failureCode());}
+                finally{job.finish();if(job.cancelled.get()||!grant.current())grant.forgetSnapshot();}
+                try {
+                    beforePublication.run();job.check();
+                    if(!grant.snapshot.compareAndSet(null,loaded))throw fail(Code.CHANGED);
+                    job.check();current=grant.snapshot.get();
+                }catch(RuntimeException failed){grant.snapshot.compareAndSet(loaded,null);grant.forgetSnapshot();throw failed;}
+            }finally{job.releaseSlot();}
+        }
+        if(current==null||current==REVOKED||!grant.current())throw fail(Code.CHANGED);
+        return current.objects().stream().map(object->new CatalogScope.ScopeObject(object.id(),object.name(),object.kind().name())).toList();
+    }
+
+    /** Atomic host apply. Any failure revokes the candidate grant; no partial semantics or reusable tools survive. */
+    private CatalogScope applyObjects(CatalogGrant grant,List<String> selectedIds,String label,String version,AgentProfile profile) {
+        if(grant==null||grant.owner!=this||profile==null)throw fail(Code.AUTHORIZATION);
+        try {
+            grant.allowed();
+            var snapshot=grant.snapshot.get();if(snapshot==null||snapshot==REVOKED)throw fail(Code.AUTHORIZATION);
+            var ids=selection(snapshot,selectedIds);
+            if(!profile.sendMetadata()||!profile.tools().containsAll(Set.of(SyntheticTool.SEARCH_CATALOG,SyntheticTool.DESCRIBE_OBJECTS)))
+                throw fail(Code.AUTHORIZATION);
+            grant.describe(ids);
+            var descriptions=grant.structures.get().descriptions();
+            for(String id:ids) {
+                var description=descriptions.get(id);if(description==null)throw fail(Code.AUTHORIZATION);
+                usableStructure(description);
+            }
+            Instant observed=ids.stream().map(id->descriptions.get(id).observedAt()).max(Comparator.naturalOrder()).orElseThrow();
+            var semantics=new CatalogSemantics.Snapshot(new CatalogSemantics.Provenance(label,version,observed),ids,List.of(),List.of());
+            grant.installSemantics(semantics);
+            var sealed=seal(grant);if(sealed==null)throw fail(Code.CHANGED);
+            var contexts=grant.contexts(sealed);if(contexts.size()>64)throw fail(Code.RESULT_LIMIT);
+            var tools=tools(grant);
+            var definitions=tools.definitions(profile,grant.binding);
+            var objects=ids.stream().map(id->{
+                var description=descriptions.get(id);
+                return new CatalogScope.ScopeObject(id,BoundSemantics.field(description.row(),"name").string(),BoundSemantics.field(description.row(),"kind").string());
+            }).toList();
+            grant.check();
+            return new CatalogScope(grant,grant.binding,grant.authority,contexts,tools,definitions,objects,observed,label,version);
+        }catch(RuntimeException failed){grant.close();throw failed;}
+    }
+
+    private static List<String> selection(Snapshot snapshot,List<String> selectedIds) {
+        if(selectedIds==null||selectedIds.isEmpty()||selectedIds.size()>20)throw fail(Code.ARGUMENTS);
+        var requested=new LinkedHashSet<String>();
+        for(String id:selectedIds)if(id==null||!id.matches("[0-9a-f]{8}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{12}")||!requested.add(id))throw fail(Code.ARGUMENTS);
+        var byId=new HashMap<String,ObjectName>();for(var object:snapshot.objects())byId.put(object.id(),object);
+        for(String id:selectedIds) {
+            var object=byId.get(id);if(object==null)throw fail(Code.AUTHORIZATION);
+            if(object.kind()!=TableInfo.Kind.TABLE&&object.kind()!=TableInfo.Kind.VIEW)throw fail(Code.AUTHORIZATION);
+        }
+        return List.copyOf(selectedIds);
+    }
+
+    /** Name-only or type-redacted observations are not a complete object semantic and never install. */
+    private static void usableStructure(AgentStructureSnapshot.Description description) {
+        var row=description.row();
+        if(!"DATABASE_DECLARED".equals(BoundSemantics.field(row,"structure_status").string()))throw fail(Code.INVALID_METADATA);
+        var columns=BoundSemantics.field(row,"columns");if(columns.size()<1)throw fail(Code.INVALID_METADATA);
+        for(int i=0;i<columns.size();i++) {
+            var column=columns.at(i);
+            if(!"VISIBLE".equals(BoundSemantics.field(column,"type_visibility").string())
+                    || BoundSemantics.field(column,"type").isNull())throw fail(Code.AUTHORIZATION);
+            if(!Set.of("BUILTIN","USER_DEFINED","ARRAY","DOMAIN").contains(BoundSemantics.field(column,"type_category").string()))
+                throw fail(Code.INVALID_METADATA);
+        }
+    }
+
     private BoundSemantics seal(CatalogGrant grant) {
         synchronized(admission) {
             grant.check();if(activeJob.get()!=null)throw fail(Code.BUSY);var state=grant.semantics.get();

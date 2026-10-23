@@ -1,25 +1,38 @@
 package com.datacube.fx;
 
+import com.datacube.agent.catalog.AgentCatalogService;
+import com.datacube.agent.catalog.CatalogScope;
 import com.datacube.agent.config.AgentConfigurationException;
 import com.datacube.agent.config.AgentConfigurationService;
 import com.datacube.agent.config.AgentSettings;
+import com.datacube.agent.config.AgentSettings.SyntheticTool;
 import com.datacube.agent.config.SecretChange;
+import com.datacube.agent.protocol.ProtocolData.Context;
+import com.datacube.agent.protocol.ProtocolData.ToolDefinition;
 import com.datacube.agent.runtime.*;
 import com.datacube.agent.runtime.ConversationData.*;
 import com.datacube.agent.runtime.RuntimeData.*;
+import com.datacube.spi.model.ConnConfig;
+import com.datacube.spi.model.DbType;
 
+import java.time.Duration;
+import java.time.Instant;
 import java.util.ArrayList;
 import java.util.List;
 import java.util.Map;
+import java.util.Objects;
 import java.util.Set;
 import java.util.UUID;
 import java.util.Optional;
+import java.util.concurrent.ArrayBlockingQueue;
 import java.util.concurrent.Callable;
 import java.util.concurrent.CompletableFuture;
+import java.util.concurrent.ExecutionException;
 import java.util.concurrent.ExecutorService;
-import java.util.concurrent.ArrayBlockingQueue;
 import java.util.concurrent.ThreadPoolExecutor;
 import java.util.concurrent.TimeUnit;
+import java.util.concurrent.TimeoutException;
+import java.util.concurrent.locks.LockSupport;
 import java.util.function.Consumer;
 import java.util.function.Supplier;
 
@@ -33,11 +46,110 @@ final class AgentModelSession {
         boolean succeeded(){return error==null;}
         @Override public String toString(){return "AgentConversationResult["+(error==null?"success":error)+"]";}
     }
+    enum ScopeFailure { AUTHORIZATION, CHANGED, BUSY, CANCELLED, TIMEOUT, DIRECTORY_LIMIT, STRUCTURE_LIMIT, SEMANTIC_LIMIT,
+        PREVIEW_LIMIT, UNSUPPORTED_PREVIEW, NEEDS_CLARIFICATION, RESULT_LIMIT, INVALID_METADATA, READ_FAILED, ARGUMENTS, CONFIG_CHANGED, CLOSED }
+    record ScopeResult<T>(T value,ScopeFailure error) {
+        boolean succeeded(){return error==null;}
+        @Override public String toString(){return "AgentScopeResult["+(error==null?"success":error)+"]";}
+    }
+    /** Display-safe connection fields only; id/name/type never carry URL, user or props. */
+    record ConnectionChoice(String id,String name,DbType type) {
+        ConnectionChoice {
+            if(id==null||id.isBlank()||name==null||type==null||(type!=DbType.ORACLE&&type!=DbType.POSTGRESQL))
+                throw new IllegalArgumentException("invalid connection choice");
+        }
+        @Override public String toString(){return "ScopeConnection["+type+"]";}
+    }
+    record ScopeCandidate(String id,String connectionId,String schema,long configurationRevision,long consentGeneration,List<CatalogScope.ScopeObject> objects) {
+        ScopeCandidate {
+            if(id==null||connectionId==null||schema==null||objects==null)throw new IllegalArgumentException("invalid scope candidate");
+            objects=List.copyOf(objects);
+        }
+        @Override public String toString(){return "AgentScopeCandidate[host-issued,objects="+objects.size()+"]";}
+    }
+    record ScopeView(String id,String candidateId,String connectionId,String schema,long configurationRevision,
+                     Instant observedAt,String provenanceLabel,String provenanceVersion,
+                     List<CatalogScope.ScopeObject> objects,List<Context> contexts,List<ToolDefinition> definitions,
+                     UUID conversationId,boolean valid) {
+        ScopeView {
+            if(id==null||candidateId==null||connectionId==null||schema==null||observedAt==null
+                    ||provenanceLabel==null||provenanceVersion==null||objects==null||contexts==null||definitions==null)
+                throw new IllegalArgumentException("invalid scope view");
+            objects=List.copyOf(objects);contexts=List.copyOf(contexts);definitions=List.copyOf(definitions);
+        }
+        ScopeView invalid() {
+            return new ScopeView(id,candidateId,connectionId,schema,configurationRevision,observedAt,
+                    provenanceLabel,provenanceVersion,List.of(),List.of(),List.of(),conversationId,false);
+        }
+        @Override public String toString(){return "AgentScopeView["+(valid?"valid":"invalid")+",objects="+objects.size()+"]";}
+    }
+    private record Candidate(String id,String connectionId,String schema,long configurationRevision,
+                             AgentCatalogService.Limits limits,AgentCatalogService.CatalogGrant grant,long consentGeneration,
+                             List<CatalogScope.ScopeObject> objects) {
+        @Override public String toString(){return "AgentScopeCandidateState[host-issued]";}
+    }
 
+    record ScopeConsent(long generation,boolean read,boolean send) { boolean allowed(){return read&&send;} }
+    private static final class ScopeWork {
+        final long admission; final ScopeConsent consent;
+        volatile boolean cancelled;
+        volatile AgentCatalogService.CatalogGrant grant;
+        ScopeWork(long admission,ScopeConsent consent){this.admission=admission;this.consent=consent;}
+    }
+    private ScopeConsent consent=new ScopeConsent(0,false,false);
+    private volatile ScopeWork scopeWork;
+    private int closeFailures;
+    synchronized int closeFailureCount(){return closeFailures;}
+    synchronized ScopeConsent scopeConsent(){return consent;}
+    boolean scopeOperationPending(){return scopeWork!=null||(catalog!=null&&catalog.view().busy());}
+
+    /** Host intent, not queued behind JDBC. Any change invalidates the prior consent generation. */
+    ScopeConsent updateScopeConsent(boolean read,boolean send) {
+        ScopeConsent next;boolean changed;
+        synchronized(this){
+            changed=consent.read()!=read||consent.send()!=send;
+            if(changed)consent=new ScopeConsent(consent.generation()+1,read,send);
+            next=consent;
+        }
+        if(changed&&(scopeWork!=null||candidate!=null||scope!=null||publishedScope!=null))invalidateScope(true);
+        return next;
+    }
+    private synchronized void checkScope(ScopeWork work) {
+        checkAdmission(work.admission);
+        if(scopeWork!=work||work.cancelled)throw new RuntimeFailure(RuntimeFailure.Code.CANCELLED);
+        if(!consent.allowed()||!consent.equals(work.consent))throw new RuntimeFailure(RuntimeFailure.Code.AUTHORIZATION);
+    }
+    private void attachGrant(ScopeWork work,AgentCatalogService.CatalogGrant grant) {
+        synchronized(this){work.grant=grant;}
+        try{checkScope(work);}catch(RuntimeException cancelled){grant.close();throw cancelled;}
+    }
+    /** No JDBC/SDK close or user callback: revoke capabilities now; execution retains its own owner. */
+    private void invalidateScope(boolean appliedToo) {
+        Candidate pending;CatalogScope applied=null;ScopeWork work;ScopeAuthority authority=null;
+        AgentRuntime.Conversation current=null;
+        synchronized(this){
+            work=scopeWork;if(work!=null)work.cancelled=true;
+            pending=candidate;candidate=null;
+            if(appliedToo){applied=scope;scope=null;publishedScope=null;appliedLimits=null;current=conversation;authority=conversationAuthority;}
+        }
+        if(work!=null&&work.grant!=null)work.grant.close();
+        if(pending!=null)pending.grant().close();
+        if(applied!=null)applied.close();
+        if(authority!=null)authority.close();
+        if(current!=null)current.requestCancel();
+    }
+    /** Cancel loading/applying even before an opaque candidate has been published. */
+    void cancelScopeOperation(){invalidateScope(false);}
+
+    private static final Duration DEFAULT_SETTLE=Duration.ofSeconds(10);
     private final Supplier<AgentConfigurationService> factory;
     private final ExecutorService worker;
     private final HostTools tools;
     private final Runnable beforeConversationAdmission;
+    private final ToolRouter.Factory routerFactory;
+    private final AgentCatalogService catalog;
+    private final Supplier<List<ConnConfig>> connectionSnapshot;
+    private final long settleNanos;
     private final List<Consumer<State>> listeners=new ArrayList<>();
     private AgentConfigurationService service; // Worker-owned, initialized only by admitted background work.
     private volatile AgentRuntime runtime;private volatile AgentRuntime.Conversation conversation;
@@ -46,6 +158,10 @@ final class AgentModelSession {
     private CompletableFuture<Result> closing;
     private volatile Result lastSaveResult;
     private volatile AgentConfigurationService.View publishedConfiguration;
+    private volatile CatalogScope scope;
+    private volatile Candidate candidate;
+    private volatile ScopeView publishedScope;
+    private volatile AgentCatalogService.Limits appliedLimits;
 
     AgentModelSession(Supplier<AgentConfigurationService> factory) { this(factory,new HostTools(Map.of(),Set.of())); }
     AgentModelSession(Supplier<AgentConfigurationService> factory,HostTools tools) {
@@ -55,7 +171,28 @@ final class AgentModelSession {
         this(factory,tools,worker,()->{});
     }
     AgentModelSession(Supplier<AgentConfigurationService> factory,HostTools tools,ExecutorService worker,Runnable beforeConversationAdmission) {
-        this.factory=java.util.Objects.requireNonNull(factory);this.tools=java.util.Objects.requireNonNull(tools);this.worker=java.util.Objects.requireNonNull(worker);this.beforeConversationAdmission=java.util.Objects.requireNonNull(beforeConversationAdmission);
+        this(factory,tools,worker,beforeConversationAdmission,null,null,null,DEFAULT_SETTLE);
+    }
+    /** Production-shaped session: display snapshot, catalog and gateway factory wired by the host. */
+    AgentModelSession(Supplier<AgentConfigurationService> factory,HostTools tools,ToolRouter.Factory routerFactory,
+                      AgentCatalogService catalog,Supplier<List<ConnConfig>> connectionSnapshot) {
+        this(factory,tools,new ThreadPoolExecutor(1,1,0,TimeUnit.MILLISECONDS,new ArrayBlockingQueue<>(32),
+                        Thread.ofVirtual().name("Agent-config-",0).factory(),new ThreadPoolExecutor.AbortPolicy()),
+                ()->{},routerFactory,catalog,connectionSnapshot,DEFAULT_SETTLE);
+    }
+    AgentModelSession(Supplier<AgentConfigurationService> factory,HostTools tools,ExecutorService worker,Runnable beforeConversationAdmission,
+                      ToolRouter.Factory routerFactory,AgentCatalogService catalog,Supplier<List<ConnConfig>> connectionSnapshot) {
+        this(factory,tools,worker,beforeConversationAdmission,routerFactory,catalog,connectionSnapshot,DEFAULT_SETTLE);
+    }
+    AgentModelSession(Supplier<AgentConfigurationService> factory,HostTools tools,ExecutorService worker,Runnable beforeConversationAdmission,
+                      ToolRouter.Factory routerFactory,AgentCatalogService catalog,Supplier<List<ConnConfig>> connectionSnapshot,Duration settleTimeout) {
+        this.factory=Objects.requireNonNull(factory);this.tools=Objects.requireNonNull(tools);this.worker=Objects.requireNonNull(worker);
+        this.beforeConversationAdmission=Objects.requireNonNull(beforeConversationAdmission);this.routerFactory=routerFactory;
+        if((catalog==null)!=(connectionSnapshot==null))throw new IllegalArgumentException("catalog and connection snapshot must be wired together");
+        this.catalog=catalog;this.connectionSnapshot=connectionSnapshot;
+        long nanos=Objects.requireNonNull(settleTimeout).toNanos();
+        if(nanos<TimeUnit.MILLISECONDS.toNanos(20)||nanos>TimeUnit.MINUTES.toNanos(1))throw new IllegalArgumentException("invalid settlement timeout");
+        this.settleNanos=nanos;
     }
     synchronized State state() { return state; }
     Result lastSaveResult() { return lastSaveResult; }
@@ -93,19 +230,40 @@ final class AgentModelSession {
     }
 
     private AgentConfigurationService service() {
-        if (service==null) service=java.util.Objects.requireNonNull(factory.get());
+        if (service==null) service=Objects.requireNonNull(factory.get());
         return service;
+    }
+    private AgentRuntime newRuntime() {
+        return routerFactory==null ? new AgentRuntime(service(),tools)
+                : new AgentRuntime(service(),tools,Duration.ofSeconds(2),routerFactory);
     }
     CompletableFuture<ConversationResult<ConversationView>> openConversation(long expectedRevision){
         return submitConversation(epoch->{
+            if(scopeOperationPending())throw new RuntimeFailure(RuntimeFailure.Code.BUSY);
             var snapshot=service().snapshot();if(snapshot.revision()!=expectedRevision)throw new RuntimeFailure(RuntimeFailure.Code.CONFIG_CHANGED);
             checkAdmission(epoch);
-            if(runtime==null)runtime=new AgentRuntime(service(),tools);
+            var activeScope=scope;
+            if(activeScope!=null) {
+                if(!activeScope.valid())throw new RuntimeFailure(RuntimeFailure.Code.SCOPE_CHANGED);
+                var view=publishedScope;
+                if(view==null||view.configurationRevision()!=expectedRevision)throw new RuntimeFailure(RuntimeFailure.Code.CONFIG_CHANGED);
+                var old=conversation;
+                if(old!=null){old.close();if(!awaitSettled(old,System.nanoTime()+settleNanos))throw new RuntimeFailure(RuntimeFailure.Code.BUSY);}
+                if(runtime==null)runtime=newRuntime();
+                beforeConversationAdmission.run();
+                AgentRuntime.Conversation opened=runtime.openConversation(snapshot,activeScope.binding(),activeScope.authority(),ConversationLimits.defaults(),activeScope.tools(),activeScope.contexts());
+                try{synchronized(this){checkAdmission(epoch);conversation=opened;conversationAuthority=activeScope.authority();}}
+                catch(RuntimeException failed){opened.close();throw failed;}
+                publishedScope=new ScopeView(view.id(),view.candidateId(),view.connectionId(),view.schema(),view.configurationRevision(),
+                        view.observedAt(),view.provenanceLabel(),view.provenanceVersion(),view.objects(),view.contexts(),view.definitions(),opened.view().conversationId(),true);
+                return opened.view();
+            }
+            if(runtime==null)runtime=newRuntime();
             var binding=new Binding("agent-conversation",UUID.randomUUID().toString());var authority=new ScopeAuthority(binding);
-            AgentRuntime.Conversation opened;ScopeAuthority old;
-            try{beforeConversationAdmission.run();synchronized(this){checkAdmission(epoch);opened=runtime.openConversation(snapshot,binding,authority,ConversationLimits.defaults());old=conversationAuthority;conversationAuthority=authority;conversation=opened;}}
+            AgentRuntime.Conversation openedConversation;ScopeAuthority old;
+            try{beforeConversationAdmission.run();synchronized(this){checkAdmission(epoch);openedConversation=runtime.openConversation(snapshot,binding,authority,ConversationLimits.defaults());old=conversationAuthority;conversationAuthority=authority;conversation=openedConversation;}}
             catch(Throwable failure){authority.close();throw failure;}
-            if(old!=null)old.close();return opened.view();
+            if(old!=null&&old!=authority)old.close();return openedConversation.view();
         });
     }
     /** Memory-only draft/view operations; no configuration creation, snapshot or IO on the caller. */
@@ -114,13 +272,150 @@ final class AgentModelSession {
     List<RoundEvent> pollConversationEvents(UUID conversationId,int max){var current=conversation;if(current==null||!current.view().conversationId().equals(conversationId))throw new RuntimeFailure(RuntimeFailure.Code.CONTINUATION);return current.pollRoundEvents(max);}
     /** Public fields only, published by the serial worker; never loads or touches a key. */
     Optional<AgentConfigurationService.View> configurationView(){return Optional.ofNullable(publishedConfiguration);}
+
+    /** Host-only display directory; unsupported or incomplete entries are never offered. */
+    List<ConnectionChoice> scopeConnections() {
+        if(catalog==null||connectionSnapshot==null)return List.of();
+        List<ConnConfig> configs;
+        try{configs=connectionSnapshot.get();}catch(RuntimeException unavailable){return List.of();}
+        if(configs==null)return List.of();
+        var choices=new java.util.LinkedHashMap<String,ConnectionChoice>();
+        for(var config:configs) {
+            if(config==null||config.id()==null||config.id().isBlank()||config.name()==null)continue;
+            if(config.type()!=DbType.ORACLE&&config.type()!=DbType.POSTGRESQL)continue;
+            try{choices.putIfAbsent(config.id(),new ConnectionChoice(config.id(),config.name(),config.type()));}
+            catch(RuntimeException invalid){/* Malformed display rows never enter the dialog. */}
+        }
+        return List.copyOf(choices.values());
+    }
+
+    /** Legacy host entry explicitly supplies both consents; the UI uses the generation-bearing overload. */
+    CompletableFuture<ScopeResult<ScopeCandidate>> beginScope(String connectionId,String schema,AgentCatalogService.Limits limits) {
+        return beginScope(connectionId,schema,limits,updateScopeConsent(true,true));
+    }
+    CompletableFuture<ScopeResult<ScopeCandidate>> beginScope(String connectionId,String schema,AgentCatalogService.Limits limits,ScopeConsent expectedConsent) {
+        if(catalog==null)return CompletableFuture.completedFuture(new ScopeResult<>(null,ScopeFailure.AUTHORIZATION));
+        if(connectionId==null||connectionId.isBlank()||schema==null||limits==null||
+                scopeConnections().stream().noneMatch(choice->choice.id().equals(connectionId)))
+            return CompletableFuture.completedFuture(new ScopeResult<>(null,ScopeFailure.ARGUMENTS));
+        return submitScope(work->loadCandidate(work,connectionId,schema,limits),expectedConsent);
+    }
+    private ScopeCandidate loadCandidate(ScopeWork work,String connectionId,String schema,AgentCatalogService.Limits limits) {
+        checkScope(work);
+        var previous=candidate;candidate=null;if(previous!=null)previous.grant().close();
+        var current=conversation;
+        if(current!=null){requireSettled(current);current.close();if(!awaitSettled(current,System.nanoTime()+settleNanos))throw new RuntimeFailure(RuntimeFailure.Code.BUSY);}
+        var applied=scope;scope=null;publishedScope=null;appliedLimits=null;
+        if(applied!=null)applied.close();
+        synchronized(this){checkScope(work);if(conversation==current){conversation=null;var old=conversationAuthority;conversationAuthority=null;if(old!=null)old.close();}}
+        long revision=service().snapshot().revision();
+        checkScope(work);
+        var grant=catalog.authorize(connectionId,schema,new AgentCatalogService.Permissions(true,true,false,false),limits);
+        attachGrant(work,grant);
+        try {
+            var objects=grant.listObjects();
+            if(!grant.current())throw new RuntimeFailure(RuntimeFailure.Code.SCOPE_CHANGED);
+            if(service().snapshot().revision()!=revision)throw new RuntimeFailure(RuntimeFailure.Code.CONFIG_CHANGED);
+            var live=new Candidate(UUID.randomUUID().toString(),connectionId,schema,revision,limits,grant,work.consent.generation(),List.copyOf(objects));
+            synchronized(this){checkScope(work);candidate=live;}
+            return new ScopeCandidate(live.id(),connectionId,schema,revision,live.consentGeneration(),live.objects());
+        }catch(RuntimeException failed){grant.close();throw failed;}
+    }
+
+    CompletableFuture<ScopeResult<ScopeCandidate>> refreshScope(){return refreshScope(scopeConsent());}
+    CompletableFuture<ScopeResult<ScopeCandidate>> refreshScope(ScopeConsent expectedConsent) {
+        var basis=publishedScope;var limits=appliedLimits;
+        if(basis==null||limits==null)return CompletableFuture.completedFuture(new ScopeResult<>(null,ScopeFailure.CHANGED));
+        return submitScope(work->{
+            var old=scope;scope=null;publishedScope=null;appliedLimits=null;
+            if(old!=null)old.close();
+            var current=conversation;if(current!=null)current.requestCancel();
+            return loadCandidate(work,basis.connectionId(),basis.schema(),limits);
+        },expectedConsent);
+    }
+
+    CompletableFuture<ScopeResult<ScopeView>> applyScope(String candidateId,List<String> selectedIds){return applyScope(candidateId,selectedIds,scopeConsent());}
+    CompletableFuture<ScopeResult<ScopeView>> applyScope(String candidateId,List<String> selectedIds,ScopeConsent expectedConsent) {
+        // Keep the candidate/grant reachable throughout describe/apply and the final admission fence.
+        return submitScope(work->{
+            checkScope(work);var live=candidate;
+            if(live==null||candidateId==null||!live.id().equals(candidateId)||live.consentGeneration()!=work.consent.generation())
+                throw new RuntimeFailure(RuntimeFailure.Code.SCOPE_CHANGED);
+            attachGrant(work,live.grant());
+            CatalogScope bundle=null;
+            try {
+                var snapshot=service().snapshot();
+                if(snapshot.revision()!=live.configurationRevision())throw new RuntimeFailure(RuntimeFailure.Code.CONFIG_CHANGED);
+                var profile=snapshot.settings().profile();
+                if(!profile.sendMetadata()||!profile.tools().containsAll(Set.of(SyntheticTool.SEARCH_CATALOG,SyntheticTool.DESCRIBE_OBJECTS)))
+                    throw new RuntimeFailure(RuntimeFailure.Code.AUTHORIZATION);
+                checkScope(work);
+                bundle=live.grant().applyObjects(selectedIds,"datacube-host-ui","object-only-v1",profile);
+                checkScope(work);
+                var old=conversation;
+                if(old!=null){old.close();if(!awaitSettled(old,System.nanoTime()+settleNanos))throw new RuntimeFailure(RuntimeFailure.Code.BUSY);}
+                var oldAuthority=conversationAuthority;
+                if(runtime==null)runtime=newRuntime();
+                var current=service().snapshot();
+                if(current.revision()!=live.configurationRevision())throw new RuntimeFailure(RuntimeFailure.Code.CONFIG_CHANGED);
+                beforeConversationAdmission.run();checkScope(work);
+                AgentRuntime.Conversation opened=runtime.openConversation(current,bundle.binding(),bundle.authority(),
+                        ConversationLimits.defaults(),bundle.tools(),bundle.contexts());
+                var view=new ScopeView(UUID.randomUUID().toString(),live.id(),live.connectionId(),live.schema(),live.configurationRevision(),
+                        bundle.observedAt(),bundle.provenanceLabel(),bundle.provenanceVersion(),bundle.objects(),bundle.contexts(),bundle.definitions(),
+                        opened.view().conversationId(),true);
+                try{synchronized(this){checkScope(work);conversation=opened;conversationAuthority=bundle.authority();scope=bundle;publishedScope=view;appliedLimits=live.limits();candidate=null;}}
+                catch(RuntimeException failed){opened.close();throw failed;}
+                if(oldAuthority!=null&&oldAuthority!=bundle.authority())oldAuthority.close();
+                return view;
+            }catch(RuntimeException failed){synchronized(this){if(candidate==live)candidate=null;}if(bundle!=null)bundle.close();live.grant().close();throw failed;}
+        },expectedConsent);
+    }
+
+    CompletableFuture<ScopeResult<Void>> cancelScopeCandidate(String candidateId) {
+        synchronized(this){
+            var live=candidate;
+            if(live==null||candidateId==null||!live.id().equals(candidateId))
+                return CompletableFuture.completedFuture(new ScopeResult<>(null,ScopeFailure.CHANGED));
+        }
+        cancelScopeOperation();
+        return CompletableFuture.completedFuture(new ScopeResult<>(null,scopeOperationPending()?ScopeFailure.BUSY:null));
+    }
+
+    /** Immediate intent channel: independent of the serial worker blocked in JDBC. */
+    CompletableFuture<ScopeResult<Void>> revokeScope() {
+        invalidateScope(true);
+        var current=conversation;
+        boolean busy=scopeOperationPending();
+        if(current!=null){
+            var view=current.view();
+            busy|=view.attempts().stream().anyMatch(a->a.run().settlement()!=Settlement.COMPLETE);
+            if(!busy)synchronized(this){if(conversation==current){conversation=null;conversationAuthority=null;}}
+            // Runtime retains the retired conversation until its next admission/close; no FX join.
+        }
+        return CompletableFuture.completedFuture(new ScopeResult<>(null,busy?ScopeFailure.BUSY:null));
+    }
+
+    /** Host-only read model; an invalidated scope never exposes stale contexts, objects or tools. */
+    Optional<ScopeView> scopeView() {
+        var view=publishedScope;
+        if(view==null)return Optional.empty();
+        var applied=scope;var current=conversation;
+        boolean valid=applied!=null&&applied.valid()&&current!=null&&current.view().current();
+        return Optional.of(valid?view:view.invalid());
+    }
+
     /** Page ownership cleanup, including while application admission is suspended. Background only. */
     void retireConversationAndAwait(UUID id) {
+        cancelScopeOperation();
         var current=conversation;
         if(current==null||!current.view().conversationId().equals(id))return;
+        var applied=scope;scope=null;publishedScope=null;appliedLimits=null;
+        var pending=candidate;candidate=null;
+        if(applied!=null)applied.close();
+        if(pending!=null)pending.grant().close();
         current.close();
-        try { while(!current.view().attempts().isEmpty())Thread.sleep(10); }
-        catch(InterruptedException interrupted){Thread.currentThread().interrupt();throw new RuntimeFailure(RuntimeFailure.Code.CLOSED);}
+        if(!awaitSettled(current,System.nanoTime()+settleNanos))throw new RuntimeFailure(RuntimeFailure.Code.BUSY);
         ScopeAuthority old=null;
         synchronized(this){if(conversation==current){conversation=null;old=conversationAuthority;conversationAuthority=null;}}
         if(old!=null)old.close();
@@ -138,6 +433,7 @@ final class AgentModelSession {
         var current=conversation;if(current==null||!current.view().conversationId().equals(conversationId))throw new RuntimeFailure(RuntimeFailure.Code.CONTINUATION);current.close();return null;
     });}
     @FunctionalInterface private interface ConversationOperation<T>{T call(long admission) throws Exception;}
+    @FunctionalInterface private interface ScopeOperation<T>{T call(ScopeWork work) throws Exception;}
     private synchronized void checkAdmission(long expected){if(state!=State.ACTIVE||admission!=expected)throw new RuntimeFailure(RuntimeFailure.Code.CLOSED);}
     private <T> CompletableFuture<ConversationResult<T>> submitConversation(ConversationOperation<T> operation){
         var actual=new CompletableFuture<ConversationResult<T>>();
@@ -152,6 +448,55 @@ final class AgentModelSession {
             });}catch(RuntimeException rejected){actual.complete(new ConversationResult<>(null,RuntimeFailure.Code.BUSY));}
         }return actual.copy();
     }
+    private <T> CompletableFuture<ScopeResult<T>> submitScope(ScopeOperation<T> operation,ScopeConsent expectedConsent){
+        var actual=new CompletableFuture<ScopeResult<T>>();
+        synchronized(this){
+            if(state!=State.ACTIVE)return CompletableFuture.completedFuture(new ScopeResult<>(null,ScopeFailure.CLOSED));
+            if(scopeOperationPending())return CompletableFuture.completedFuture(new ScopeResult<>(null,ScopeFailure.BUSY));
+            if(expectedConsent==null||!expectedConsent.allowed()||!consent.equals(expectedConsent))
+                return CompletableFuture.completedFuture(new ScopeResult<>(null,ScopeFailure.AUTHORIZATION));
+            var work=new ScopeWork(admission,expectedConsent);scopeWork=work;
+            try{worker.execute(()->{
+                ScopeResult<T> result;
+                try{checkScope(work);result=new ScopeResult<>(operation.call(work),null);}
+                catch(Throwable failure){if(work.grant!=null)work.grant.close();result=new ScopeResult<>(null,scopeFailure(failure));}
+                finally{synchronized(this){if(scopeWork==work)scopeWork=null;}}
+                actual.complete(result);
+            });}catch(RuntimeException rejected){scopeWork=null;actual.complete(new ScopeResult<>(null,ScopeFailure.BUSY));}
+        }return actual.copy();
+    }
+    private static ScopeFailure scopeFailure(Throwable failure) {
+        if(failure instanceof AgentCatalogService.Failure catalogFailure)return ScopeFailure.valueOf(catalogFailure.code().name());
+        if(failure instanceof RuntimeFailure runtimeFailure)return switch(runtimeFailure.code()) {
+            case CLOSED->ScopeFailure.CLOSED;case BUSY->ScopeFailure.BUSY;case CONFIG_CHANGED->ScopeFailure.CONFIG_CHANGED;
+            case CANCELLED->ScopeFailure.CANCELLED;case TIMEOUT->ScopeFailure.TIMEOUT;case AUTHORIZATION->ScopeFailure.AUTHORIZATION;
+            case ARGUMENTS->ScopeFailure.ARGUMENTS;default->ScopeFailure.CHANGED;
+        };
+        if(failure instanceof AgentConfigurationException configuration)
+            return configuration.code()==AgentConfigurationException.Code.CLOSED?ScopeFailure.CLOSED:ScopeFailure.CONFIG_CHANGED;
+        return ScopeFailure.CHANGED;
+    }
+    private static void requireSettled(AgentRuntime.Conversation conversation) {
+        for(var attempt:conversation.view().attempts())
+            if(attempt.run().settlement()!=Settlement.COMPLETE)throw new RuntimeFailure(RuntimeFailure.Code.BUSY);
+    }
+    private static boolean awaitSettled(AgentRuntime.Conversation conversation,long deadline) {
+        while(!conversation.view().attempts().isEmpty()) {
+            long remaining=deadline-System.nanoTime();if(remaining<=0)return false;
+            LockSupport.parkNanos(Math.min(remaining,2_000_000L));
+            if(Thread.interrupted()){Thread.currentThread().interrupt();return false;}
+        }
+        return true;
+    }
+    private static boolean awaitRuntime(AgentRuntime runtime,long deadline) {
+        while(!runtime.closedAndSettled()) {
+            long remaining=deadline-System.nanoTime();if(remaining<=0)return false;
+            LockSupport.parkNanos(Math.min(remaining,2_000_000L));
+            if(Thread.interrupted()){Thread.currentThread().interrupt();return false;}
+        }
+        return true;
+    }
+    private static long remaining(long deadline) { return Math.max(1,deadline-System.nanoTime()); }
 
     synchronized AutoCloseable listen(Consumer<State> listener) {
         if(listeners.size()>=32)throw new AgentConfigurationException(AgentConfigurationException.Code.CONFIG_IO);
@@ -164,47 +509,59 @@ final class AgentModelSession {
     private void transition(State from,State to) {
         List<Consumer<State>> notify;
         synchronized (this) { if (state!=from) return; state=to; admission++;notify=List.copyOf(listeners); }
-        if(to==State.SUSPENDED){var current=conversation;if(current!=null)current.requestCancel();}
+        if(to==State.SUSPENDED){invalidateScope(true);var current=conversation;if(current!=null)current.requestCancel();}
         notifyState(notify,to);
     }
 
     CompletableFuture<Result> closeAsync() {
-        List<Consumer<State>> notify;
-        synchronized (this) {
-            if (closing!=null) return closing.copy();
-            state=State.CLOSING; admission++;closing=new CompletableFuture<>(); notify=List.copyOf(listeners);
-            worker.shutdown();
-            closer=Thread.ofVirtual().name("Agent-session-close").unstarted(() -> {
-                Result result;
-                try {
+        List<Consumer<State>> notify;CompletableFuture<Result> attempt;
+        synchronized(this){
+            if(state==State.CLOSED)return closing.copy();
+            if(closing!=null&&(!closing.isDone()||(closer!=null&&closer.isAlive())))return closing.copy();
+            state=State.CLOSING;admission++;
+            attempt=new CompletableFuture<>();closing=attempt;notify=List.copyOf(listeners);
+        }
+        invalidateScope(true);
+        if(catalog!=null)catalog.retryCleanup();
+        worker.shutdown();
+        synchronized(this){
+            closer=Thread.ofVirtual().name("Agent-session-close").unstarted(()->{
+                Result result;long deadline=System.nanoTime()+settleNanos;
+                try{
                     var current=conversation;if(current!=null)current.close();
-                    worker.awaitTermination(Long.MAX_VALUE,TimeUnit.NANOSECONDS);
+                    boolean workerEnded=worker.awaitTermination(remaining(deadline),TimeUnit.NANOSECONDS);
+                    var owner=runtime;boolean settled=true;
+                    if(owner!=null){owner.close();settled=awaitRuntime(owner,deadline);}
+                    if(!workerEnded||!settled||scopeOperationPending())throw new AgentConfigurationException(AgentConfigurationException.Code.CONFIG_IO);
                     current=conversation;if(current!=null)current.close();
-                    var owner=runtime;if(owner!=null){owner.close();while(!owner.closedAndSettled())Thread.sleep(10);}
-                    if(conversationAuthority!=null)conversationAuthority.close();
-                    if(service!=null)service.close();result=new Result(null,null);
-                }
-                catch (Throwable failure) { result=new Result(null,safeCode(failure)); }
+                    var authority=conversationAuthority;if(authority!=null)authority.close();
+                    if(service!=null)service.close();
+                    conversationAuthority=null;conversation=null;result=new Result(null,null);
+                }catch(Throwable failed){result=new Result(null,safeCode(failed));}
                 List<Consumer<State>> done;
-                synchronized (this) { if(result.succeeded())state=State.CLOSED;done=List.copyOf(listeners);listeners.clear(); }
-                notifyState(done,state()); closing.complete(result);
+                synchronized(this){
+                    if(result.succeeded())state=State.CLOSED;else closeFailures++;
+                    done=List.copyOf(listeners);if(result.succeeded())listeners.clear();
+                }
+                notifyState(done,state());attempt.complete(result);
             });
             closer.start();
         }
-        notifyState(notify,State.CLOSING);
-        return closing.copy();
+        notifyState(notify,State.CLOSING);return attempt.copy();
     }
 
     void closeAndAwait() {
         var done=closeAsync();
+        long deadline=System.nanoTime()+settleNanos+TimeUnit.SECONDS.toNanos(2);
         try {
-            Result result=done.get();
-            Thread physical;synchronized(this){physical=closer;}if(physical!=null)physical.join();
-            if (!worker.awaitTermination(Long.MAX_VALUE,TimeUnit.NANOSECONDS) || !result.succeeded())
+            Result result=done.get(remaining(deadline),TimeUnit.NANOSECONDS);
+            Thread physical;synchronized(this){physical=closer;}
+            if(physical!=null)physical.join(Math.max(1,TimeUnit.NANOSECONDS.toMillis(remaining(deadline))));
+            if (!result.succeeded()||(physical!=null&&physical.isAlive())||!worker.isTerminated())
                 throw new AgentConfigurationException(AgentConfigurationException.Code.CONFIG_IO);
         } catch (InterruptedException interrupted) {
             Thread.currentThread().interrupt(); throw new AgentConfigurationException(AgentConfigurationException.Code.CONFIG_IO);
-        } catch (java.util.concurrent.ExecutionException failure) {
+        } catch (TimeoutException|ExecutionException failure) {
             throw new AgentConfigurationException(AgentConfigurationException.Code.CONFIG_IO);
         }
     }

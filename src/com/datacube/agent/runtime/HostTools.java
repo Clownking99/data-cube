@@ -85,7 +85,8 @@ public final class HostTools {
         return tools.containsKey(tool) && profile.tools().contains(tool)
                 && (tool==SyntheticTool.PREVIEW_QUERY?profile.sendPreview()&&!previewIds.isEmpty():tool==SyntheticTool.GET_JOB_STATUS?profile.sendMetadata()&&profile.sendPreview():profile.sendMetadata());
     }
-    List<ToolDefinition> definitions(AgentProfile profile,Binding binding) {
+    /** Host-only manifest; the runtime treats it as the single authority for a run. */
+    public List<ToolDefinition> definitions(AgentProfile profile,Binding binding) {
         var result=new ArrayList<ToolDefinition>();
         for(var tool:SyntheticTool.values()) if(allowed(tool,profile)) result.add(new ToolDefinition(name(tool),"Explicit host read tool",schema(tool,binding)));
         return List.copyOf(result);

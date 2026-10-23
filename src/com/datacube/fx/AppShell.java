@@ -7,6 +7,8 @@ import com.datacube.config.RecentSqlFiles;
 import com.datacube.config.ShortcutAction;
 import com.datacube.config.ShortcutSettings;
 import com.datacube.config.SqlHistoryStore;
+import com.datacube.agent.catalog.AgentCatalogService;
+import com.datacube.agent.runtime.ImageGatewayFactory;
 import com.datacube.fx.task.FxTaskScope;
 import com.datacube.fx.task.FxTaskRunner;
 import com.datacube.service.ConnectionManager;
@@ -67,6 +69,7 @@ public final class AppShell {
     private final AppSettings settings = new AppSettings();
     private final ThemeManager themeManager = new ThemeManager(settings);
     private final ConnectionManager connMgr = new ConnectionManager(cipher);
+    private final AgentCatalogService agentCatalog = new AgentCatalogService(connMgr);
     private final ObjectTreeService treeSvc = new ObjectTreeService(connMgr);
     private final DataBrowseService browseSvc = new DataBrowseService(connMgr);
     private final DataEditService editSvc = new DataEditService(connMgr);
@@ -112,10 +115,12 @@ public final class AppShell {
                 }
                 return new com.datacube.agent.config.AgentConfigurationService(file,
                         new com.datacube.config.WindowsModelSecretProtector());
-            },System.getProperty("os.name", "").toLowerCase(java.util.Locale.ROOT).startsWith("windows")));
+            },System.getProperty("os.name", "").toLowerCase(java.util.Locale.ROOT).startsWith("windows"),
+                    agentCatalog,this::connectionSnapshot,ImageGatewayFactory.FACTORY));
     private final SqlHistoryStore sqlHistory = new SqlHistoryStore();
     private final LazyValue<AgentConversationTabs> agentConversations=new LazyValue<>(() ->
             new AgentConversationTabs(contentTabs,agentModels.get().session(),() -> agentModels.get().open(
+                    root.getScene()==null?null:root.getScene().getWindow(),themeManager::applyTo),() -> agentModels.get().openScope(
                     root.getScene()==null?null:root.getScene().getWindow(),themeManager::applyTo)));
     private final ShortcutSettings shortcuts = new ShortcutSettings();
     private final TreeActions treeActions = new TreeActions();
@@ -127,6 +132,10 @@ public final class AppShell {
 
     public BorderPane getRoot() {
         return root;
+    }
+
+    private List<ConnConfig> connectionSnapshot() {
+        return connectionTree==null?List.of():connectionTree.connectionConfigsSnapshot();
     }
 
     /** 主题管理器：供外层（{@link com.datacube.DataCubeFx}）注册主窗口场景。 */
@@ -330,6 +339,7 @@ public final class AppShell {
     private void shutdownRemaining() {
         BestEffortCloseSequence.run(
                 () -> agentModels.peek().ifPresent(AgentModelConfigurations::closeFromBackground),
+                agentCatalog::close,
                 this::shutdownExistingResources);
     }
 

@@ -108,6 +108,25 @@ public final class StrictJson {
         }
         public String string() { if (!node.isString()) throw new ProtocolException(JSON); return node.asString(); }
         public java.math.BigInteger integer() { if (!node.isIntegralNumber()) throw new ProtocolException(JSON); return node.bigIntegerValue(); }
+        /** Explicit deep copy for host-to-SDK value conversion; no shared mutable tree escapes. */
+        public Object toJava() { return javaValue(node); }
+        private static Object javaValue(JsonNode value) {
+            if (value.isObject()) {
+                var result = new java.util.LinkedHashMap<String, Object>();
+                for (var entry : value.properties()) result.put(entry.getKey(), javaValue(entry.getValue()));
+                return result;
+            }
+            if (value.isArray()) {
+                var result = new java.util.ArrayList<Object>(value.size());
+                for (var child : value) result.add(javaValue(child));
+                return result;
+            }
+            if (value.isString()) return value.asString();
+            if (value.isNull()) return null;
+            if (value.isBoolean()) return value.booleanValue();
+            if (value.isIntegralNumber()) return value.bigIntegerValue();
+            return value.decimalValue();
+        }
         public byte[] utf8(int maxBytes) { return write(node, maxBytes); }
         @Override public String toString() { return "AgentJson[data]"; }
         @Override public boolean equals(Object other) { return other instanceof Value value && node.equals(value.node); }

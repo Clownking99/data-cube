@@ -57,10 +57,12 @@ class AgentConversationPaneTest {
     }
     AgentSettings settings(URI base,Protocol protocol,boolean tools){return new AgentSettings(new ModelConnection("scene-model","Scene model",protocol,base,"synthetic-scene",Authentication.BEARER,10000),new AgentProfile("scene-profile",tools?Set.of(SyntheticTool.SEARCH_CATALOG):Set.of(),tools,false,BUDGET),KeyMode.SESSION);}
     final class Harness implements AutoCloseable {
+        final boolean expectConfigured;
         final AgentModelSession session;final AtomicInteger loads=new AtomicInteger(),configure=new AtomicInteger();
         final ContentTabPane tabs;final AgentConversationTabs agent;final Scene scene;final CountDownLatch release=new CountDownLatch(1);
         AgentConfigurationService service;AgentConversationPane pane;Tab tab;
         Harness(AgentSettings seed,HostTools tools,ExecutorService worker)throws Exception{
+            expectConfigured=seed!=null;
             Supplier<AgentConfigurationService> factory=() -> {assertFalse(Platform.isFxApplicationThread());loads.incrementAndGet();service=new AgentConfigurationService(directory.resolve(UUID.randomUUID()+".properties"),PROTECTOR);if(seed!=null)try(var change=SecretChange.replace(KEY.toCharArray())){service.save(service.view().revision(),seed,change);}return service;};
             session=worker==null?new AgentModelSession(factory,tools):new AgentModelSession(factory,tools,worker);
             tabs=FxUiTestSupport.call(ContentTabPane::new);agent=new AgentConversationTabs(tabs,session,configure::incrementAndGet);
@@ -68,14 +70,14 @@ class AgentConversationPaneTest {
             open();
         }
         Harness(AgentSettings seed)throws Exception{this(seed,new HostTools(Map.of(),Set.of()),null);}
-        void open()throws Exception{fx(() -> {tab=agent.open();pane=agent.pane();scene.getRoot().applyCss();scene.getRoot().layout();});eventually(() -> loads.get()==1&&(seedReady()? !button("agent-chat-new").isDisabled():label("agent-chat-model").getText().contains("尚未配置")));}
+        void open()throws Exception{fx(() -> {tab=agent.open();pane=agent.pane();scene.getRoot().applyCss();scene.getRoot().layout();});eventually(() -> loads.get()==1&&session.configurationView().isPresent()&&(expectConfigured?seedReady()&&session.conversationView().isPresent()&&!button("agent-chat-new").isDisabled():label("agent-chat-model").getText().contains("尚未配置")));}
         boolean seedReady(){return service!=null&&session.configurationView().map(v -> v.settings().isPresent()).orElse(false);}
         void fx(Runnable action)throws Exception{FxUiTestSupport.call(() -> {action.run();return null;});}
         <T> T node(String id,Class<T> type){scene.getRoot().applyCss();scene.getRoot().layout();return type.cast(scene.lookup("#"+id));}
         Button button(String id){return node(id,Button.class);}Label label(String id){return node(id,Label.class);}TextArea draft(){return node("agent-chat-draft",TextArea.class);}
-        void send(String text)throws Exception{fx(() -> {draft().setText(text);button("agent-chat-send").fire();});}
+        void send(String text)throws Exception{fx(() -> draft().setText(text));eventually(() -> !button("agent-chat-send").isDisabled());fx(() -> button("agent-chat-send").fire());}
         void settled(int count)throws Exception{eventually(() -> session.conversationView().map(v -> v.attempts().size()==count&&v.attempts().getLast().run().settlement()==Settlement.COMPLETE).orElse(false));eventually(() -> !button("agent-chat-new").isDisabled());}
-        void eventually(BooleanSupplier predicate)throws Exception{long end=System.nanoTime()+TimeUnit.SECONDS.toNanos(8);while(!FxUiTestSupport.call(predicate::getAsBoolean)){if(System.nanoTime()>end)fail("Scene condition timed out");Thread.sleep(10);}}
+        void eventually(BooleanSupplier predicate)throws Exception{long end=System.nanoTime()+TimeUnit.SECONDS.toNanos(8);while(!FxUiTestSupport.call(predicate::getAsBoolean)){if(System.nanoTime()>end)fail("Scene condition timed out: "+session.conversationView().map(v->"current="+v.current()+",attempts="+v.attempts().stream().map(a->a.run().toString()+a.run().failure()).toList()).orElse("no conversation")+",sendDisabled="+FxUiTestSupport.call(()->button("agent-chat-send").isDisabled()));Thread.sleep(10);}}
         String visible(){scene.getRoot().applyCss();scene.getRoot().layout();StringBuilder out=new StringBuilder();walk(scene.getRoot(),out);return out.toString();}
         public void close()throws Exception{release.countDown();session.closeAndAwait();fx(() -> {if(pane!=null)pane.finalizeOnFx();});assertTrue(session.closedAndSettled());}
     }

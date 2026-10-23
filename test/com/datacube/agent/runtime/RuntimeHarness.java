@@ -26,10 +26,13 @@ final class RuntimeHarness implements AutoCloseable {
     final AgentRuntime runtime;
     final AgentSettings settings;
     RuntimeHarness(Path path,URI base,Protocol protocol,AgentProfile profile,HostTools tools,int timeout,Duration settle){
+        this(path,base,protocol,profile,tools,timeout,settle,DirectToolRouter.FACTORY);
+    }
+    RuntimeHarness(Path path,URI base,Protocol protocol,AgentProfile profile,HostTools tools,int timeout,Duration settle,ToolRouter.Factory routerFactory){
         configuration=new AgentConfigurationService(path.resolve(UUID.randomUUID()+".properties"),PROTECTOR);
         settings=new AgentSettings(new ModelConnection("synthetic","Synthetic",protocol,base,"synthetic",Authentication.BEARER,timeout),profile,KeyMode.SESSION);
         try(var key=SecretChange.replace(KEY.toCharArray())){configuration.save(configuration.view().revision(),settings,key);}
-        runtime=new AgentRuntime(configuration,tools,settle);
+        runtime=new AgentRuntime(configuration,tools,settle,routerFactory);
     }
     RuntimeHarness(Path path,URI base,Protocol protocol,HostTools tools){this(path,base,protocol,profile(DEFAULT),tools,1500,Duration.ofSeconds(1));}
     static AgentProfile profile(Budget b){return new AgentProfile("synthetic",Set.of(SyntheticTool.values()),true,true,b);}

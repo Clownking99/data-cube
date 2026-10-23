@@ -1,5 +1,18 @@
 // DataCube — Gradle + jpackage 模块化打包
 //
+// A2.4: the official MCP SDK requires two automatic JARs whose manifest names are
+// invalid JPMS identifiers. A24ModuleNames derives a copy that changes only the
+// Automatic-Module-Name manifest line; originals are never edited.
+import org.gradle.api.artifacts.transform.*
+import org.gradle.api.file.FileSystemLocation
+import org.gradle.api.provider.Provider
+import org.gradle.api.attributes.Attribute
+import java.security.MessageDigest
+import java.util.zip.ZipEntry
+import java.util.zip.ZipFile
+import java.util.zip.ZipOutputStream
+//
+//
 // 以“模块化运行时”打包，消除 fat-jar 方式下的两条 JavaFX 警告（unnamed
 // module + JavaFX 版本旧的 sun.misc.Unsafe），并产出 app-image（免安装）与
 // msi/exe（安装包）。
@@ -27,6 +40,50 @@ version = project.findProperty('appVersion') ?: '3.0.0'
 repositories {
     mavenCentral()
 }
+
+abstract class A24ModuleNames implements TransformAction<TransformParameters.None> {
+    @InputArtifact abstract Provider<FileSystemLocation> getInputArtifact()
+    static final Map LOCKS = [
+        'mcp-core-2.0.1.jar': ['1217c23097ca3bd36121ef14daf14a55ff07aa3777e31b578894407bd98a3735', 'io.modelcontextprotocol.sdk.mcp-core', 'io.modelcontextprotocol.sdk.mcp.core'],
+        'mcp-json-jackson3-2.0.1.jar': ['af8c33709d139918cd75b9ea829b9fa95d0f9fb8eea6afb326de14bbdfadc0eb', 'io.modelcontextprotocol.sdk.mcp-json-jackson3', 'mcp.json.jackson3']
+    ]
+    static String sha(File f) { MessageDigest.getInstance('SHA-256').digest(f.bytes).encodeHex().toString() }
+    void transform(TransformOutputs outputs) {
+        File input = inputArtifact.get().asFile
+        File output = outputs.file(input.name)
+        if (!LOCKS.containsKey(input.name)) { output.bytes = input.bytes; return }
+        def lock = LOCKS[input.name]
+        if (sha(input) != lock[0]) throw new GradleException('A24_SDK_ORIGINAL_SHA_CHANGED')
+        new ZipFile(input).withCloseable { zip ->
+            def entries = Collections.list(zip.entries())
+            if (entries.any { it.name.toUpperCase(Locale.ROOT) ==~ /META-INF\/.*\.(SF|RSA|DSA|EC)/ || it.name.toUpperCase(Locale.ROOT).startsWith('META-INF/SIG-') })
+                throw new GradleException('A24_SIGNED_SDK_REFUSED')
+            new ZipOutputStream(new FileOutputStream(output)).withCloseable { dest ->
+                entries.each { entry ->
+                    byte[] original = zip.getInputStream(entry).bytes
+                    byte[] data = original
+                    if (entry.name == 'META-INF/MANIFEST.MF') {
+                        String text = new String(original, java.nio.charset.StandardCharsets.UTF_8)
+                        String before = 'Automatic-Module-Name: ' + lock[1]
+                        if (text.readLines().count { it == before } != 1) throw new GradleException('A24_UNEXPECTED_MODULE_HEADER')
+                        data = text.replace(before, 'Automatic-Module-Name: ' + lock[2]).getBytes(java.nio.charset.StandardCharsets.UTF_8)
+                    }
+                    def outEntry = new ZipEntry(entry.name); outEntry.time = 0
+                    dest.putNextEntry(outEntry); dest.write(data); dest.closeEntry()
+                }
+            }
+            new ZipFile(output).withCloseable { derived ->
+                if (Collections.list(derived.entries())*.name != entries*.name) throw new GradleException('A24_SDK_ZIP_ENTRIES_CHANGED')
+                entries.findAll { it.name != 'META-INF/MANIFEST.MF' }.each { e ->
+                    if (!Arrays.equals(zip.getInputStream(e).bytes, derived.getInputStream(derived.getEntry(e.name)).bytes))
+                        throw new GradleException('A24_SDK_ENTRY_BYTES_CHANGED')
+                }
+            }
+        }
+    }
+}
+def a24ArtifactType = Attribute.of('artifactType', String)
+dependencies.registerTransform(A24ModuleNames) { from.attribute(a24ArtifactType, 'jar'); to.attribute(a24ArtifactType, 'a24-modular-jar') }
 
 // JDK 25 工具链
 java {
@@ -109,6 +166,8 @@ dependencies {
     // getUnderlineShape/getCaretShape 导致 IncompatibleClassChangeError，见 FXMisc#1284/#1285）。
     implementation 'org.fxmisc.richtext:richtextfx:0.11.6'
     implementation 'tools.jackson.core:jackson-databind:3.1.4'
+    // A2.4 official MCP SDK (tools gateway only; no database access in the child).
+    implementation 'io.modelcontextprotocol.sdk:mcp:2.0.1'
 
     // 单元测试：JUnit 5。测试在类路径（非模块路径）编译运行，可访问包内私有纯函数。
     testImplementation platform('org.junit:junit-bom:5.11.3')
@@ -120,7 +179,10 @@ dependencyLocking {
     lockMode = LockMode.STRICT
 }
 ['compileClasspath', 'runtimeClasspath', 'testCompileClasspath', 'testRuntimeClasspath'].each {
-    configurations.named(it) { resolutionStrategy.activateDependencyLocking() }
+    configurations.named(it) {
+        resolutionStrategy.activateDependencyLocking()
+        attributes.attribute(a24ArtifactType, 'a24-modular-jar')
+    }
 }
 
 // Verify the three newly admitted JSON runtime artifacts before compilation or packaging.
@@ -145,6 +207,71 @@ tasks.register('verifyAgentJsonArtifacts') {
 }
 tasks.named('compileJava') { dependsOn 'verifyAgentJsonArtifacts' }
 tasks.matching { it.name in ['jlink', 'jpackageImage'] }.configureEach { dependsOn 'verifyAgentJsonArtifacts' }
+
+// A2.4 admitted MCP graph: exact coordinate set, byte length and SHA-256 of every
+// original artifact. Resolution uses a detached raw configuration so the check is
+// against upstream bytes rather than the derived module-name copies.
+def agentMcpArtifacts = [
+    'com.ethlo.time:itu:1.14.0': [57633, '5cf40ab0cc77828ab2b875b1f3ecd71c8295d7721933476abc2e08fddcea164a'],
+    'com.fasterxml.jackson.core:jackson-annotations:2.21': [82104, '53ca085f4a150f703f49e1aabd935bd03b43e1ea3d55d135438292af22cef56b'],
+    'com.networknt:json-schema-validator:3.0.6': [580897, 'f6f727370bbc53de6d1321710b7e90288774042e69e3bb6992d6801048f56800'],
+    'io.modelcontextprotocol.sdk:mcp:2.0.1': [1857, 'c0f10b4e0eb8825dae1396c3c688b61b5df1a15ff5c0a7262a4a478d93e85f62'],
+    'io.modelcontextprotocol.sdk:mcp-core:2.0.1': [645759, '1217c23097ca3bd36121ef14daf14a55ff07aa3777e31b578894407bd98a3735'],
+    'io.modelcontextprotocol.sdk:mcp-json-jackson3:2.0.1': [11945, 'af8c33709d139918cd75b9ea829b9fa95d0f9fb8eea6afb326de14bbdfadc0eb'],
+    'io.projectreactor:reactor-core:3.7.0': [1876501, '14aebad4882def1f88389656cf9b46177f6b090bb00a0707025d76aeacaaead2'],
+    'org.reactivestreams:reactive-streams:1.0.4': [11640, 'f75ca597789b3dac58f61857b9ac2e1034a68fa672db35055a8fb4509e325f28'],
+    'org.slf4j:slf4j-api:2.0.17': [69908, '7b751d952061954d5abfed7181c1f645d336091b679891591d63329c622eb832'],
+    'org.snakeyaml:snakeyaml-engine:3.0.1': [299438, '0b638c8806112215e02e58e95cbd9e9a69d4bd540991f47553d053919994cc94'],
+    'tools.jackson.core:jackson-core:3.1.4': [598562, '3bda1cd6eff0a8d47bdfcaeae7c2bd5311d6c8ed494ef5f3e51029bb44aa9bdf'],
+    'tools.jackson.core:jackson-databind:3.1.4': [1940679, '14034bfdf392b6ebec1b4bb6c1de29d604f0aa97251259a19d5f19af8719bb20'],
+    'tools.jackson.dataformat:jackson-dataformat-yaml:3.1.4': [62583, 'f583bd16b6d39a0ec900e37948507616bb651caea58fb882560d7e63efbe56db']
+]
+tasks.register('verifyAgentMcpArtifacts') {
+    doLast {
+        def rawConfiguration = configurations.detachedConfiguration(dependencies.create('io.modelcontextprotocol.sdk:mcp:2.0.1'))
+        rawConfiguration.attributes.attribute(a24ArtifactType, 'jar')
+        def raw = rawConfiguration.resolvedConfiguration.resolvedArtifacts
+        if (raw.size() != agentMcpArtifacts.size()) throw new GradleException('AGENT_MCP_ARTIFACT_SET')
+        raw.each {
+            def coordinate = it.moduleVersion.id.toString()
+            def expected = agentMcpArtifacts[coordinate]
+            if (expected == null) throw new GradleException('AGENT_MCP_UNEXPECTED_ARTIFACT:' + coordinate)
+            if (it.file.length() != expected[0]) throw new GradleException('AGENT_MCP_ARTIFACT_LENGTH:' + coordinate)
+            def actual = MessageDigest.getInstance('SHA-256').digest(it.file.bytes).encodeHex().toString()
+            if (expected[1] != actual) throw new GradleException('AGENT_MCP_ARTIFACT_IDENTITY:' + coordinate)
+        }
+        def admitted = configurations.runtimeClasspath.resolvedConfiguration.resolvedArtifacts
+        def derived = admitted.findAll { A24ModuleNames.LOCKS.containsKey(it.file.name) }
+        if (derived.size() != A24ModuleNames.LOCKS.size()) throw new GradleException('A24_DERIVED_ARTIFACT_SET')
+        derived.each {
+            new ZipFile(it.file).withCloseable { zip ->
+                def manifest = new String(zip.getInputStream(zip.getEntry('META-INF/MANIFEST.MF')).bytes, java.nio.charset.StandardCharsets.UTF_8)
+                def expected = A24ModuleNames.LOCKS[it.file.name]
+                if (manifest.readLines().count { line -> line == 'Automatic-Module-Name: ' + expected[2] } != 1)
+                    throw new GradleException('A24_DERIVED_MODULE_NAME:' + it.file.name)
+                if (zip.getEntry('module-info.class') != null) throw new GradleException('A24_DERIVED_UNEXPECTED_DESCRIPTOR:' + it.file.name)
+            }
+        }
+        def proof = derived.collect { file ->
+            def original = raw.find { it.moduleVersion.id.toString() in ['io.modelcontextprotocol.sdk:mcp-core:2.0.1', 'io.modelcontextprotocol.sdk:mcp-json-jackson3:2.0.1'] && it.file.name == file.file.name }.file
+            def unchanged = []
+            new ZipFile(original).withCloseable { a -> new ZipFile(file.file).withCloseable { b ->
+                Collections.list(a.entries()).findAll { entry -> entry.name != 'META-INF/MANIFEST.MF' }.each { entry ->
+                    def bytes = a.getInputStream(entry).bytes
+                    if (!Arrays.equals(bytes, b.getInputStream(b.getEntry(entry.name)).bytes)) throw new GradleException('A24_PROOF_ENTRY_MISMATCH')
+                    unchanged.add([path: entry.name, sha256: MessageDigest.getInstance('SHA-256').digest(bytes).encodeHex().toString()])
+                }
+            } }
+            [file: file.file.name, originalSha256: A24ModuleNames.sha(original), derivedSha256: A24ModuleNames.sha(file.file),
+             onlyChangedEntry: 'META-INF/MANIFEST.MF', unchangedEntries: unchanged]
+        }
+        def out = layout.buildDirectory.file('agent-a24/sdk-transform-proof.json').get().asFile
+        out.parentFile.mkdirs()
+        out.text = groovy.json.JsonOutput.prettyPrint(groovy.json.JsonOutput.toJson(proof.sort { it.file }))
+    }
+}
+tasks.named('compileJava') { dependsOn 'verifyAgentMcpArtifacts' }
+tasks.matching { it.name in ['jlink', 'jpackageImage', 'jpackage'] }.configureEach { dependsOn 'verifyAgentMcpArtifacts' }
 
 // 测试与主模块化构建隔离：关闭测试的模块路径推断，使主类与测试类同处未命名模块，
 // 允许测试类以同包方式访问 JdbcDataEditor 的包内私有静态纯函数；不影响 jlink/主模块。
@@ -207,6 +334,9 @@ jlink {
     // RichTextFX 及其传递依赖均为非模块化 jar，且存在自动模块互相引用（jlink 不支持），
     // 强制合并到 merged module 中统一打包。
     forceMerge 'richtextfx', 'reactfx', 'flowless', 'undofx', 'wellbehaved'
+    // MCP SDK automatic modules: core/json third-party references cannot be jlinked
+    // as automatic modules; Reactor/reactive-streams are their runtime substrate.
+    forceMerge 'mcp', 'reactor', 'reactive-streams'
 
     // 合并模块 module-info 会 requires javafx.*（RichTextFX 依赖），需让这些 JavaFX
     // 制品在 createMergedModule 编译阶段可见，否则报“找不到模块: javafx.controls”。
@@ -226,6 +356,16 @@ jlink {
         requires 'javafx.controls'
         requires 'javafx.graphics'
         requires 'javafx.base'
+        // MCP SDK bridge transport and stdio child assume these JDK modules.
+        requires 'java.net.http'
+        requires 'jdk.httpserver'
+        excludeRequires 'javafx.controls', 'javafx.graphics', 'javafx.base', 'java.net.http', 'jdk.httpserver'
+        // Reactor's optional integrations are absent from the admitted runtime graph;
+        // keep their JAR entries intact but drop the invalid inferred provides clauses.
+        excludeProvides service: 'io.micrometer.context.ContextAccessor'
+        excludeProvides service: 'reactor.blockhound.integration.BlockHoundIntegration'
+        uses 'io.modelcontextprotocol.json.McpJsonMapperSupplier'
+        uses 'io.modelcontextprotocol.json.schema.JsonSchemaValidatorSupplier'
         uses 'java.sql.Driver'
     }
 

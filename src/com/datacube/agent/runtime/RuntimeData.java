@@ -69,7 +69,7 @@ public final class RuntimeData {
                        Optional<RuntimeFailure.Code> failure, Optional<Response> model, List<ToolFact> facts, List<Usage> usages,
                        int rounds, int calls, int rows, int rowBytes, long responseBytes, Estimate estimate,
                        boolean taskEnded, boolean clientTerminated, boolean executorTerminated, List<ModelRound> models,
-                       com.datacube.agent.config.AgentSettings.Budget budget) {
+                       com.datacube.agent.config.AgentSettings.Budget budget, Optional<ToolRouter.View> router, boolean settlementUnknownReported) {
         public View { facts=List.copyOf(facts);usages=List.copyOf(usages);models=List.copyOf(models); }
         public boolean published() { return settlement!=Settlement.PENDING; }
         @Override public String toString() { return "AgentRunView["+state+","+settlement+"]"; }

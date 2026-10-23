@@ -24,16 +24,19 @@ import java.util.function.BooleanSupplier;
 final class AgentConversationPane {
     private enum Operation { READ, OPEN, SEND }
     private final AgentModelSession session;
-    private final Runnable configure;
+    private final Runnable configure,scope;
     private final BorderPane root=new BorderPane();
     private final VBox messages=new VBox(12);
-    private final Label model=label("agent-chat-model","正在读取模型设置…"),status=label("agent-chat-status","准备中"),error=label("agent-chat-error","");
+    private final Label model=label("agent-chat-model","正在读取模型设置…"),status=label("agent-chat-status","准备中"),error=label("agent-chat-error",""),
+            scopeLabel=label("agent-chat-scope","无数据库 · 数据库工具尚未接入");
     private final TextArea draft=new TextArea();
-    private final Button send=new Button("发送"),cancel=new Button("取消"),fresh=new Button("新对话"),settings=new Button("模型配置…");
+    private final Button send=new Button("发送"),cancel=new Button("取消"),fresh=new Button("新对话"),settings=new Button("模型配置…"),
+            scopeOpen=new Button("数据库范围…");
     private final CheckBox streaming=new CheckBox("流式回答");
     private final ComboBox<RequestRef> requests=new ComboBox<>();
-    private final TextArea body=plain("agent-request-body"),provenance=plain("agent-request-source");
-    private final TitledPane details=new TitledPane();
+    private final TextArea body=plain("agent-request-body"),provenance=plain("agent-request-source"),
+            contextBody=plain("agent-context-body");
+    private final TitledPane details=new TitledPane(),contextDetails=new TitledPane();
     private final Timeline refresh=new Timeline(new KeyFrame(Duration.millis(80),event -> pulse()));
     private final Map<UUID,AttemptNodes> cards=new LinkedHashMap<>();
     private List<RequestRef> requestRefs=List.of();
@@ -46,17 +49,20 @@ final class AgentConversationPane {
     private boolean started,disposed,syncing,clearOnOpen;
     private int streamBytes;
     private long draftVersion=-1;
+    private AgentModelSession.ScopeView shownScope;
+    private String scopeKey;
     private BooleanSupplier confirmClose=this::confirmClose;
 
-    AgentConversationPane(AgentModelSession session,Runnable configure) {
-        this.session=Objects.requireNonNull(session);this.configure=Objects.requireNonNull(configure);
+    AgentConversationPane(AgentModelSession session,Runnable configure) { this(session,configure,()->{}); }
+    AgentConversationPane(AgentModelSession session,Runnable configure,Runnable scope) {
+        this.session=Objects.requireNonNull(session);this.configure=Objects.requireNonNull(configure);this.scope=Objects.requireNonNull(scope);
         root.setId("agent-conversation");root.getStyleClass().add("agent-conversation");root.setPadding(new Insets(12));
         settings.setId("agent-chat-config");settings.setOnAction(e -> this.configure.run());
-        Label scope=label("agent-chat-scope","无数据库 · 数据库工具尚未接入");
+        scopeOpen.setId("agent-chat-scope-open");scopeOpen.setOnAction(e -> this.scope.run());
         Label local=label("agent-chat-local","本地会话 · 真实模型服务兼容性未验证 · 关闭后内容不保存");
         model.maxWidthProperty().bind(root.widthProperty().subtract(24));
-        FlowPane heading=new FlowPane(12,8,model,settings);heading.getStyleClass().add("agent-chat-heading");
-        VBox top=new VBox(6,heading,scope,local);top.setPadding(new Insets(0,0,12,0));root.setTop(top);
+        FlowPane heading=new FlowPane(12,8,model,scopeOpen,settings);heading.getStyleClass().add("agent-chat-heading");
+        VBox top=new VBox(6,heading,scopeLabel,local);top.setPadding(new Insets(0,0,12,0));root.setTop(top);
         ScrollPane scroll=new ScrollPane();scroll.setId("agent-chat-messages");scroll.setFitToWidth(true);scroll.setMinSize(0,0);scroll.setHbarPolicy(ScrollPane.ScrollBarPolicy.NEVER);
         root.setCenter(scroll);
         draft.setId("agent-chat-draft");draft.setMinWidth(0);draft.setPromptText("输入消息。Enter 换行，Ctrl+Enter 发送");draft.setWrapText(true);draft.setPrefRowCount(3);
@@ -82,9 +88,12 @@ final class AgentConversationPane {
         body.setPrefRowCount(6);provenance.setPrefRowCount(4);
         details.setId("agent-request-details");details.setText("请求内容与来源");details.setContent(evidence);details.setExpanded(false);
         details.expandedProperty().addListener((o,a,b) -> {if(b)showEvidence();else{body.clear();provenance.clear();}});
-        scroll.setContent(new VBox(12,messages,details));
+        contextDetails.setId("agent-context-details");contextDetails.setText("数据库上下文（只读）");contextDetails.setContent(contextBody);
+        contextDetails.setExpanded(false);contextBody.setPrefRowCount(10);
+        contextDetails.expandedProperty().addListener((o,a,b) -> {if(b)renderScope();else contextBody.clear();});
+        scroll.setContent(new VBox(12,messages,contextDetails,details));
         VBox footer=new VBox(8,status,error,draft,actions);footer.setPadding(new Insets(12,0,0,0));root.setBottom(footer);
-        refresh.setCycleCount(Timeline.INDEFINITE);controls();
+        refresh.setCycleCount(Timeline.INDEFINITE);renderScope();controls();
     }
     Node getNode(){return root;}
     boolean disposed(){return disposed;}
@@ -137,8 +146,11 @@ final class AgentConversationPane {
         if(configuration!=null&&configuration.settings().isPresent()){
             var m=configuration.settings().orElseThrow().model();model.setText(m.modelName()+" · "+(m.protocol()==com.datacube.agent.config.AgentSettings.Protocol.RESPONSES?"Responses":"Chat Completions"));
         }else model.setText("尚未配置模型，请打开模型配置");
+        var current=session.conversationView();
+        if(operation==null||operationKind!=Operation.OPEN)adopt(current);
+        var nextScope=session.scopeView().orElse(null);String nextKey=scopeKey(nextScope);
+        if(!Objects.equals(scopeKey,nextKey)){scopeKey=nextKey;shownScope=nextScope;renderScope();}
         if(ownedId!=null){
-            var current=session.conversationView();
             if(current.isPresent()&&current.get().conversationId().equals(ownedId)){
                 view=current.get();
                 if(!closing&&view.current()&&view.draftVersion()!=draftVersion){draftVersion=view.draftVersion();setDraft(view.draft());}
@@ -148,20 +160,71 @@ final class AgentConversationPane {
         }
         controls();
     }
+    /** Scope apply/refresh/revoke can replace or remove the conversation behind this page. */
+    private void adopt(Optional<ConversationView> current){
+        if(ownedId!=null&&(current.isEmpty()||!current.get().conversationId().equals(ownedId))){
+            ownedId=null;view=null;clearPresentation();setDraft("");draftVersion=-1;
+        }
+        if(ownedId==null&&current.isPresent()&&!closing){
+            var opened=current.get();ownedId=opened.conversationId();view=opened;clearPresentation();
+            setDraft(opened.draft());draftVersion=opened.draftVersion();
+        }
+    }
+    private void renderScope(){
+        var scope=shownScope;
+        if(scope==null)scopeLabel.setText("无数据库 · 数据库工具尚未接入");
+        else if(!scope.valid())scopeLabel.setText("范围已失效，请重新授权");
+        else scopeLabel.setText("数据库范围 · "+scopeConnection(scope.connectionId())+" · Schema "+scope.schema()+" · "+scope.objects().size()+" 个对象 · 工具 "+scopeTools(scope));
+        if(contextDetails.isExpanded())contextBody.setText(contextText(scope));else contextBody.clear();
+    }
+    private String scopeConnection(String id){
+        try{
+            return session.scopeConnections().stream().filter(choice -> choice.id().equals(id))
+                    .map(choice -> choice.name()+" · "+(choice.type()==com.datacube.spi.model.DbType.ORACLE?"Oracle":"PostgreSQL"))
+                    .findFirst().orElse("已授权连接");
+        }catch(RuntimeException unavailable){return "已授权连接";}
+    }
+    private static String scopeTools(AgentModelSession.ScopeView scope){
+        return scope.definitions().isEmpty()?"无":String.join(", ",scope.definitions().stream().map(ToolDefinition::name).toList());
+    }
+    private String contextText(AgentModelSession.ScopeView scope){
+        if(scope==null)return "未应用数据库范围。";
+        if(!scope.valid())return "范围已失效，请重新授权。";
+        StringBuilder text=new StringBuilder();
+        text.append("连接：").append(scopeConnection(scope.connectionId())).append('\n')
+                .append("Schema：").append(scope.schema()).append('\n')
+                .append("来源：").append(scope.provenanceLabel()).append(" / ").append(scope.provenanceVersion()).append('\n')
+                .append("观察时间：").append(scope.observedAt()).append('\n')
+                .append("选集（").append(scope.objects().size()).append("）：\n");
+        for(var object:scope.objects())text.append("- ").append(object.name()).append(" · ").append(object.kind()).append('\n');
+        text.append("有效工具（").append(scope.definitions().size()).append("）：").append(scopeTools(scope)).append('\n')
+                .append("Context（").append(scope.contexts().size()).append("）：\n");
+        int index=0;
+        for(var context:scope.contexts()){
+            text.append("--- 第 ").append(++index).append(" 块 ---\n来源：")
+                    .append(source(context.source())).append("\n事实：").append(json(context.fact())).append('\n');
+        }
+        return text.append("以上块与应用时封存的 Context 为同一组对象；本查看器不读取数据库，也不把模型或工具输出提升为 Context。").toString();
+    }
+    private static String scopeKey(AgentModelSession.ScopeView scope){
+        return scope==null?null:scope.id()+"|"+scope.valid()+"|"+scope.conversationId()+"|"+scope.objects().size()+"|"+scope.observedAt();
+    }
     private boolean ready(){return configuration!=null&&configuration.settings().isPresent()&&configuration.keyAvailable();}
     private boolean unsettled(){return view!=null&&view.attempts().stream().anyMatch(a -> a.run().settlement()!=Settlement.COMPLETE);}
     private void controls(){
         boolean active=!closing&&!disposed&&session.state()==AgentModelSession.State.ACTIVE;
         boolean busy=operation!=null||unsettled();
+        boolean invalidScope=shownScope!=null&&!shownScope.valid();
         streaming.setDisable(!active||busy);
-        send.setDisable(!active||busy||!ready()||view==null||!view.current()||draft.getText().isBlank()||view.attempts().size()>=20);
+        send.setDisable(!active||busy||invalidScope||!ready()||view==null||!view.current()||draft.getText().isBlank()||view.attempts().size()>=20);
         cancel.setDisable(!unsettled()||disposed);
-        fresh.setDisable(!active||busy||!ready());settings.setDisable(!active||operation!=null);
-        draft.setDisable(!active||(operation!=null&&operationKind==Operation.OPEN));
+        fresh.setDisable(!active||busy||invalidScope||!ready());settings.setDisable(!active||operation!=null);
+        scopeOpen.setDisable(!active);draft.setDisable(!active||(operation!=null&&operationKind==Operation.OPEN));
         if(view==null)status.setText(ready()?(operation==null?"请点击新对话开始。":"准备本地对话…"):"请先配置模型和密钥。不会自动连接服务。");
         else if(!view.current()&&!closing)status.setText("模型设置已变化。请新建对话；旧内容不会自动发送到新服务。");
         else if(view.attempts().isEmpty())status.setText("就绪 · 仅发送本页输入和本会话已接受的历史");
         else status.setText(state(view.attempts().getLast().run()));
+        if(invalidScope)status.setText("范围已失效，请重新授权。");
         if(session.state()==AgentModelSession.State.SUSPENDED)status.setText("应用正在关闭，停止接收新消息；正在观察本次收尾。");
         if(closing)status.setText(unsettled()?"正在关闭本页，等待运行物理收尾…":"正在清理本页…");
     }
@@ -278,7 +341,7 @@ final class AgentConversationPane {
     void abortFromBackground(){
         settleFromBackground();var done=new CompletableFuture<Void>();Platform.runLater(() -> {try{finalizeOnFx();done.complete(null);}catch(Throwable failed){done.completeExceptionally(new IllegalStateException("AGENT_PAGE_CLEANUP_FAILED"));}});done.join();
     }
-    void finalizeOnFx(){requireFx();if(disposed)return;disposed=true;closing=true;refresh.stop();operation=null;view=null;ownedId=null;configuration=null;setDraft("");clearPresentation();root.setDisable(true);}
+    void finalizeOnFx(){requireFx();if(disposed)return;disposed=true;closing=true;refresh.stop();operation=null;view=null;ownedId=null;configuration=null;shownScope=null;scopeKey=null;scopeLabel.setText("无数据库 · 数据库工具尚未接入");contextBody.clear();setDraft("");clearPresentation();root.setDisable(true);}
     private static void requireFx(){if(!Platform.isFxApplicationThread())throw new IllegalStateException("FX_THREAD_REQUIRED");}
     private static Label label(String id,String value){var label=new Label(value);label.setId(id);label.setWrapText(true);label.setMinWidth(0);label.setMaxWidth(Double.MAX_VALUE);return label;}
     private static TextArea plain(String id){var result=new TextArea();result.setId(id);result.setEditable(false);result.setWrapText(true);result.setMinWidth(0);return result;}
