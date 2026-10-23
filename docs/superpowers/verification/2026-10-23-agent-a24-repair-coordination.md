@@ -1,5 +1,21 @@
 # A2.4 修复协调检查点
 
+## 最终短检查点（2026-10-23 13:19 +08:00）
+
+- **A2.4 本轮本地交付完成。** root 已独立接受 R1–R6、执行完整 F4、提交并 ff 合 main，再从实际 main 完整新隔离复验。受验代码提交 **`d3b43ef8f885c108baf927533c8db49da0ef20d4`**；其后只做交接/证据收尾提交，不改产品输入。
+- main 新证据：定向 **883/883**；clean 全量 **5619 passed / 0 failures/errors / 3 外部服务 skipped**；强制 buildSrc **8/8**；jlink/jpackageImage exit 0；实际镜像产品探针 **5/5**，3 个 IMAGE 子进程退出、scratch 删除、父 Job 自然空。所有输入/工具前后一致；main 1004 输入指纹 `b170823c53ee76a2e8ee16019ed60e5403c0529ba05c7c9ef746af87bdecc1f3`。
+- main 原件归档 `docs/agent/evidence/agent-a24-main-9ed28cc3c16a4306a9d050bcd85acbb4.raw.zip`，1121/1121 CRC/SHA，SHA `265c4d2d409725800059ad7607ca7fa20a66b322a083f26cbdb5797f28d91758`；manifest SHA `9f13ad1d835a9f96856281129052d0416c7c315f16968bc1de2a7d845e8a8f68`。交接及未验项见 [本地交付单](../../handoffs/2026-10-23-agent-a24-local-delivery.md) 和 [root 验收](../../agent/a2-4-root-acceptance.md)。
+- worker 继续 idle/frozen；最近已消费 turn/cursor 仍 `01a166dd-75db-7160-926e-1df1c37f7e80` / `31361a72-622d-4415-b9ba-3335ecc2481a:5`，没有必要再唤醒、派工或重读源码。root 已释放 Gradle，没有运行中的验收进程。
+- 真实 Oracle/PG/Redis/模型、人工桌面、外部 DDL 即时失效、跨用户隔离、缺失上游许可文本/发布资料、签名安装和外部发布未验；3 项跳过不算通过。保留全部历史失败，未推送/打 tag，不自动扩展 A3。按维护者授权，交付收尾后将 datacube 跟进设为 PAUSED；旧 datacube-g9 保持 PAUSED。
+
+## 当前短检查点（2026-10-23 13:04 +08:00）
+
+- A2.4 已由 root 本地提交并快进合入 **main `d3b43ef8f885c108baf927533c8db49da0ef20d4`**，当前实际分支 main；未 push/tag。worker 仍 idle/frozen，不下发开发、不重复读取其会话。
+- 当前目标/所有者：root 正执行 main 新隔离完整复验，代码保持冻结。目录 `build/a24-main-9ed28cc3c16a4306a9d050bcd85acbb4/`，新依赖缓存 `build/a24mc-9ed28cc3`，新 C 盘独占临时根及已核短路径 `DA129E~1`。最新已消费 worker cursor 仍 `31361a72-622d-4415-b9ba-3335ecc2481a:5`。
+- main 1004 输入从实际 checkout 全量复制；38 文件仅因 Git checkout 规范化为 CRLF，逐项与 F4 原字节进行换行归一后完全一致，其他字节不变。main 新实际指纹 `b170823c53ee76a2e8ee16019ed60e5403c0529ba05c7c9ef746af87bdecc1f3`。新定向 `targeted-b06ea6d516b54d35af8f7603bbfafcec` 运行中；之后 clean 全量、强制 buildSrc、镜像及实际 Gateway 复验仍待。
+- 提交门禁：默认 staged diff-check 首次发现四份旧生成 HTML 尾空格；先将其原始字节完整保存并逐条校验到 `agent-a24-legacy-html.raw.zip`，再只规范化明确标注的 HTML 展示副本。XML 不变、原件不丢、未改 whitespace 配置；重新默认检查 exit 0。68 个已核文件精确提交，生成的两份 pycache 未提交。
+- 交付尚未完成：main 新复验及最终交接待实际结果后记录；当前不暂停跟进，不自动扩 A3。F4 全部证据和外部未验边界见下方及 root 验收报告。
+
 ## 当前短检查点（2026-10-23 12:59 +08:00）
 
 - 当前目标：F4 全部本地合成门禁已接受，root 准备本地精确提交、ff 合 main 和新隔离主线复验。worker 仍 idle/frozen；代码与 Gradle 所有权归 root，不下发新开发、不取重复 worker 快照。

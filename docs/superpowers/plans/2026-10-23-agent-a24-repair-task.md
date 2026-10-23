@@ -77,3 +77,7 @@ root 复审接受后按原任务书执行：新隔离定向 → clean 全量 →
 ## 安全边界
 
 `.testagent` 禁读/改/枚举；`.g10-verify-blobs.ps1` 不访问。Git 状态/搜索/暂存显式排除这两个区域。不得读取原有连接、模型配置/profile、凭据、SQL 历史或业务文件。只用 mock JDBC、合成 profile/假 key、数字 loopback、独占 UUID 临时目录和受控 helper；禁止真库、真模型、Redis、真实 pg_dump 或外部服务访问。不 push/fetch/tag/PR/发布/安装更新/改全局网络设置/外部联系。常规 SDK SPI 适配与回归测试在本轮授权内，其他外部操作或重大范围变化须另行明确授权。
+
+## 本轮完成检查点（2026-10-23）
+
+F1–F3、追加 R6 和 root F4 均已完成。root 接受后本地提交/ff 合 main `d3b43ef8f885c108baf927533c8db49da0ef20d4`，新隔离主线定向 883、全量 5619（3 外部服务跳过，未计通过）、强制 buildSrc 8、镜像工程链和真实镜像 5 项产品探针全部形成新原件。root 已释放 Gradle，worker idle/frozen；没有新线程或范围扩大。交接及明确未验见 [本地交付单](../../handoffs/2026-10-23-agent-a24-local-delivery.md)。交付后的收尾提交只含文档/证据，工程输入指纹不变；按授权暂停本轮跟进，不自动进入 A3。

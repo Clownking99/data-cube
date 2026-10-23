@@ -46,3 +46,18 @@ worker R6 归档独立核验：1189/1189 条目 CRC/SHA 一致，52 suites / 883
 **root 接受 F4 本地合成范围验收，允许按既有授权精确提交并本地合 main。** 提交前再次核对 HEAD/main 仍为原基线、main 未被其他 worktree 占用；尚待实际提交、main 集成和新隔离完整复验，不能提前宣称交付。
 
 人工桌面、真库/真实模型、原生强杀、签名安装、外部发布、缺失的上游许可文本/分发资料、外部 DDL 即时检测及跨用户进程隔离继续未验。MCP 是进程/协议边界，不是安全沙箱，已发送 Context 无法撤回。3 项明确禁止的真库/Redis 测试仍跳过，不计通过。
+
+## main 集成与新隔离复验检查点
+
+- 实际本地代码提交并 ff 合 main：**`d3b43ef8f885c108baf927533c8db49da0ef20d4`**，标题 `feat(agent): integrate scoped MCP gateway with bounded lifecycle`。只提交 68 个授权输入/报告/证据文件；未 push/tag。main 原基线未变化、无其他 worktree 占用，切换和快进均 exit 0。
+- staged diff-check 首次发现四份旧 Gradle HTML 生成器尾空格。root 先将原始字节打包并逐条比对到 `agent-a24-legacy-html.raw.zip`（SHA `4a4131aa2ecb1664bc7197bb8de98977dfdb98ea5ee3c7351d4b93631be3852d`），保留 XML 不变，再仅去除已标注 HTML 展示副本的尾空格。重新默认 staged diff-check exit 0，没有更改 whitespace 设置。详见 [HTML 原件说明](evidence/agent-a24-legacy-html.md)。
+- 新独占复验目录 `build/a24-main-9ed28cc3c16a4306a9d050bcd85acbb4/`；从实际 main 重新复制 1004 输入，新的依赖缓存、合成 home/Temp 与 C 盘真实短路径 `DA129E~1`。main 检出导致 38 个文本文件 CRLF 转换，逐项归一比较只有换行差异；主线新字节指纹 **`b170823c53ee76a2e8ee16019ed60e5403c0529ba05c7c9ef746af87bdecc1f3`**，后续命令均绑定它。
+- 新定向 `targeted-b06ea6d516b54d35af8f7603bbfafcec`：PID 2516、exit 0、**52 suites / 883 passed / 0 failures/errors/skipped**；新环境实际重新编译、1004 输入/工具不变、53 owned PID 自然空。main clean 全量进行中；其余阶段不提前计通过。
+- worker 两份外部 JSON manifest 检出时也由 LF 转为 CRLF；历史报告 SHA 指提交时原件，Git blob 仍保留精确原始字节。root 已校验 JSON 语义和逐条哈希不变、两份 raw.zip 字节不变，并把两种字节副本及映射保存在本轮 `manifest-bindings/` 与 `manifest-line-ending-binding.json`。R6 当前 checkout manifest SHA `0615c3be8c45c8afb0f0690de69a2f2268cdc96943f3b80dce210fc161cafc49`；F1–F3 当前 checkout SHA `1f0744e2fa76e9ef11c1fc6c42307b62b88d2d6c344725e43fe2e001f1c3dbce`。不把换行后的文本哈希冒充提交时原始哈希。
+- main 新 clean 全量 `full-3055de2cc3334f4c874778016682491e`：PID 49040、exit 0、7m24s；**404 suites / 5622 tests / 5619 passed / 0 failures/errors / 3 skipped**。主源码/测试实际重编，无选择器过滤。3 项仍为同一真实服务边界，无新的跳过。
+- main 强制 buildSrc `buildsrc-ad8c156cbcfa494381f4abf667220418`：PID 29728、exit 0，**8 passed / 0 failures/errors/skipped**；4 个任务实际重跑。两轮 1004 输入/工具均不变，Job 自然空、双流结束。
+- main 镜像 `image-1dfc8f6c80fd4951a5ccba6da2d9013b`：PID 4120、exit 0；新 jlink/jpackageImage 实际执行，137 个观察到的 PID 自然空。完整 187 文件 / 142,787,413 bytes、清单 SHA `9507edef83728647f01bcc403a1816b60ccbe2a173a645077e2b65490a26c412` 与 F4 相同；不是旧镜像复制。两份 SDK transform 在新缓存重新生成，独立条目比对通过。
+- main 新镜像探针 `image-probe-74ea93bb4c6f4812a919bfec2175beb9`：父 PID 13480、exit 0、**5 passed / 0 failures/skipped**；实际 IMAGE 子 PID **10520、42656、14252** 均 exit 0、ProcessHandle 已结束、scratch 已删除、所有资源结束，父 Job 自然空。新镜像前后逐文件不变；905 个测试类及探针不在正式镜像。没有本轮探针设置失败或产品失败。
+- main 原件归档 `docs/agent/evidence/agent-a24-main-9ed28cc3c16a4306a9d050bcd85acbb4.raw.zip`：**1121 条目 / 3,327,078 bytes**，SHA **`265c4d2d409725800059ad7607ca7fa20a66b322a083f26cbdb5797f28d91758`**；manifest SHA **`9f13ad1d835a9f96856281129052d0416c7c315f16968bc1de2a7d845e8a8f68`**。实际逐条 CRC/SHA 1121/1121；当前 XML、命令/退出/四流、1004 输入/工具前后身份、真实 PID、镜像清单、依赖/POM/许可、manifest 换行映射和本地提交对象绑定全部保留。
+
+**本轮 A2.4 本地交付与 main 新隔离复验完成。** 代码受验点为 `d3b43ef8f885c108baf927533c8db49da0ef20d4`，后续收尾提交只含文档/证据，工程 1004 输入指纹保持上述 main 值。人工桌面、真实服务、发布许可资料和签名/发布仍不在本结论内；不得把本地结果称为完整发布验收。后续交接见 [本地交付单](../handoffs/2026-10-23-agent-a24-local-delivery.md)，不自动进入 A3。
