@@ -1,5 +1,7 @@
 # A3.1 可信查询预览审批与产品路径
 
+2026-10-24 完成记录：本任务P1/P2/P3及本地合main、新隔离完整复验已完成，受验代码 `e43b50bd6985e7c8a878e701169b1bb8bb1ef971`。原任务要求保留如下，实际新证据与未验项见 [root验收](../../agent/a3-1-root-acceptance.md) 和 [交接](../../handoffs/2026-10-24-agent-a31-local-delivery.md)；不扩A3.2–A5。
+
 2026-10-23。基线 `8482ac99d21ed32bee550fc762ceba82872ecf3f`，工作目录 `D:/Projects/朝花夕拾`，分支 `codex/agent-a3-1-preview-ui-20261023`。这是实际实施任务，不是测试通过记录。父计划见 [A3 分片](2026-10-23-agent-a3-report-loop.md)。
 
 唯一 worker `01a11b86-2026-7ed3-86c5-1ec232640653`，GPT-6.1-sol；root 负责规划、独立审查、冻结验证和本地合 main。不得使用历史 aed5 cwd，不新建线程或代理，不提交/合并/推送。

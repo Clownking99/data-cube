@@ -1,6 +1,22 @@
 # A3.1 协调检查点
 
-## 最新短检查点（2026-10-24，P3 已接受 / 准备本地集成）
+## 最终短检查点（2026-10-24，本轮本地交付完成）
+
+- **A3.1本地集成与实际main新隔离完整复验完成。** 受验代码 **`e43b50bd6985e7c8a878e701169b1bb8bb1ef971`**；当前main，后续收尾只提交文档/证据，工程1015输入指纹保持 **`2f047c2272dd3ee31c461781f416900c14ab06d104843639a748783d4aa6b0aa`**。
+- main新结果：定向1030/1030；clean全量5766通过/0失败/3明确真实服务跳过；强制buildSrc8/8；jlink/jpackageImage exit0；实际镜像33/33、26个不同IMAGE子进程exit0/scratch删除，JDBC execute/next/rollback/close八个取消/撤权窗口和配置变化均新实跑。所有Job自然空、输入/工具及镜像前后不变，Gradle/探针已释放。
+- main原件 **1147/1147 CRC/SHA**，归档SHA **`765765f7cee7f2a6fad6eaebfd572e319420319e6410f74598ff7e86269cff09`**，LF manifest SHA `8651f145e1ea2897a08f8eed2c0ecb28364befb76ca66804af3882234a182098`。[root验收](../../agent/a3-1-root-acceptance.md)、[交接与待验](../../handoffs/2026-10-24-agent-a31-local-delivery.md)。119跳过首轮与全部前期失败保留，20份旧原件检出后字节/CRC复核一致。
+- worker保持idle/frozen，最新已消费cursor `31361a72-622d-4415-b9ba-3335ecc2481a:12`；无需再唤醒或取快照。按维护者授权在本次交付收尾将datacube设PAUSED，旧datacube-g9保持PAUSED，不自动开A3.2–A5。
+- 人工桌面/真Oracle或PG/真模型/Redis/外部DDL/同用户隔离/许可资料/签名安装发布仍未验，3跳过不计通过，不称完整发布验收。无push/fetch/tag/PR/安装或外部联系。
+
+## 检查点（2026-10-24，已合 main / 新隔离复验过程）
+
+- 已精确提交54文件并本地ff合main：**`e43b50bd6985e7c8a878e701169b1bb8bb1ef971`**；当前实际分支main。提交前默认staged diff-check、逐文件index/工作字节、main未被其他worktree占用均已核，提交/切换/合并均exit0；未push/tag。
+- root正在从实际main新隔离完整复验，独占根 **`build/a31-main-0f12c687e0754faca590132ac9680b1d/`**，新依赖cache `build/a31mc-0f12c687e075`，独占C盘UUID及已核短路径DA150C~1。1015输入，16文件只有Git检出换行差异；新指纹 **`2f047c2272dd3ee31c461781f416900c14ab06d104843639a748783d4aa6b0aa`**。
+- main新定向 `targeted-eb2423bb35c94842ae770e127107ffc0` PID15248 exit0，1030/1030；clean全量 `full-9e42d61c470c4bcba886a36ec6ee97e7` PID49784 exit0，5766通过/0失败/3外部跳过；强制buildSrc `buildsrc-224abeebc34849fe98f970266230b84b` PID21916 exit0，8/8；main镜像 `image-727dad64612243e9800ca1fc8a33f346` PID19148 exit0。各轮输入/工具不变、Job自然空。
+- **main实际镜像产品探针运行中**：`image-probe-2ef035f5779f4655aa2bface4473fd58`，父PID40820，exec30706；模块/类索引/外部探针编译已通过，33产品用例尚在执行。续接先查本stage/receipt，禁止重复启动；后续整体审计归档、文档提交、暂停跟进仍待实际完成。
+- worker保持idle/frozen，cursor仍 `31361a72-622d-4415-b9ba-3335ecc2481a:12`，本轮已取快照，不再轮询。root拥有代码冻结/Gradle；尚未本片交付，不暂停跟进，不开A3.2。外部未验边界与旧G9 PAUSED不变。
+
+## 检查点（2026-10-24，P3 已接受 / 准备本地集成）
 
 - root P3新定向1030/1030、clean全量5766通过/0失败/3明确外部跳过、强制buildSrc8/8、jlink/jpackageImage、实际镜像33/33产品用例全部接受；26个实际IMAGE子进程exit0、scratch删除、JDBC八个在途取消/撤权窗口与配置变化均实跑，Job自然空。
 - [root验收](../../agent/a3-1-root-acceptance.md)；1271条目新原件SHA `1bf17f2c2c902d02ae9921ccd76c9ae9ed19f806fbad5c47a3b4b2f2815b9971`，manifest SHA `6b2ce2a146da61e76610a17c15562e92b2f370b585061c588abf8206a7a06f53`，已逐条核验。1015输入指纹 `5f22e78e544c70fceafa8f742409a0147b0f15c1ffe17c76d198eda4368285e3`；首轮119跳过未计通过且保留。
