@@ -94,7 +94,7 @@ class AgentConversationPaneTest {
 
     @Test void emptyConfigurationShowsActionAndPlainEnterDoesNotSend()throws Exception{
         try(var h=new Harness(null)){
-            h.fx(() -> {assertTrue(h.visible().contains("数据库工具尚未接入"));assertTrue(h.visible().contains("真实模型服务兼容性未验证"));h.draft().setText("first");h.draft().positionCaret(5);Event.fireEvent(h.draft(),new KeyEvent(KeyEvent.KEY_PRESSED,"","",KeyCode.ENTER,false,false,false,false));assertEquals("first\n",h.draft().getText());assertTrue(h.button("agent-chat-send").isDisabled());h.button("agent-chat-config").fire();});
+            h.fx(() -> {assertTrue(h.visible().contains("尚未授权数据库工具"));assertTrue(h.visible().contains("真实模型服务兼容性未验证"));h.draft().setText("first");h.draft().positionCaret(5);Event.fireEvent(h.draft(),new KeyEvent(KeyEvent.KEY_PRESSED,"","",KeyCode.ENTER,false,false,false,false));assertEquals("first\n",h.draft().getText());assertTrue(h.button("agent-chat-send").isDisabled());h.button("agent-chat-config").fire();});
             assertEquals(1,h.configure.get());assertTrue(h.session.conversationView().isEmpty());
         }
     }

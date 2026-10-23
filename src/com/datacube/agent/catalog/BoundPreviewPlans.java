@@ -27,10 +27,10 @@ final class BoundPreviewPlans {
     final StrictJson.Value manifest,envelope;
     final CatalogSemantics.Provenance provenance;
     final int bytes;
-    private BoundPreviewPlans(Snapshot snapshot,DbType db,BoundSemantics semantics,Map<String,Long> nativeIds) {
+    private BoundPreviewPlans(Snapshot snapshot,DbType db,BoundSemantics semantics,Map<String,Long> nativeIds,boolean publicFingerprint) {
         provenance=snapshot.provenance();var approved=new LinkedHashMap<String,Approved>();var publicPlans=new ArrayList<StrictJson.Value>();int retained=0;
         for(var plan:snapshot.plans()) {
-            var compiled=compile(plan,db,semantics,nativeIds,provenance);int length=measure(compiled.review(),32768);
+            var compiled=compile(plan,db,semantics,nativeIds,provenance,publicFingerprint);int length=measure(compiled.review(),32768);
             if(length>262144-retained)throw limit();retained+=length;approved.put(plan.queryId(),compiled);publicPlans.add(compiled.publicDescription());
         }
         plans=Collections.unmodifiableMap(approved);
@@ -39,10 +39,16 @@ final class BoundPreviewPlans {
         envelope=json("source",source(provenance),"semantic_snapshot_identity",semantics.identity,"plans",StrictJson.array(plans.values().stream().map(Approved::review).toList()),"manifest",manifest);bytes=measure(envelope,262144);
     }
     static BoundPreviewPlans bind(Snapshot snapshot,DbType db,BoundSemantics semantics,Map<String,Long> nativeIds) {
-        if(snapshot==null)throw PreviewPlans.bad();if(semantics==null)throw AgentCatalogService.fail(Code.AUTHORIZATION);
-        return new BoundPreviewPlans(snapshot,db,semantics,nativeIds);
+        return bind(snapshot,db,semantics,nativeIds,false);
     }
-    private static Approved compile(Plan plan,DbType db,BoundSemantics semantics,Map<String,Long> nativeIds,CatalogSemantics.Provenance provenance) {
+    static BoundPreviewPlans bindReviewed(Snapshot snapshot,DbType db,BoundSemantics semantics,Map<String,Long> nativeIds) {
+        return bind(snapshot,db,semantics,nativeIds,true);
+    }
+    private static BoundPreviewPlans bind(Snapshot snapshot,DbType db,BoundSemantics semantics,Map<String,Long> nativeIds,boolean publicFingerprint) {
+        if(snapshot==null)throw PreviewPlans.bad();if(semantics==null)throw AgentCatalogService.fail(Code.AUTHORIZATION);
+        return new BoundPreviewPlans(snapshot,db,semantics,nativeIds,publicFingerprint);
+    }
+    private static Approved compile(Plan plan,DbType db,BoundSemantics semantics,Map<String,Long> nativeIds,CatalogSemantics.Provenance provenance,boolean publicFingerprint) {
         var object=semantics.objects.get(plan.objectId());if(object==null||!nativeIds.containsKey(plan.objectId()))throw denied();
         var row=object.row();if(!field(row,"kind").string().equals("TABLE"))throw PreviewType.unsupported();
         if(plan.purpose()==Purpose.METRIC_DEPENDENT)for(String metricId:plan.metricIds()) {
@@ -71,13 +77,23 @@ final class BoundPreviewPlans {
         var sortDescription=plan.order().stream().map(sort->json("column_id",sort.columnId(),"direction",sort.direction().name())).toList();
         var publicDescription=json("query_id",plan.queryId(),"purpose",plan.purpose().name(),"metric_ids",strings(plan.metricIds()),"object_id",plan.objectId(),"observation_id",field(row,"observation_id"),
                 "projection",StrictJson.array(projectionDescription),"conditions",StrictJson.array(conditionDescriptions),"order",StrictJson.array(sortDescription),"max_rows",plan.maxRows(),"bindings_sent",false);
+        if(publicFingerprint) {
+            // Only public structure contributes. A hash of binding values would disclose low-entropy secrets.
+            String structural;try{structural=fingerprint(publicDescription.utf8(32768));}catch(RuntimeException over){throw limit();}
+            var fields=new LinkedHashMap<String,StrictJson.Value>();
+            for(String name:List.of("query_id","purpose","metric_ids","object_id","observation_id","projection","conditions","order","max_rows","bindings_sent"))fields.put(name,field(publicDescription,name));
+            fields.put("structure_fingerprint",StrictJson.text(structural));publicDescription=StrictJson.object(fields);
+        }
         var review=json("plan",publicDescription,"source",source(provenance),"schema",schema,"table",table,"sql",sql.toString(),"bindings",StrictJson.array(bindings.stream().map(binding->binding.type().binding(binding.value())).toList()),"semantic_snapshot_identity",semantics.identity);
         byte[] encoded;try{encoded=review.utf8(32768);}catch(RuntimeException over){throw limit();}
-        String fingerprint;try{fingerprint=HexFormat.of().formatHex(MessageDigest.getInstance("SHA-256").digest(encoded));}catch(NoSuchAlgorithmException impossible){throw new IllegalStateException("SHA-256 unavailable");}
+        String fingerprint=fingerprint(encoded);
         var full=json("description",review,"fingerprint",fingerprint);measure(full,32768);
         return new Approved(plan,schema,table,nativeIds.get(plan.objectId()),field(row,"observation_id").string(),sql.toString(),body,db,fingerprint,projection,Collections.unmodifiableMap(columns),List.copyOf(bindings),full,publicDescription);
     }
-    private static void textLength(Column column,Value value) {
+    private static String fingerprint(byte[] bytes) {
+        try{return HexFormat.of().formatHex(MessageDigest.getInstance("SHA-256").digest(bytes));}catch(NoSuchAlgorithmException impossible){throw new IllegalStateException("SHA-256 unavailable");}
+    }
+    static void textLength(Column column,Value value) {
         if(!(value instanceof TextValue text))return;var length=field(column.observed(),"length");if(length.isNull())return;
         long max=length.integer().longValueExact();String unit=field(column.observed(),"length_unit").string();if(!unit.equals("CHARACTERS")&&!unit.equals("BYTES"))throw PreviewType.unsupported();
         long actual=unit.equals("CHARACTERS")?text.value().codePointCount(0,text.value().length()):column.type().national()?2L*text.value().length():text.value().getBytes(StandardCharsets.UTF_8).length;

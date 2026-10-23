@@ -100,6 +100,8 @@ class AgentModelConfigurationWindowTest {
                 assertEquals(1,h.node("agent-key-mode",ComboBox.class).getItems().size()); });
             h.fill(); h.save(); var configured=h.service.get().view().settings().orElseThrow();
             assertTrue(configured.profile().tools().isEmpty()); assertFalse(configured.profile().sendMetadata()); assertFalse(configured.profile().sendPreview());
+            assertEquals(new Budget(20,8192,16384,16384,65536,8,4,10000,8192),configured.profile().budget());
+            h.fx(()->{for(var tool:SyntheticTool.values())assertFalse(h.node("agent-profile-tool-"+tool.name(),CheckBox.class).isSelected());assertFalse(h.node("agent-profile-send-metadata",CheckBox.class).isSelected());assertFalse(h.node("agent-profile-send-preview",CheckBox.class).isSelected());assertTrue(h.node("agent-profile-budget",Label.class).getText().contains("累计估算 8192 tokens"));});
             assertFalse(Files.readString(h.file).contains(KEY));
             h.fx(() -> h.node("agent-close",Button.class).fire()); h.window.disposal().get(5,TimeUnit.SECONDS); h.open();
             assertEquals(1,h.loads.get()); char[] copy=h.service.get().snapshot().copyKey(); try { assertTrue(Arrays.equals(KEY.toCharArray(),copy)); } finally { Arrays.fill(copy,'\0'); }
@@ -322,4 +324,46 @@ class AgentModelConfigurationWindowTest {
             // Restore only fixture admission for normal fixture cleanup after the deliberately failed barrier.
         }
     }
+    @Test void existing512ProfileKeepsExactBudgetAndIdAcrossOpenPermissionSavesKeepReplaceAndRetry()throws Exception {
+        var original=new AgentProfile("old-low-profile",Set.of(SyntheticTool.GET_METRIC_DEFINITION),false,false,new Budget(20,8192,16384,16384,65536,8,4,10000,512));
+        String replacement="SYNTHETIC-LOW-BUDGET-REPLACEMENT";
+        try(var h=new Harness(new Protector(),true)){
+            try(var service=new AgentConfigurationService(h.file,h.protector);var key=SecretChange.replace(KEY.toCharArray())){
+                service.save(service.view().revision(),new AgentSettings(new ModelConnection("old-low-model","Old low",Protocol.RESPONSES,URI.create("http://127.0.0.1:1/"),"synthetic",Authentication.BEARER,5000),original,KeyMode.PERSISTENT),key);
+            }
+            h.open();assertEquals(original,h.service.get().view().settings().orElseThrow().profile());
+            h.fx(()->{assertTrue(h.node("agent-profile-budget",Label.class).getText().contains("累计估算 512 tokens"));assertEquals(AgentModelConfigurationWindow.Intent.KEEP,h.node("agent-key-intent",ComboBox.class).getValue());assertEquals("",h.node("agent-key",PasswordField.class).getText());});
+            h.save();assertEquals(original,h.service.get().view().settings().orElseThrow().profile());
+            h.fx(()->{h.node("agent-display-name",TextField.class).setText("Explicit permission change");h.node("agent-profile-send-metadata",CheckBox.class).setSelected(true);h.node("agent-profile-send-preview",CheckBox.class).setSelected(true);for(var tool:SyntheticTool.values())h.node("agent-profile-tool-"+tool.name(),CheckBox.class).setSelected(true);});
+            h.save();var enabled=h.service.get().view().settings().orElseThrow().profile();assertEquals(original.id(),enabled.id());assertEquals(original.budget(),enabled.budget());assertEquals(Set.of(SyntheticTool.values()),enabled.tools());assertTrue(enabled.sendMetadata());assertTrue(enabled.sendPreview());
+            char[] kept=h.service.get().snapshot().copyKey();try{assertArrayEquals(KEY.toCharArray(),kept);}finally{Arrays.fill(kept,'\0');}
+            long revision=h.service.get().view().revision();h.fx(()->h.select("agent-key-intent",AgentModelConfigurationWindow.Intent.REPLACE));h.save();
+            assertEquals(revision,h.service.get().view().revision());assertEquals(enabled,h.service.get().view().settings().orElseThrow().profile());h.fx(()->assertFalse(h.node("agent-error",Label.class).getText().isEmpty()));
+            h.fx(()->h.node("agent-key",PasswordField.class).setText(replacement));h.save();assertEquals(enabled,h.service.get().view().settings().orElseThrow().profile());
+            char[] changed=h.service.get().snapshot().copyKey();try{assertArrayEquals(replacement.toCharArray(),changed);}finally{Arrays.fill(changed,'\0');}
+            h.fx(()->h.node("agent-close",Button.class).fire());h.window.disposal().get(5,TimeUnit.SECONDS);h.open();assertEquals(enabled,h.service.get().view().settings().orElseThrow().profile());
+            h.fx(()->{assertEquals("",h.node("agent-key",PasswordField.class).getText());assertTrue(h.node("agent-profile-budget",Label.class).getText().contains("累计估算 512 tokens"));});
+        }
+    }
+
+    @Test void profileControlsRoundTripEveryToolAndBudgetWithKeepAndNoImplicitEnabling()throws Exception {
+        var original=new AgentProfile("preserved-profile",Set.of(SyntheticTool.SEARCH_CATALOG,SyntheticTool.GET_METRIC_DEFINITION),true,false,new Budget(7,4096,8192,8192,65536,8,4,5000,1337));
+        try(var h=new Harness(new Protector(),true)){
+            try(var service=new AgentConfigurationService(h.file,h.protector);var key=SecretChange.replace(KEY.toCharArray())){
+                service.save(service.view().revision(),new AgentSettings(new ModelConnection("preserved-model","Original",Protocol.RESPONSES,URI.create("http://127.0.0.1:1/"),"synthetic",Authentication.BEARER,5000),original,KeyMode.PERSISTENT),key);
+            }
+            h.open();h.fx(()->{
+                for(var tool:SyntheticTool.values())assertEquals(original.tools().contains(tool),h.node("agent-profile-tool-"+tool.name(),CheckBox.class).isSelected());
+                assertTrue(h.node("agent-profile-send-metadata",CheckBox.class).isSelected());assertFalse(h.node("agent-profile-send-preview",CheckBox.class).isSelected());assertTrue(h.node("agent-profile-budget",Label.class).getText().contains("1337"));
+                h.node("agent-display-name",TextField.class).setText("Renamed only");assertEquals(AgentModelConfigurationWindow.Intent.KEEP,h.node("agent-key-intent",ComboBox.class).getValue());
+            });
+            h.save();assertEquals(original,h.service.get().view().settings().orElseThrow().profile());long revision=h.service.get().view().revision();
+            h.fx(()->{h.node("agent-profile-send-metadata",CheckBox.class).setSelected(false);h.node("agent-profile-send-preview",CheckBox.class).setSelected(true);
+                assertFalse(h.node("agent-profile-send-metadata",CheckBox.class).isSelected());assertFalse(h.node("agent-profile-tool-PREVIEW_QUERY",CheckBox.class).isSelected());
+                assertTrue(h.node("agent-profile-combination",Label.class).getText().contains("preview_query"));assertTrue(h.node("agent-profile-combination",Label.class).getText().contains("发送元数据"));});
+            assertEquals(revision,h.service.get().view().revision(),"editing controls cannot change configuration before explicit Save");h.save();var profile=h.service.get().view().settings().orElseThrow().profile();assertEquals(original.id(),profile.id());assertEquals(original.tools(),profile.tools());assertEquals(original.budget(),profile.budget());assertFalse(profile.sendMetadata());assertTrue(profile.sendPreview());
+            char[] key=h.service.get().snapshot().copyKey();try{assertEquals(KEY,new String(key));}finally{Arrays.fill(key,'\0');}h.fx(()->assertEquals("",h.node("agent-key",PasswordField.class).getText()));
+        }
+    }
+
 }

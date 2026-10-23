@@ -222,7 +222,8 @@ class AgentScopeUiTest {
                     combo.getItems().stream().map(combo.getConverter()::toString).toList());
             String shown=h.dialogText();
             for(String secret:List.of(HOST,USER,DATABASE,PROP))assertFalse(shown.contains(secret),secret+" must not reach the dialog");
-            assertNull(h.dialog.stage().getScene().lookup("#agent-scope-preview"),"A2.4 has no preview consent");
+            assertFalse(h.scopeNode("agent-scope-preview",CheckBox.class).isSelected(),"P2 preview mode remains an explicit opt-in");
+            assertFalse(h.scopeNode("agent-scope-read-preview",CheckBox.class).isSelected());assertFalse(h.scopeNode("agent-scope-send-preview",CheckBox.class).isSelected());
             assertFalse(h.scopeNode("agent-scope-read",CheckBox.class).isSelected());
             assertFalse(h.scopeNode("agent-scope-send",CheckBox.class).isSelected());
             h.chooseConnection("catalog");
@@ -296,7 +297,7 @@ class AgentScopeUiTest {
             for(String secret:List.of(HOST,USER,DATABASE,PROP))assertFalse(viewer.contains(secret),secret+" must not reach the context viewer");
             String page=h.pageText();
             assertTrue(page.contains("数据库范围 · Scope PG · PostgreSQL"));
-            assertFalse(page.contains("数据库工具尚未接入"));
+            assertFalse(page.contains("尚未授权数据库工具"));
             assertTrue(h.scopeNode("agent-scope-current",Label.class).getText().contains("工具 search_catalog, describe_objects"));
             assertTrue(h.scopeNode("agent-scope-provenance",Label.class).getText().contains("object-only-v1"));
         }
@@ -317,7 +318,7 @@ class AgentScopeUiTest {
             h.eventually(() -> h.objectList().getItems().size()==3);
             assertTrue(h.objectList().getSelectionModel().getSelectedItems().isEmpty(),"refresh never reuses the old selection");
             assertTrue(h.scopeNode("agent-scope-apply",Button.class).isDisabled());
-            h.eventually(() -> h.label("agent-chat-scope").getText().contains("数据库工具尚未接入"));
+            h.eventually(() -> h.label("agent-chat-scope").getText().contains("尚未授权数据库工具"));
             h.eventually(() -> h.node("agent-chat-draft",TextArea.class).getText().isEmpty());
             h.fx(() -> h.node("agent-context-details",TitledPane.class).setExpanded(true));
             assertTrue(h.node("agent-context-body",TextArea.class).getText().contains("未应用数据库范围"));
@@ -346,8 +347,8 @@ class AgentScopeUiTest {
             h.revoke();
             h.eventually(() -> h.session.scopeView().isEmpty()&&h.session.conversationView().isEmpty());
             h.eventually(() -> h.scopeNode("agent-scope-error",Label.class).getText().contains("范围已撤销"));
-            h.eventually(() -> h.label("agent-chat-scope").getText().contains("数据库工具尚未接入"));
-            assertTrue(h.label("agent-chat-scope").getText().contains("数据库工具尚未接入"));
+            h.eventually(() -> h.label("agent-chat-scope").getText().contains("尚未授权数据库工具"));
+            assertTrue(h.label("agent-chat-scope").getText().contains("尚未授权数据库工具"));
             assertTrue(h.button("agent-chat-send").isDisabled());
             h.fx(() -> h.node("agent-context-details",TitledPane.class).setExpanded(true));
             assertEquals("未应用数据库范围。",h.node("agent-context-body",TextArea.class).getText());
@@ -379,7 +380,7 @@ class AgentScopeUiTest {
 
             h.revoke();
             h.eventually(() -> h.session.scopeView().isEmpty());
-            h.eventually(() -> h.label("agent-chat-scope").getText().contains("数据库工具尚未接入"));
+            h.eventually(() -> h.label("agent-chat-scope").getText().contains("尚未授权数据库工具"));
         }
     }
 

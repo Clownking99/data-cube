@@ -39,6 +39,7 @@ final class AgentModelConfigurationWindow {
     private final Label keyAction=new Label();
     private final Button save=new Button("保存"), reload=new Button("从磁盘重新加载…"), close=new Button("关闭");
     private final VBox fields=new VBox(8);
+    private final AgentProfileControls profileControls=new AgentProfileControls();
     private final CompletableFuture<Void> disposedFuture=new CompletableFuture<>();
     private final AutoCloseable listener;
     private AgentConfigurationService.View view;
@@ -69,7 +70,7 @@ final class AgentModelConfigurationWindow {
         add("显示名",display); add("协议",protocol); add("Base URL",base); add("模型名",model);
         add("认证",auth); add("超时（毫秒，100–120000）",timeout); add("密钥存储",mode); add("本次密钥操作",intent); add("新密钥（不回填已有密钥）",key);
         keyAction.setWrapText(true); keyAction.setId("agent-key-action");
-        fields.getChildren().addAll(keyStatus,keyAction,note);
+        fields.getChildren().addAll(keyStatus,keyAction,note,profileControls.node());
         fields.setPadding(new Insets(16));
         ScrollPane scroll=new ScrollPane(fields); scroll.setFitToWidth(true); scroll.setHbarPolicy(ScrollPane.ScrollBarPolicy.NEVER);
         save.setId("agent-save"); reload.setId("agent-reload"); close.setId("agent-close");
@@ -118,6 +119,7 @@ final class AgentModelConfigurationWindow {
             protocol.setValue(Protocol.RESPONSES); auth.setValue(Authentication.BEARER);
             mode.setValue(KeyMode.SESSION); intent.setValue(Intent.REPLACE);
         }
+        profileControls.populate(profile);
         keyStatus.setText(status(view));
     }
 
@@ -128,7 +130,7 @@ final class AgentModelConfigurationWindow {
             boolean clear=auth.getValue()==Authentication.NONE || intent.getValue()==Intent.CLEAR;
             KeyMode storage=clear ? KeyMode.NONE : mode.getValue();
             var desired=new AgentSettings(new ModelConnection(modelId,display.getText(),protocol.getValue(),URI.create(base.getText()),
-                    model.getText(),auth.getValue(),Integer.parseInt(timeout.getText())),profile,storage);
+                    model.getText(),auth.getValue(),Integer.parseInt(timeout.getText())),profileControls.desired(profile),storage);
             if (clear) change=SecretChange.clear();
             else if (intent.getValue()==Intent.KEEP) change=SecretChange.keep();
             else {
@@ -200,7 +202,7 @@ final class AgentModelConfigurationWindow {
     }
     private void add(String name,Control control) { control.setMaxWidth(Double.MAX_VALUE); fields.getChildren().addAll(new Label(name),control); }
     private static AgentProfile defaultProfile() { return new AgentProfile("profile-"+UUID.randomUUID(),Set.of(),false,false,
-            new Budget(20,8192,16384,16384,65536,8,4,10000,512)); }
+            new Budget(20,8192,16384,16384,65536,8,4,10000,8192)); }
     private static TextField text(String id) { TextField field=new TextField(); field.setId(id); return field; }
     private static void limit(TextInputControl field,int maximum) {
         field.setTextFormatter(new TextFormatter<String>(change -> change.getControlNewText().length()<=maximum ? change : null));

@@ -2,6 +2,7 @@ package com.datacube.fx;
 
 import com.datacube.agent.catalog.AgentCatalogService;
 import com.datacube.agent.catalog.CatalogScope;
+import com.datacube.agent.catalog.CatalogPreview;
 import com.datacube.agent.config.AgentConfigurationException;
 import com.datacube.agent.config.AgentConfigurationService;
 import com.datacube.agent.config.AgentSettings;
@@ -85,16 +86,30 @@ final class AgentModelSession {
     }
     private record Candidate(String id,String connectionId,String schema,long configurationRevision,
                              AgentCatalogService.Limits limits,AgentCatalogService.CatalogGrant grant,long consentGeneration,
-                             List<CatalogScope.ScopeObject> objects) {
+                             List<CatalogScope.ScopeObject> objects,boolean preview,CatalogPreview.HostBinding previewBinding,PreviewEpoch previewEpoch) {
         @Override public String toString(){return "AgentScopeCandidateState[host-issued]";}
     }
 
-    record ScopeConsent(long generation,boolean read,boolean send) { boolean allowed(){return read&&send;} }
+    record ScopeConsent(long generation,boolean read,boolean send,boolean readPreview,boolean sendPreview) {
+        ScopeConsent(long generation,boolean read,boolean send){this(generation,read,send,false,false);}
+        boolean allowed(){return read&&send;}
+        boolean previewAllowed(){return allowed()&&readPreview&&sendPreview;}
+    }
+    private static final class PreviewEpoch { volatile Object revision=new Object(); }
+    private record PreviewIntent(Candidate candidate,Object revision) {
+        boolean current(){return candidate.previewEpoch().revision==revision;}
+        @Override public String toString(){return "PreviewIntent[host-bound]";}
+    }
+    private record ReviewedPreview(CatalogPreview.Review ticket,PreviewIntent intent) {}
+    private record PreviewState(Candidate candidate,CatalogPreview.Prepared prepared) {}
+    private final Object previewOwner=new Object();
+    private volatile PreviewState previewDraft;
+    private volatile ReviewedPreview previewReview;
     private static final class ScopeWork {
-        final long admission; final ScopeConsent consent;
+        final long admission; final ScopeConsent consent; final PreviewIntent preview;
         volatile boolean cancelled;
         volatile AgentCatalogService.CatalogGrant grant;
-        ScopeWork(long admission,ScopeConsent consent){this.admission=admission;this.consent=consent;}
+        ScopeWork(long admission,ScopeConsent consent,PreviewIntent preview){this.admission=admission;this.consent=consent;this.preview=preview;}
     }
     private ScopeConsent consent=new ScopeConsent(0,false,false);
     private volatile ScopeWork scopeWork;
@@ -105,10 +120,13 @@ final class AgentModelSession {
 
     /** Host intent, not queued behind JDBC. Any change invalidates the prior consent generation. */
     ScopeConsent updateScopeConsent(boolean read,boolean send) {
+        return updateScopeConsent(read,send,false,false);
+    }
+    ScopeConsent updateScopeConsent(boolean read,boolean send,boolean readPreview,boolean sendPreview) {
         ScopeConsent next;boolean changed;
         synchronized(this){
-            changed=consent.read()!=read||consent.send()!=send;
-            if(changed)consent=new ScopeConsent(consent.generation()+1,read,send);
+            changed=consent.read()!=read||consent.send()!=send||consent.readPreview()!=readPreview||consent.sendPreview()!=sendPreview;
+            if(changed)consent=new ScopeConsent(consent.generation()+1,read,send,readPreview,sendPreview);
             next=consent;
         }
         if(changed&&(scopeWork!=null||candidate!=null||scope!=null||publishedScope!=null))invalidateScope(true);
@@ -118,6 +136,7 @@ final class AgentModelSession {
         checkAdmission(work.admission);
         if(scopeWork!=work||work.cancelled)throw new RuntimeFailure(RuntimeFailure.Code.CANCELLED);
         if(!consent.allowed()||!consent.equals(work.consent))throw new RuntimeFailure(RuntimeFailure.Code.AUTHORIZATION);
+        if(work.preview!=null&&!work.preview.current())throw new RuntimeFailure(RuntimeFailure.Code.SCOPE_CHANGED);
     }
     private void attachGrant(ScopeWork work,AgentCatalogService.CatalogGrant grant) {
         synchronized(this){work.grant=grant;}
@@ -129,7 +148,7 @@ final class AgentModelSession {
         AgentRuntime.Conversation current=null;
         synchronized(this){
             work=scopeWork;if(work!=null)work.cancelled=true;
-            pending=candidate;candidate=null;
+            pending=candidate;candidate=null;previewDraft=null;previewReview=null;
             if(appliedToo){applied=scope;scope=null;publishedScope=null;appliedLimits=null;current=conversation;authority=conversationAuthority;}
         }
         if(work!=null&&work.grant!=null)work.grant.close();
@@ -146,6 +165,7 @@ final class AgentModelSession {
     private final ExecutorService worker;
     private final HostTools tools;
     private final Runnable beforeConversationAdmission;
+    private final Runnable beforePreviewReviewPublication;
     private final ToolRouter.Factory routerFactory;
     private final AgentCatalogService catalog;
     private final Supplier<List<ConnConfig>> connectionSnapshot;
@@ -186,6 +206,13 @@ final class AgentModelSession {
     }
     AgentModelSession(Supplier<AgentConfigurationService> factory,HostTools tools,ExecutorService worker,Runnable beforeConversationAdmission,
                       ToolRouter.Factory routerFactory,AgentCatalogService catalog,Supplier<List<ConnConfig>> connectionSnapshot,Duration settleTimeout) {
+        this(factory,tools,worker,beforeConversationAdmission,routerFactory,catalog,connectionSnapshot,settleTimeout,()->{});
+    }
+    /** Deterministic lock-free review publication seam; production constructors use a no-op. */
+    AgentModelSession(Supplier<AgentConfigurationService> factory,HostTools tools,ExecutorService worker,Runnable beforeConversationAdmission,
+                      ToolRouter.Factory routerFactory,AgentCatalogService catalog,Supplier<List<ConnConfig>> connectionSnapshot,Duration settleTimeout,
+                      Runnable beforePreviewReviewPublication) {
+        this.beforePreviewReviewPublication=Objects.requireNonNull(beforePreviewReviewPublication);
         this.factory=Objects.requireNonNull(factory);this.tools=Objects.requireNonNull(tools);this.worker=Objects.requireNonNull(worker);
         this.beforeConversationAdmission=Objects.requireNonNull(beforeConversationAdmission);this.routerFactory=routerFactory;
         if((catalog==null)!=(connectionSnapshot==null))throw new IllegalArgumentException("catalog and connection snapshot must be wired together");
@@ -298,25 +325,36 @@ final class AgentModelSession {
         if(connectionId==null||connectionId.isBlank()||schema==null||limits==null||
                 scopeConnections().stream().noneMatch(choice->choice.id().equals(connectionId)))
             return CompletableFuture.completedFuture(new ScopeResult<>(null,ScopeFailure.ARGUMENTS));
-        return submitScope(work->loadCandidate(work,connectionId,schema,limits),expectedConsent);
+        return submitScope(work->loadCandidate(work,connectionId,schema,limits,false),expectedConsent);
     }
-    private ScopeCandidate loadCandidate(ScopeWork work,String connectionId,String schema,AgentCatalogService.Limits limits) {
+    CompletableFuture<ScopeResult<ScopeCandidate>> beginPreviewScope(String connectionId,String schema,AgentCatalogService.Limits limits,ScopeConsent expectedConsent) {
+        if(catalog==null||expectedConsent==null||!expectedConsent.previewAllowed())return CompletableFuture.completedFuture(new ScopeResult<>(null,ScopeFailure.AUTHORIZATION));
+        if(connectionId==null||schema==null||limits==null||scopeConnections().stream().noneMatch(choice->choice.id().equals(connectionId)))
+            return CompletableFuture.completedFuture(new ScopeResult<>(null,ScopeFailure.ARGUMENTS));
+        return submitScope(work->loadCandidate(work,connectionId,schema,limits,true),expectedConsent);
+    }
+    private ScopeCandidate loadCandidate(ScopeWork work,String connectionId,String schema,AgentCatalogService.Limits limits,boolean preview) {
         checkScope(work);
+        var model=service().snapshot();
+        if(preview){if(!work.consent.previewAllowed())throw new RuntimeFailure(RuntimeFailure.Code.AUTHORIZATION);requirePreviewProfile(model.settings().profile());}
+        previewDraft=null;previewReview=null;
         var previous=candidate;candidate=null;if(previous!=null)previous.grant().close();
         var current=conversation;
         if(current!=null){requireSettled(current);current.close();if(!awaitSettled(current,System.nanoTime()+settleNanos))throw new RuntimeFailure(RuntimeFailure.Code.BUSY);}
         var applied=scope;scope=null;publishedScope=null;appliedLimits=null;
         if(applied!=null)applied.close();
         synchronized(this){checkScope(work);if(conversation==current){conversation=null;var old=conversationAuthority;conversationAuthority=null;if(old!=null)old.close();}}
-        long revision=service().snapshot().revision();
+        long revision=model.revision();
         checkScope(work);
-        var grant=catalog.authorize(connectionId,schema,new AgentCatalogService.Permissions(true,true,false,false),limits);
+        var grant=catalog.authorize(connectionId,schema,new AgentCatalogService.Permissions(true,true,preview,preview),limits);
         attachGrant(work,grant);
         try {
             var objects=grant.listObjects();
             if(!grant.current())throw new RuntimeFailure(RuntimeFailure.Code.SCOPE_CHANGED);
             if(service().snapshot().revision()!=revision)throw new RuntimeFailure(RuntimeFailure.Code.CONFIG_CHANGED);
-            var live=new Candidate(UUID.randomUUID().toString(),connectionId,schema,revision,limits,grant,work.consent.generation(),List.copyOf(objects));
+            var hostBinding=preview?new CatalogPreview.HostBinding(previewOwner,revision,work.consent.generation(),
+                    scopeConnections().stream().filter(choice->choice.id().equals(connectionId)).findFirst().orElseThrow().name(),model.settings().profile(),model::isCurrent):null;
+            var live=new Candidate(UUID.randomUUID().toString(),connectionId,schema,revision,limits,grant,work.consent.generation(),List.copyOf(objects),preview,hostBinding,preview?new PreviewEpoch():null);
             synchronized(this){checkScope(work);candidate=live;}
             return new ScopeCandidate(live.id(),connectionId,schema,revision,live.consentGeneration(),live.objects());
         }catch(RuntimeException failed){grant.close();throw failed;}
@@ -330,7 +368,7 @@ final class AgentModelSession {
             var old=scope;scope=null;publishedScope=null;appliedLimits=null;
             if(old!=null)old.close();
             var current=conversation;if(current!=null)current.requestCancel();
-            return loadCandidate(work,basis.connectionId(),basis.schema(),limits);
+            return loadCandidate(work,basis.connectionId(),basis.schema(),limits,false);
         },expectedConsent);
     }
 
@@ -339,7 +377,7 @@ final class AgentModelSession {
         // Keep the candidate/grant reachable throughout describe/apply and the final admission fence.
         return submitScope(work->{
             checkScope(work);var live=candidate;
-            if(live==null||candidateId==null||!live.id().equals(candidateId)||live.consentGeneration()!=work.consent.generation())
+            if(live==null||live.preview()||candidateId==null||!live.id().equals(candidateId)||live.consentGeneration()!=work.consent.generation())
                 throw new RuntimeFailure(RuntimeFailure.Code.SCOPE_CHANGED);
             attachGrant(work,live.grant());
             CatalogScope bundle=null;
@@ -351,25 +389,94 @@ final class AgentModelSession {
                     throw new RuntimeFailure(RuntimeFailure.Code.AUTHORIZATION);
                 checkScope(work);
                 bundle=live.grant().applyObjects(selectedIds,"datacube-host-ui","object-only-v1",profile);
-                checkScope(work);
-                var old=conversation;
-                if(old!=null){old.close();if(!awaitSettled(old,System.nanoTime()+settleNanos))throw new RuntimeFailure(RuntimeFailure.Code.BUSY);}
-                var oldAuthority=conversationAuthority;
-                if(runtime==null)runtime=newRuntime();
-                var current=service().snapshot();
-                if(current.revision()!=live.configurationRevision())throw new RuntimeFailure(RuntimeFailure.Code.CONFIG_CHANGED);
-                beforeConversationAdmission.run();checkScope(work);
-                AgentRuntime.Conversation opened=runtime.openConversation(current,bundle.binding(),bundle.authority(),
-                        ConversationLimits.defaults(),bundle.tools(),bundle.contexts());
-                var view=new ScopeView(UUID.randomUUID().toString(),live.id(),live.connectionId(),live.schema(),live.configurationRevision(),
-                        bundle.observedAt(),bundle.provenanceLabel(),bundle.provenanceVersion(),bundle.objects(),bundle.contexts(),bundle.definitions(),
-                        opened.view().conversationId(),true);
-                try{synchronized(this){checkScope(work);conversation=opened;conversationAuthority=bundle.authority();scope=bundle;publishedScope=view;appliedLimits=live.limits();candidate=null;}}
-                catch(RuntimeException failed){opened.close();throw failed;}
-                if(oldAuthority!=null&&oldAuthority!=bundle.authority())oldAuthority.close();
-                return view;
+                return publishScope(work,live,bundle);
             }catch(RuntimeException failed){synchronized(this){if(candidate==live)candidate=null;}if(bundle!=null)bundle.close();live.grant().close();throw failed;}
         },expectedConsent);
+    }
+
+    private ScopeView publishScope(ScopeWork work,Candidate live,CatalogScope bundle) {
+        checkScope(work);
+        var old=conversation;
+        if(old!=null){old.close();if(!awaitSettled(old,System.nanoTime()+settleNanos))throw new RuntimeFailure(RuntimeFailure.Code.BUSY);}
+        var oldAuthority=conversationAuthority;
+        if(runtime==null)runtime=newRuntime();
+        var current=service().snapshot();
+        if(current.revision()!=live.configurationRevision())throw new RuntimeFailure(RuntimeFailure.Code.CONFIG_CHANGED);
+        beforeConversationAdmission.run();checkScope(work);
+        AgentRuntime.Conversation opened=runtime.openConversation(current,bundle.binding(),bundle.authority(),
+                ConversationLimits.defaults(),bundle.tools(),bundle.contexts());
+        var view=new ScopeView(UUID.randomUUID().toString(),live.id(),live.connectionId(),live.schema(),live.configurationRevision(),
+                bundle.observedAt(),bundle.provenanceLabel(),bundle.provenanceVersion(),bundle.objects(),bundle.contexts(),bundle.definitions(),
+                opened.view().conversationId(),true);
+        try{synchronized(this){checkScope(work);if(!bundle.valid())throw new RuntimeFailure(RuntimeFailure.Code.SCOPE_CHANGED);conversation=opened;conversationAuthority=bundle.authority();scope=bundle;publishedScope=view;appliedLimits=live.limits();candidate=null;previewDraft=null;previewReview=null;}}
+        catch(RuntimeException failed){opened.close();throw failed;}
+        if(oldAuthority!=null&&oldAuthority!=bundle.authority())oldAuthority.close();
+        return view;
+    }
+    private static void requirePreviewProfile(AgentSettings.AgentProfile profile) {
+        if(!profile.sendMetadata()||!profile.sendPreview()||!profile.tools().containsAll(Set.of(SyntheticTool.SEARCH_CATALOG,
+                SyntheticTool.DESCRIBE_OBJECTS,SyntheticTool.PREVIEW_QUERY,SyntheticTool.GET_JOB_STATUS)))throw new RuntimeFailure(RuntimeFailure.Code.AUTHORIZATION);
+    }
+    private Candidate previewCandidate(ScopeWork work,String id) {
+        checkScope(work);var live=candidate;
+        if(live==null||work.preview==null||work.preview.candidate()!=live||!live.preview()||id==null||!live.id().equals(id)||live.consentGeneration()!=work.consent.generation()||!live.grant().current())
+            throw new RuntimeFailure(RuntimeFailure.Code.SCOPE_CHANGED);
+        if(!work.consent.previewAllowed())throw new RuntimeFailure(RuntimeFailure.Code.AUTHORIZATION);
+        var snapshot=service().snapshot();if(snapshot.revision()!=live.configurationRevision())throw new RuntimeFailure(RuntimeFailure.Code.CONFIG_CHANGED);
+        requirePreviewProfile(snapshot.settings().profile());return live;
+    }
+    /** The version change and every session publication share this monitor. No catalog lock or IO here. */
+    private PreviewIntent capturePreviewIntent(String candidateId,boolean edit) {
+        Candidate live;boolean cancel=false;PreviewIntent intent;
+        synchronized(this){
+            live=candidate;
+            if(live==null||!live.preview()||candidateId==null||!live.id().equals(candidateId))return null;
+            if(edit){
+                live.previewEpoch().revision=new Object();previewReview=null;
+                var work=scopeWork;
+                if(work!=null&&work.preview!=null&&work.preview.candidate()==live){work.cancelled=true;cancel=true;}
+            }
+            intent=new PreviewIntent(live,live.previewEpoch().revision);
+        }
+        // Revocation is nonblocking; the retained ScopeWork still owns queued/physical completion.
+        if(cancel)live.grant().close();
+        return intent;
+    }
+    void editPreview(String candidateId) { capturePreviewIntent(candidateId,true); }
+    CompletableFuture<ScopeResult<CatalogPreview.Prepared>> preparePreview(String candidateId,List<String> selectedIds,ScopeConsent expectedConsent) {
+        var intent=capturePreviewIntent(candidateId,true);
+        if(selectedIds==null||selectedIds.size()!=1||selectedIds.getFirst()==null)return CompletableFuture.completedFuture(new ScopeResult<>(null,ScopeFailure.ARGUMENTS));
+        var selection=List.copyOf(selectedIds);
+        return submitScope(work->{
+            var current=previewCandidate(work,candidateId);attachGrant(work,current.grant());
+            var prepared=current.grant().preparePreview(selection,"datacube-host-ui","raw-rows-v1",current.previewBinding());
+            synchronized(this){checkScope(work);if(!current.grant().current())throw new RuntimeFailure(RuntimeFailure.Code.SCOPE_CHANGED);previewDraft=new PreviewState(current,prepared);previewReview=null;}
+            return prepared;
+        },expectedConsent,intent==null?null:intent.candidate().grant(),intent);
+    }
+    CompletableFuture<ScopeResult<CatalogPreview.Review>> reviewPreview(String candidateId,CatalogPreview.Draft draft,ScopeConsent expectedConsent) {
+        var intent=capturePreviewIntent(candidateId,true);
+        return submitScope(work->{
+            var current=previewCandidate(work,candidateId);attachGrant(work,current.grant());var prepared=previewDraft;
+            if(prepared==null||prepared.candidate()!=current)throw new RuntimeFailure(RuntimeFailure.Code.SCOPE_CHANGED);
+            var review=current.grant().reviewPreview(prepared.prepared(),draft,current.previewBinding(),work.preview::current);
+            beforePreviewReviewPublication.run();
+            synchronized(this){checkScope(work);if(!current.grant().current())throw new RuntimeFailure(RuntimeFailure.Code.SCOPE_CHANGED);previewReview=new ReviewedPreview(review,work.preview);}
+            return review;
+        },expectedConsent,intent==null?null:intent.candidate().grant(),intent);
+    }
+    CompletableFuture<ScopeResult<ScopeView>> approvePreview(String candidateId,CatalogPreview.Review review,ScopeConsent expectedConsent) {
+        var intent=capturePreviewIntent(candidateId,false);
+        return submitScope(work->{
+            var current=previewCandidate(work,candidateId);attachGrant(work,current.grant());var registered=previewReview;
+            if(review==null||registered==null||registered.ticket()!=review||registered.intent().candidate()!=current
+                    ||registered.intent().revision()!=work.preview.revision()||!registered.intent().current())throw new RuntimeFailure(RuntimeFailure.Code.SCOPE_CHANGED);
+            CatalogScope bundle=null;
+            try {
+                checkScope(work);bundle=current.grant().approvePreview(review,current.previewBinding());
+                return publishScope(work,current,bundle);
+            }catch(RuntimeException failed){if(bundle!=null)bundle.close();throw failed;}
+        },expectedConsent,intent==null?null:intent.candidate().grant(),intent);
     }
 
     CompletableFuture<ScopeResult<Void>> cancelScopeCandidate(String candidateId) {
@@ -395,6 +502,9 @@ final class AgentModelSession {
         }
         return CompletableFuture.completedFuture(new ScopeResult<>(null,busy?ScopeFailure.BUSY:null));
     }
+
+    /** Memory-only capability check for clearing a stale local editor. */
+    boolean currentScopeCandidate(String id){var live=candidate;return live!=null&&live.id().equals(id)&&live.grant().current();}
 
     /** Host-only read model; an invalidated scope never exposes stale contexts, objects or tools. */
     Optional<ScopeView> scopeView() {
@@ -449,21 +559,31 @@ final class AgentModelSession {
         }return actual.copy();
     }
     private <T> CompletableFuture<ScopeResult<T>> submitScope(ScopeOperation<T> operation,ScopeConsent expectedConsent){
+        return submitScope(operation,expectedConsent,null);
+    }
+    private <T> CompletableFuture<ScopeResult<T>> submitScope(ScopeOperation<T> operation,ScopeConsent expectedConsent,AgentCatalogService.CatalogGrant ownedGrant){
+        return submitScope(operation,expectedConsent,ownedGrant,null);
+    }
+    private <T> CompletableFuture<ScopeResult<T>> submitScope(ScopeOperation<T> operation,ScopeConsent expectedConsent,AgentCatalogService.CatalogGrant ownedGrant,PreviewIntent preview){
         var actual=new CompletableFuture<ScopeResult<T>>();
         synchronized(this){
             if(state!=State.ACTIVE)return CompletableFuture.completedFuture(new ScopeResult<>(null,ScopeFailure.CLOSED));
             if(scopeOperationPending())return CompletableFuture.completedFuture(new ScopeResult<>(null,ScopeFailure.BUSY));
             if(expectedConsent==null||!expectedConsent.allowed()||!consent.equals(expectedConsent))
                 return CompletableFuture.completedFuture(new ScopeResult<>(null,ScopeFailure.AUTHORIZATION));
-            var work=new ScopeWork(admission,expectedConsent);scopeWork=work;
+            if(preview!=null&&(candidate!=preview.candidate()||!preview.current()))return CompletableFuture.completedFuture(new ScopeResult<>(null,ScopeFailure.CHANGED));
+            var work=new ScopeWork(admission,expectedConsent,preview);work.grant=ownedGrant;scopeWork=work;
             try{worker.execute(()->{
                 ScopeResult<T> result;
                 try{checkScope(work);result=new ScopeResult<>(operation.call(work),null);}
-                catch(Throwable failure){if(work.grant!=null)work.grant.close();result=new ScopeResult<>(null,scopeFailure(failure));}
+                catch(Throwable failure){if(work.grant!=null){work.grant.close();forgetPreview(work.grant);}result=new ScopeResult<>(null,scopeFailure(failure));}
                 finally{synchronized(this){if(scopeWork==work)scopeWork=null;}}
                 actual.complete(result);
-            });}catch(RuntimeException rejected){scopeWork=null;actual.complete(new ScopeResult<>(null,ScopeFailure.BUSY));}
+            });}catch(RuntimeException rejected){scopeWork=null;if(ownedGrant!=null){ownedGrant.close();forgetPreview(ownedGrant);}actual.complete(new ScopeResult<>(null,ScopeFailure.BUSY));}
         }return actual.copy();
+    }
+    private synchronized void forgetPreview(AgentCatalogService.CatalogGrant grant) {
+        if(candidate!=null&&candidate.preview()&&candidate.grant()==grant){candidate=null;previewDraft=null;previewReview=null;}
     }
     private static ScopeFailure scopeFailure(Throwable failure) {
         if(failure instanceof AgentCatalogService.Failure catalogFailure)return ScopeFailure.valueOf(catalogFailure.code().name());

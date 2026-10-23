@@ -112,6 +112,12 @@ public final class AgentCatalogService implements AutoCloseable {
         private final AtomicReference<Snapshot> snapshot=new AtomicReference<>();
         private final AtomicReference<Structures> structures=new AtomicReference<>(EMPTY_STRUCTURES);
         private final AtomicReference<Preparation> semantics=new AtomicReference<>(DRAFT);
+        private volatile CatalogPreview.Prepared previewDraft;
+        private volatile CatalogPreview.Review previewReview;
+        private long previewEdit; // admission lock
+        private volatile CatalogPreview.HostBinding previewBinding;
+        private volatile boolean previewPending;
+        private volatile BooleanSupplier approvedPreviewEdit;
         private final PreviewResults previewResults=new PreviewResults(()->!closed&&!revoked.get()&&activeGrant.get()==this);
         private final AutoCloseable subscription;
         private CatalogGrant(ConnectionManager.AgentReadTarget target,String schema,Permissions permissions,Limits budget) {
@@ -119,7 +125,7 @@ public final class AgentCatalogService implements AutoCloseable {
             authority=new ScopeAuthority(binding,this::current);
             subscription=target.whenInvalidated(this::invalidateIntent);
         }
-        public boolean current() { return !closed&&!revoked.get()&&activeGrant.get()==this&&target.current(); }
+        public boolean current() { return !closed&&!revoked.get()&&activeGrant.get()==this&&target.current()&&(previewBinding==null||hostCurrent(previewBinding))&&(approvedPreviewEdit==null||guardCurrent(approvedPreviewEdit)); }
         public Input input(UserInput user,boolean stream) {
             var semantic=seal(this);List<com.datacube.agent.protocol.ProtocolData.Context> context=List.of();
             if(semantic!=null) { allowed();context=contexts(semantic);allowed(); }
@@ -133,6 +139,21 @@ public final class AgentCatalogService implements AutoCloseable {
         public CatalogScope applyObjects(List<String> selectedIds,String label,String version,AgentProfile profile) {
             return AgentCatalogService.this.applyObjects(this,selectedIds,label,version,profile);
         }
+        public CatalogPreview.Prepared preparePreview(List<String> selectedIds,String label,String version,CatalogPreview.HostBinding binding) {
+            return AgentCatalogService.this.preparePreview(this,selectedIds,label,version,binding);
+        }
+        public CatalogPreview.Review reviewPreview(CatalogPreview.Prepared prepared,CatalogPreview.Draft draft,CatalogPreview.HostBinding binding) {
+            return reviewPreview(prepared,draft,binding,()->true);
+        }
+        /** Session captures this pure memory guard before enqueue, never at compile start. */
+        public CatalogPreview.Review reviewPreview(CatalogPreview.Prepared prepared,CatalogPreview.Draft draft,CatalogPreview.HostBinding binding,BooleanSupplier editCurrent) {
+            return AgentCatalogService.this.reviewPreview(this,prepared,draft,binding,editCurrent);
+        }
+        public CatalogScope approvePreview(CatalogPreview.Review review,CatalogPreview.HostBinding binding) {
+            return AgentCatalogService.this.approvePreview(this,review,binding);
+        }
+        /** Immediate edit intent. Does not perform IO or mutate an approved bundle. */
+        public void discardPreviewReview() { synchronized(admission){previewReview=null;previewEdit++;} }
         private List<com.datacube.agent.protocol.ProtocolData.Context> contexts(BoundSemantics semantic) {
             var context=new ArrayList<com.datacube.agent.protocol.ProtocolData.Context>();
             for(var object:semantic.objects.values())context.add(context(object.row(),object.observedAt(),Completeness.COMPLETE));
@@ -179,7 +200,7 @@ public final class AgentCatalogService implements AutoCloseable {
             return AgentCatalogService.this.describe(this,objectIds,()->{},()->false,budget.maxRows(),budget.maxRowBytes());
         }
         private void invalidateIntent() {
-            revoked.set(true);authority.close();snapshot.set(REVOKED);structures.set(REVOKED_STRUCTURES);semantics.set(REVOKED_SEMANTICS);previewResults.revoke();activeGrant.compareAndSet(this,null);
+            revoked.set(true);previewDraft=null;previewReview=null;authority.close();snapshot.set(REVOKED);structures.set(REVOKED_STRUCTURES);semantics.set(REVOKED_SEMANTICS);previewResults.revoke();activeGrant.compareAndSet(this,null);
             Job job=activeJob.get();if(job!=null&&job.grant==this)job.requestCancel();
         }
         @Override public void close() {
@@ -258,31 +279,99 @@ public final class AgentCatalogService implements AutoCloseable {
     private CatalogScope applyObjects(CatalogGrant grant,List<String> selectedIds,String label,String version,AgentProfile profile) {
         if(grant==null||grant.owner!=this||profile==null)throw fail(Code.AUTHORIZATION);
         try {
-            grant.allowed();
-            var snapshot=grant.snapshot.get();if(snapshot==null||snapshot==REVOKED)throw fail(Code.AUTHORIZATION);
-            var ids=selection(snapshot,selectedIds);
-            if(!profile.sendMetadata()||!profile.tools().containsAll(Set.of(SyntheticTool.SEARCH_CATALOG,SyntheticTool.DESCRIBE_OBJECTS)))
-                throw fail(Code.AUTHORIZATION);
-            grant.describe(ids);
-            var descriptions=grant.structures.get().descriptions();
-            for(String id:ids) {
-                var description=descriptions.get(id);if(description==null)throw fail(Code.AUTHORIZATION);
-                usableStructure(description);
-            }
-            Instant observed=ids.stream().map(id->descriptions.get(id).observedAt()).max(Comparator.naturalOrder()).orElseThrow();
-            var semantics=new CatalogSemantics.Snapshot(new CatalogSemantics.Provenance(label,version,observed),ids,List.of(),List.of());
-            grant.installSemantics(semantics);
+            var ids=prepareObjects(grant,selectedIds,label,version,profile);
             var sealed=seal(grant);if(sealed==null)throw fail(Code.CHANGED);
-            var contexts=grant.contexts(sealed);if(contexts.size()>64)throw fail(Code.RESULT_LIMIT);
-            var tools=tools(grant);
-            var definitions=tools.definitions(profile,grant.binding);
-            var objects=ids.stream().map(id->{
-                var description=descriptions.get(id);
-                return new CatalogScope.ScopeObject(id,BoundSemantics.field(description.row(),"name").string(),BoundSemantics.field(description.row(),"kind").string());
-            }).toList();
-            grant.check();
-            return new CatalogScope(grant,grant.binding,grant.authority,contexts,tools,definitions,objects,observed,label,version);
+            return scopeBundle(grant,ids,profile);
         }catch(RuntimeException failed){grant.close();throw failed;}
+    }
+
+    private List<String> prepareObjects(CatalogGrant grant,List<String> selectedIds,String label,String version,AgentProfile profile) {
+        grant.allowed();var snapshot=grant.snapshot.get();if(snapshot==null||snapshot==REVOKED)throw fail(Code.AUTHORIZATION);
+        var ids=selection(snapshot,selectedIds);
+        if(!profile.sendMetadata()||!profile.tools().containsAll(Set.of(SyntheticTool.SEARCH_CATALOG,SyntheticTool.DESCRIBE_OBJECTS)))throw fail(Code.AUTHORIZATION);
+        grant.describe(ids);var descriptions=grant.structures.get().descriptions();
+        for(String id:ids){var description=descriptions.get(id);if(description==null)throw fail(Code.AUTHORIZATION);usableStructure(description);}
+        Instant observed=ids.stream().map(id->descriptions.get(id).observedAt()).max(Comparator.naturalOrder()).orElseThrow();
+        grant.installSemantics(new CatalogSemantics.Snapshot(new CatalogSemantics.Provenance(label,version,observed),ids,List.of(),List.of()));
+        return ids;
+    }
+    private CatalogScope scopeBundle(CatalogGrant grant,List<String> ids,AgentProfile profile) {
+        var semantic=grant.semantics.get().snapshot();if(semantic==null)throw fail(Code.CHANGED);
+        var contexts=grant.contexts(semantic);if(contexts.size()>64)throw fail(Code.RESULT_LIMIT);
+        var tools=tools(grant);var definitions=tools.definitions(profile,grant.binding);
+        var objects=ids.stream().map(id->{var row=semantic.objects.get(id).row();return new CatalogScope.ScopeObject(id,BoundSemantics.field(row,"name").string(),BoundSemantics.field(row,"kind").string());}).toList();
+        grant.check();return new CatalogScope(grant,grant.binding,grant.authority,contexts,tools,definitions,objects,
+                semantic.provenance.observedAt(),semantic.provenance.label(),semantic.provenance.version());
+    }
+    private static boolean hostCurrent(CatalogPreview.HostBinding binding) {
+        return guardCurrent(binding.current);
+    }
+    private static boolean guardCurrent(BooleanSupplier guard) {
+        try{return guard!=null&&guard.getAsBoolean();}catch(RuntimeException unavailable){return false;}
+    }
+    private static void previewProfile(AgentProfile profile) {
+        if(profile==null||!profile.sendMetadata()||!profile.sendPreview()||!profile.tools().containsAll(Set.of(
+                SyntheticTool.SEARCH_CATALOG,SyntheticTool.DESCRIBE_OBJECTS,SyntheticTool.PREVIEW_QUERY,SyntheticTool.GET_JOB_STATUS)))throw fail(Code.AUTHORIZATION);
+    }
+    private void previewBinding(CatalogGrant grant,CatalogPreview.HostBinding binding) {
+        grant.previewAllowed();if(binding==null||!hostCurrent(binding))throw fail(Code.CHANGED);previewProfile(binding.profile);
+        var saved=grant.previewBinding;
+        if(saved!=null&&(saved!=binding||saved.session!=binding.session||saved.revision!=binding.revision||saved.generation!=binding.generation))throw fail(Code.CHANGED);
+    }
+    private CatalogPreview.Prepared preparePreview(CatalogGrant grant,List<String> selectedIds,String label,String version,CatalogPreview.HostBinding binding) {
+        try {
+            synchronized(admission){previewBinding(grant,binding);if(grant.previewPending||grant.semantics.get()!=DRAFT)throw fail(Code.CHANGED);
+                grant.previewBinding=binding;grant.previewPending=true;}
+            if(selectedIds==null||selectedIds.size()!=1)throw fail(Code.ARGUMENTS);
+            var directory=grant.snapshot.get();if(directory==null||directory==REVOKED)throw fail(Code.AUTHORIZATION);
+            var selected=selection(directory,selectedIds);
+            if(directory.objects().stream().filter(object->object.id().equals(selected.getFirst())).anyMatch(object->object.kind()!=TableInfo.Kind.TABLE))throw fail(Code.UNSUPPORTED_PREVIEW);
+            var ids=prepareObjects(grant,selected,label,version,binding.profile);
+            synchronized(admission){previewBinding(grant,binding);if(activeJob.get()!=null)throw fail(Code.BUSY);
+                var state=grant.semantics.get();var structures=grant.structures.get();
+                for(String id:ids)if(!"TABLE".equals(BoundSemantics.field(structures.descriptions().get(id).row(),"kind").string()))throw fail(Code.UNSUPPORTED_PREVIEW);
+                var objects=StrictJson.array(ids.stream().map(id->structures.descriptions().get(id).row()).toList());
+                var prepared=new CatalogPreview.Prepared(grant,binding,state,structures,ids,objects);grant.previewDraft=prepared;return prepared;
+            }
+        }catch(RuntimeException failed){grant.close();throw failed;}
+    }
+    private void checkPrepared(CatalogGrant grant,CatalogPreview.Prepared prepared,CatalogPreview.HostBinding binding) {
+        previewBinding(grant,binding);
+        if(prepared==null||prepared.grant!=grant||prepared.binding!=binding||grant.previewDraft!=prepared||!grant.previewPending
+                ||grant.semantics.get()!=prepared.state||grant.structures.get()!=prepared.structures)throw fail(Code.CHANGED);
+        if(activeJob.get()!=null)throw fail(Code.BUSY);
+    }
+    private CatalogPreview.Review reviewPreview(CatalogGrant grant,CatalogPreview.Prepared prepared,CatalogPreview.Draft draft,CatalogPreview.HostBinding binding,BooleanSupplier editCurrent) {
+        try {
+            var nativeIds=new HashMap<String,Long>();long edit;
+            synchronized(admission){grant.previewReview=null;edit=++grant.previewEdit;if(!guardCurrent(editCurrent))throw fail(Code.CHANGED);checkPrepared(grant,prepared,binding);for(var object:grant.snapshot.get().objects())nativeIds.put(object.id(),object.databaseId());}
+            if(draft==null||!prepared.ids.contains(draft.objectId())||draft.maxRows()>Math.min(grant.budget.maxRows(),binding.profile.budget().maxRows()))throw fail(Code.ARGUMENTS);
+            var state=(Preparation)prepared.state;
+            var plan=new PreviewPlans.Plan(UUID.randomUUID().toString(),draft.objectId(),draft.projection(),draft.conditions(),draft.order(),PreviewPlans.Purpose.RAW_ROWS,List.of(),draft.maxRows());
+            var compiled=BoundPreviewPlans.bindReviewed(new PreviewPlans.Snapshot(state.snapshot().provenance,List.of(plan)),grant.target.type(),state.snapshot(),nativeIds);
+            beforePreviewInstall.run();
+            synchronized(admission){checkPrepared(grant,prepared,binding);if(grant.previewEdit!=edit||!guardCurrent(editCurrent))throw fail(Code.CHANGED);
+                var details=AgentStructureSnapshot.json("connection_name",binding.connectionName,"database_type",grant.target.type().name(),
+                        "configuration_revision",binding.revision,"consent_generation",binding.generation,"expires_after_seconds",600,
+                        "max_rows",Math.min(grant.budget.maxRows(),binding.profile.budget().maxRows()),"max_row_bytes",Math.min(grant.budget.maxRowBytes(),binding.profile.budget().maxRowBytes()),"max_response_bytes",Math.min(grant.budget.maxResponseBytes(),binding.profile.budget().maxResponseBytes()),"run_timeout_ms",Math.min(grant.budget.runTimeoutMs(),binding.profile.budget().runTimeoutMs()),"review",compiled.envelope);
+                BoundPreviewPlans.measure(details,262144);
+                var review=new CatalogPreview.Review(prepared,compiled,clock.getAsLong(),details,editCurrent);grant.previewReview=review;return review;
+            }
+        }catch(RuntimeException failed){grant.close();throw failed;}
+    }
+    private CatalogScope approvePreview(CatalogGrant grant,CatalogPreview.Review review,CatalogPreview.HostBinding binding) {
+        synchronized(admission){
+            try {
+                if(review==null)throw fail(Code.CHANGED);checkPrepared(grant,review.prepared,binding);
+                long age=clock.getAsLong()-review.issued;
+                if(grant.previewReview!=review||review.consumed||!guardCurrent(review.editCurrent)||age<0||age>=java.util.concurrent.TimeUnit.MINUTES.toNanos(10))throw fail(Code.CHANGED);
+                review.consumed=true;grant.previewReview=null;grant.approvedPreviewEdit=review.editCurrent;
+                var state=(Preparation)review.prepared.state;
+                if(!grant.semantics.compareAndSet(state,new Preparation(state.snapshot(),review.compiled,true,true)))throw fail(Code.CHANGED);
+                grant.previewPending=false;
+                var bundle=scopeBundle(grant,review.prepared.ids,binding.profile);grant.previewDraft=null;return bundle;
+            }catch(RuntimeException failed){grant.close();throw failed;}
+        }
     }
 
     private static List<String> selection(Snapshot snapshot,List<String> selectedIds) {
@@ -313,7 +402,7 @@ public final class AgentCatalogService implements AutoCloseable {
 
     private BoundSemantics seal(CatalogGrant grant) {
         synchronized(admission) {
-            grant.check();if(activeJob.get()!=null)throw fail(Code.BUSY);var state=grant.semantics.get();
+            grant.check();if(grant.previewPending)throw fail(Code.AUTHORIZATION);if(activeJob.get()!=null)throw fail(Code.BUSY);var state=grant.semantics.get();
             if(!state.sealed()){var sealed=state.installed()?new Preparation(state.snapshot(),state.preview(),true,true):EMPTY_SEALED;if(!grant.semantics.compareAndSet(state,sealed))throw fail(Code.CHANGED);state=sealed;}
             grant.check();return state.snapshot();
         }
@@ -330,11 +419,11 @@ public final class AgentCatalogService implements AutoCloseable {
     }
     private void installPreviews(CatalogGrant grant,PreviewPlans.Snapshot snapshot) {
         Preparation state;Structures structures;Snapshot names;var nativeIds=new HashMap<String,Long>();
-        synchronized(admission){grant.allowed();if(!grant.permissions.readPreview())throw fail(Code.AUTHORIZATION);if(activeJob.get()!=null)throw fail(Code.BUSY);
+        synchronized(admission){grant.allowed();if(grant.previewPending||!grant.permissions.readPreview())throw fail(Code.AUTHORIZATION);if(activeJob.get()!=null)throw fail(Code.BUSY);
             state=grant.semantics.get();if(state.sealed()||state.preview()!=null)throw fail(Code.CHANGED);if(state.snapshot()==null)throw fail(Code.AUTHORIZATION);structures=grant.structures.get();names=grant.snapshot.get();
             if(names==null||names==REVOKED)throw fail(Code.AUTHORIZATION);for(var object:names.objects())nativeIds.put(object.id(),object.databaseId());}
         var candidate=BoundPreviewPlans.bind(snapshot,grant.target.type(),state.snapshot(),nativeIds);beforePreviewInstall.run();
-        synchronized(admission){grant.allowed();if(!grant.permissions.readPreview())throw fail(Code.AUTHORIZATION);if(activeJob.get()!=null)throw fail(Code.BUSY);
+        synchronized(admission){grant.allowed();if(grant.previewPending||!grant.permissions.readPreview())throw fail(Code.AUTHORIZATION);if(activeJob.get()!=null)throw fail(Code.BUSY);
             if(grant.structures.get()!=structures||grant.snapshot.get()!=names||!grant.semantics.compareAndSet(state,new Preparation(state.snapshot(),candidate,true,false)))throw fail(Code.CHANGED);grant.check();}
     }
     private ToolOutput preview(CatalogGrant grant,HostTools.Invocation invocation) {

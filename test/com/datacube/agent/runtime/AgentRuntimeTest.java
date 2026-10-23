@@ -94,6 +94,28 @@ class AgentRuntimeTest {
             if(kind.equals("history")||kind.equals("envelope")||kind.equals("rows")||kind.equals("rowbytes")){assertEquals(ToolState.ERROR,view.facts().getFirst().state());assertTrue(view.facts().getFirst().output().isEmpty());}
         }
     }
+    @ParameterizedTest @EnumSource(Protocol.class)
+    void cumulativeRequestEstimateCannotReuseTheLimitForEachRound(Protocol protocol)throws Exception {
+        // A successful control supplies actual wire lengths, independently of runtime's Estimate.
+        java.util.List<byte[]> controlRequests;
+        String firstResponse=full(protocol,List.of(search("one")),"",false);
+        try(var model=LoopbackModels.open(true,(request,round)->reply(protocol,false,round==1?List.of(search("one")):List.of(),round==1?"":"done",false));var h=new RuntimeHarness(directory,model.base(),protocol,search(i->output()))){
+            var control=h.run(false);assertEquals(State.COMPLETED,control.state(),control.toString()+control.failure());assertEquals(2,model.requests().size());controlRequests=model.requests().stream().map(r->r.body().clone()).toList();
+        }
+        long first=(controlRequests.getFirst().length+3L)/4,second=(controlRequests.getLast().length+3L)/4,response=(bytes(firstResponse).length+3L)/4;
+        int limit=Math.toIntExact(first+second+response-1);assertTrue(first+response<=limit);assertTrue(second<limit);assertTrue(limit<32768);
+        var budget=new Budget(200,16384,16384,16384,65536,8,4,5000,limit);var executed=new AtomicInteger();
+        try(var model=LoopbackModels.open(true,(request,round)->reply(protocol,false,List.of(search("one")),"",false));var h=new RuntimeHarness(directory,model.base(),protocol,profile(budget),search(i->{executed.incrementAndGet();return output();}),1500,Duration.ofSeconds(1))){
+            var view=h.run(false);failure(view,TOKEN_LIMIT);assertEquals(1,model.requests().size());assertArrayEquals(controlRequests.getFirst(),model.requests().getFirst().body());assertEquals(1,executed.get());assertEquals(1,view.facts().size());assertEquals(ToolState.SUCCESS,view.facts().getFirst().state());assertEquals(2,view.rounds());assertEquals(first+second+response,view.estimate().tokens());assertEquals(bytes(firstResponse).length,view.responseBytes());assertTrue(view.estimate().tokens()>limit);
+        }
+    }
+    @ParameterizedTest @EnumSource(Protocol.class)
+    void cumulativeResponseEstimateRejectsBeforeAnyToolEvenWithinByteLimits(Protocol protocol)throws Exception {
+        var budget=new Budget(200,16384,16384,16384,65536,8,4,5000,1024);var executed=new AtomicInteger();
+        try(var model=LoopbackModels.open(true,(request,round)->reply(protocol,false,List.of(new Call("one","search_catalog",args("query","x".repeat(6000)))),"",false));var h=new RuntimeHarness(directory,model.base(),protocol,profile(budget),search(i->{executed.incrementAndGet();return output();}),1500,Duration.ofSeconds(1))){
+            var view=h.run(false);failure(view,TOKEN_LIMIT);assertEquals(1,model.requests().size());assertEquals(0,executed.get());assertTrue(view.facts().isEmpty());assertTrue(view.responseBytes()>0);assertTrue(view.responseBytes()<budget.maxResponseBytes());assertTrue((model.requests().getFirst().body().length+3L)/4<budget.maxEstimatedTokens());assertEquals((model.requests().getFirst().body().length+3L)/4+(view.responseBytes()+3)/4,view.estimate().tokens());assertTrue(view.estimate().tokens()>budget.maxEstimatedTokens());
+        }
+    }
     @Test void cumulativeRowsArraysCannotEachReuseWholeBudget()throws Exception{
         var b=new Budget(200,7,16384,16384,65536,8,4,5000,32768);var count=new AtomicInteger();
         try(var model=LoopbackModels.open(true,(r,n)->reply(Protocol.RESPONSES,false,List.of(search("one"),search("two")),"",false));var h=new RuntimeHarness(directory,model.base(),Protocol.RESPONSES,profile(b),search(i->{count.incrementAndGet();return new ToolOutput(source(Sensitivity.METADATA,Completeness.COMPLETE),FactStatus.SUCCESS,json("{}"),List.of(json("12")));}),1500,Duration.ofSeconds(1))){var view=h.run(false);failure(view,ROW_LIMIT);assertEquals(2,count.get());assertEquals(4,view.rowBytes());assertEquals(1,view.rows());assertTrue(view.facts().getLast().output().isEmpty());}

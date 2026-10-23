@@ -28,7 +28,7 @@ final class AgentConversationPane {
     private final BorderPane root=new BorderPane();
     private final VBox messages=new VBox(12);
     private final Label model=label("agent-chat-model","正在读取模型设置…"),status=label("agent-chat-status","准备中"),error=label("agent-chat-error",""),
-            scopeLabel=label("agent-chat-scope","无数据库 · 数据库工具尚未接入");
+            scopeLabel=label("agent-chat-scope","无数据库 · 尚未授权数据库工具");
     private final TextArea draft=new TextArea();
     private final Button send=new Button("发送"),cancel=new Button("取消"),fresh=new Button("新对话"),settings=new Button("模型配置…"),
             scopeOpen=new Button("数据库范围…");
@@ -37,6 +37,8 @@ final class AgentConversationPane {
     private final TextArea body=plain("agent-request-body"),provenance=plain("agent-request-source"),
             contextBody=plain("agent-context-body");
     private final TitledPane details=new TitledPane(),contextDetails=new TitledPane();
+    private final AgentPreviewResultView previewResults=new AgentPreviewResultView();
+    private boolean databasePresentation;
     private final Timeline refresh=new Timeline(new KeyFrame(Duration.millis(80),event -> pulse()));
     private final Map<UUID,AttemptNodes> cards=new LinkedHashMap<>();
     private List<RequestRef> requestRefs=List.of();
@@ -91,7 +93,7 @@ final class AgentConversationPane {
         contextDetails.setId("agent-context-details");contextDetails.setText("数据库上下文（只读）");contextDetails.setContent(contextBody);
         contextDetails.setExpanded(false);contextBody.setPrefRowCount(10);
         contextDetails.expandedProperty().addListener((o,a,b) -> {if(b)renderScope();else contextBody.clear();});
-        scroll.setContent(new VBox(12,messages,contextDetails,details));
+        scroll.setContent(new VBox(12,messages,previewResults.node(),contextDetails,details));
         VBox footer=new VBox(8,status,error,draft,actions);footer.setPadding(new Insets(12,0,0,0));root.setBottom(footer);
         refresh.setCycleCount(Timeline.INDEFINITE);renderScope();controls();
     }
@@ -148,14 +150,18 @@ final class AgentConversationPane {
         }else model.setText("尚未配置模型，请打开模型配置");
         var current=session.conversationView();
         if(operation==null||operationKind!=Operation.OPEN)adopt(current);
-        var nextScope=session.scopeView().orElse(null);String nextKey=scopeKey(nextScope);
+        var nextScope=session.scopeView().orElse(null);String nextKey=scopeKey(nextScope);if(nextScope!=null&&nextScope.valid())databasePresentation=true;
         if(!Objects.equals(scopeKey,nextKey)){scopeKey=nextKey;shownScope=nextScope;renderScope();}
         if(ownedId!=null){
             if(current.isPresent()&&current.get().conversationId().equals(ownedId)){
                 view=current.get();
+                if(databasePresentation&&(shownScope==null||!shownScope.valid()||!view.current())){clearPresentation();setDraft("");}
+                else {
                 if(!closing&&view.current()&&view.draftVersion()!=draftVersion){draftVersion=view.draftVersion();setDraft(view.draft());}
                 try{for(var event:session.pollConversationEvents(ownedId,64))apply(event);}catch(RuntimeFailure ignored){ }
                 render(view);
+                    if(operation!=null&&operationKind==Operation.SEND)previewResults.clear();else previewResults.update(shownScope,view);
+                }
             }
         }
         controls();
@@ -163,7 +169,7 @@ final class AgentConversationPane {
     /** Scope apply/refresh/revoke can replace or remove the conversation behind this page. */
     private void adopt(Optional<ConversationView> current){
         if(ownedId!=null&&(current.isEmpty()||!current.get().conversationId().equals(ownedId))){
-            ownedId=null;view=null;clearPresentation();setDraft("");draftVersion=-1;
+            ownedId=null;view=null;clearPresentation();setDraft("");draftVersion=-1;databasePresentation=false;
         }
         if(ownedId==null&&current.isPresent()&&!closing){
             var opened=current.get();ownedId=opened.conversationId();view=opened;clearPresentation();
@@ -172,7 +178,7 @@ final class AgentConversationPane {
     }
     private void renderScope(){
         var scope=shownScope;
-        if(scope==null)scopeLabel.setText("无数据库 · 数据库工具尚未接入");
+        if(scope==null)scopeLabel.setText("无数据库 · 尚未授权数据库工具");
         else if(!scope.valid())scopeLabel.setText("范围已失效，请重新授权");
         else scopeLabel.setText("数据库范围 · "+scopeConnection(scope.connectionId())+" · Schema "+scope.schema()+" · "+scope.objects().size()+" 个对象 · 工具 "+scopeTools(scope));
         if(contextDetails.isExpanded())contextBody.setText(contextText(scope));else contextBody.clear();
@@ -275,11 +281,11 @@ final class AgentConversationPane {
                     r.arguments.setText(response.executableCalls().isEmpty()?"":"模型提出工具调用，执行事实见下方：\n"+String.join("\n",response.executableCalls().stream().map(c -> c.name()+" "+json(c.arguments())).toList()));
                 }
             }
-            for(var fact:run.facts())tools.computeIfAbsent(fact.callId(),id -> {var node=new ToolNodes();facts.getChildren().add(node.box);return node;}).update(fact);
+            for(var fact:run.facts())tools.computeIfAbsent(fact.callId(),id -> {var node=new ToolNodes();facts.getChildren().add(node.box);return node;}).update(fact,previewCurrent(run));
             boolean settled=run.settlement()==Settlement.COMPLETE;
             history.setText(attempt.historyAccepted()?"已纳入后续对话历史。":settled?"本次未纳入后续历史。失败、取消、拒答、截断或等待补充的半轮不会续接。"+(run.state()==State.NEEDS_CLARIFICATION?"请以新请求补充说明；不会恢复本次工具执行。":""):"尚未纳入后续历史，等待完整结果与物理收尾。");
             String reported=run.usages().isEmpty()?"未知":String.join("；",run.usages().stream().map(u -> "输入 "+u.inputTokens().map(Object::toString).orElse("未知")+" / 输出 "+u.outputTokens().map(Object::toString).orElse("未知")+" / 总计 "+u.totalTokens().map(Object::toString).orElse("未知")).toList());
-            usage.setText("服务商 token："+reported+"\n本地估算："+run.estimate().tokens()+" tokens（估算，非账单）");
+            usage.setText("服务商 token："+reported+"\n本地估算："+run.estimate().tokens()+" / "+run.budget().maxEstimatedTokens()+" tokens（本次运行累计请求/响应估算，非账单或模型输出上限）");
             var b=run.budget();budget.setText("原设置 revision "+run.configurationRevision()+" · 模型轮 "+run.rounds()+"/"+b.maxModelTurns()+" · 工具调用 "+run.calls()+"/"+b.maxToolCalls()+"\n本次累计响应字节 "+run.responseBytes()+"/"+((long)b.maxResponseBytes()*b.maxModelTurns())+"（每轮上限 "+b.maxResponseBytes()+"）\n本会话当前已接受历史字节 "+view.acceptedHistoryBytes()+"/"+b.maxHistoryBytes());
         }
     }
@@ -288,11 +294,15 @@ final class AgentConversationPane {
         final StringBuilder text=new StringBuilder(),args=new StringBuilder();boolean complete;int bytes;
         RoundNodes(int round){caption=label(null,"模型 · 第 "+round+" 轮 · 接收中");answer.setPrefRowCount(3);box=new VBox(6,caption,answer,arguments);}
     }
+    private boolean previewCurrent(View run){return view!=null&&view.current()&&shownScope!=null&&shownScope.valid()&&!view.attempts().isEmpty()
+            &&view.attempts().getLast().run().runId().equals(run.runId())&&run.state()==State.COMPLETED&&run.settlement()==Settlement.COMPLETE
+            &&!(operation!=null&&operationKind==Operation.SEND);}
     private static final class ToolNodes {
         final Label heading=label(null,"");final TextArea output=plain(null);final VBox box=new VBox(6,heading);ToolFact last;
         final TitledPane details=new TitledPane("宿主结果与来源",output);
         ToolNodes(){box.getStyleClass().add("agent-tool-card");details.setExpanded(false);box.getChildren().add(details);output.setPrefRowCount(4);}
-        void update(ToolFact fact){
+        void update(ToolFact fact,boolean previewAllowed){
+            if(fact.output().map(o->o.source().sensitivity()==Sensitivity.PREVIEW).orElse(false)&&!previewAllowed){last=null;heading.setText("宿主预览 · 尚未确认、已失效或非当前运行");output.clear();return;}
             if(fact.equals(last))return;last=fact;
             heading.setText("宿主工具 · "+fact.tool()+" · "+switch(fact.state()){case RUNNING->"执行中";case SUCCESS->"成功";case ERROR->"失败";case NEEDS_CLARIFICATION->"等待补充";case OUTCOME_UNKNOWN->"结果未确认";}+fact.output().map(o -> switch(o.source().completeness()){case COMPLETE->" · 完整";case TRUNCATED->" · 截断结果";case UNKNOWN->" · 完整性未知";}).orElse(""));
             output.setText(fact.output().map(o -> "来源："+source(o.source())+"\n宿主状态："+o.status()+"\n"+json(o.payload())+"\n行："+String.join("\n",o.rows().stream().map(AgentConversationPane::json).toList())).orElse("宿主尚未提供可确认结果；模型文字不能改变此状态。"));
@@ -318,13 +328,13 @@ final class AgentConversationPane {
         return run.model().map(m -> outcome(m.outcome())).orElse("完成");
     }
     private static String state(View run){return switch(run.state()){case REQUESTING->"请求中";case TOOL_RUNNING->"工具执行中";case NEEDS_CLARIFICATION->"等待补充";case COMPLETED->completed(run);case FAILED->"失败";case CANCELLING->"取消中";case CANCELLED->"已取消";case SETTLEMENT_UNKNOWN->"收尾未确认，等待物理完成；暂不能发送或新建对话";}+run.failure().map(c -> " · "+message(c)).orElse("");}
-    private static String message(RuntimeFailure.Code code){return switch(code){case BUSY->"仍有工作未收尾，请稍后重试。";case CONFIG_CHANGED,SCOPE_CHANGED,CONTINUATION->"设置或会话已变化，请新建对话；草稿已保留。";case CLOSED->"当前暂停接收消息，草稿已保留。";case CONVERSATION_LIMIT,EVIDENCE_LIMIT,HISTORY_LIMIT,EVENT_BACKPRESSURE,REQUEST_LIMIT,RESPONSE_LIMIT->"达到内容或预算上限，请等待收尾后新建对话。";case CANCELLED->"本次请求已取消。";default->"本次未完整完成（"+code+"），请检查模型设置或重试。";};}
+    private static String message(RuntimeFailure.Code code){return switch(code){case BUSY->"仍有工作未收尾，请稍后重试。";case CONFIG_CHANGED,SCOPE_CHANGED,CONTINUATION->"设置或会话已变化，请新建对话；草稿已保留。";case CLOSED->"当前暂停接收消息，草稿已保留。";case CONVERSATION_LIMIT,EVIDENCE_LIMIT,HISTORY_LIMIT,EVENT_BACKPRESSURE,REQUEST_LIMIT,RESPONSE_LIMIT->"达到内容或预算上限，请等待收尾后新建对话。";case CANCELLED->"本次请求已取消。";case TOKEN_LIMIT->"达到本次运行累计请求/响应的估算 token 额度，请检查已保存预算；该估算不是账单或模型输出上限。";default->"本次未完整完成（"+code+"），请检查模型设置或重试。";};}
     private static boolean validDraft(String text){
         if(text.length()>65536)return false;int bytes=0;
         for(int i=0;i<text.length();i++){char c=text.charAt(i);if(c<128)bytes++;else if(c<2048)bytes+=2;else if(Character.isHighSurrogate(c)){if(++i>=text.length()||!Character.isLowSurrogate(text.charAt(i)))return false;bytes+=4;}else if(Character.isLowSurrogate(c))return false;else bytes+=3;if(bytes>65536)return false;}return true;
     }
     private void setDraft(String text){syncing=true;try{if(!draft.getText().equals(text))draft.setText(text);}finally{syncing=false;}}
-    private void clearPresentation(){cards.clear();messages.getChildren().clear();requestRefs=List.of();requests.getItems().clear();body.clear();provenance.clear();streamBytes=0;}
+    private void clearPresentation(){previewResults.clear();cards.clear();messages.getChildren().clear();requestRefs=List.of();requests.getItems().clear();body.clear();provenance.clear();streamBytes=0;}
     private boolean confirmClose(){
         Alert alert=new Alert(Alert.AlertType.CONFIRMATION,"关闭本页会取消运行并清除本页对话，模型设置和密钥会保留。",ButtonType.OK,ButtonType.CANCEL);
         if(root.getScene()!=null&&root.getScene().getWindow()!=null)alert.initOwner(root.getScene().getWindow());return alert.showAndWait().orElse(ButtonType.CANCEL)==ButtonType.OK;
@@ -341,7 +351,7 @@ final class AgentConversationPane {
     void abortFromBackground(){
         settleFromBackground();var done=new CompletableFuture<Void>();Platform.runLater(() -> {try{finalizeOnFx();done.complete(null);}catch(Throwable failed){done.completeExceptionally(new IllegalStateException("AGENT_PAGE_CLEANUP_FAILED"));}});done.join();
     }
-    void finalizeOnFx(){requireFx();if(disposed)return;disposed=true;closing=true;refresh.stop();operation=null;view=null;ownedId=null;configuration=null;shownScope=null;scopeKey=null;scopeLabel.setText("无数据库 · 数据库工具尚未接入");contextBody.clear();setDraft("");clearPresentation();root.setDisable(true);}
+    void finalizeOnFx(){requireFx();if(disposed)return;disposed=true;closing=true;refresh.stop();operation=null;view=null;ownedId=null;configuration=null;shownScope=null;scopeKey=null;scopeLabel.setText("无数据库 · 尚未授权数据库工具");contextBody.clear();setDraft("");clearPresentation();root.setDisable(true);}
     private static void requireFx(){if(!Platform.isFxApplicationThread())throw new IllegalStateException("FX_THREAD_REQUIRED");}
     private static Label label(String id,String value){var label=new Label(value);label.setId(id);label.setWrapText(true);label.setMinWidth(0);label.setMaxWidth(Double.MAX_VALUE);return label;}
     private static TextArea plain(String id){var result=new TextArea();result.setId(id);result.setEditable(false);result.setWrapText(true);result.setMinWidth(0);return result;}
