@@ -100,7 +100,7 @@ final class McpBridge implements AutoCloseable {
     Optional<RuntimeFailure.Code> failure() { return Optional.ofNullable(failure.get()); }
 
     void configure(List<ToolDefinition> tools, ToolRouter.HostCalls calls) {
-        if (tools == null || calls == null || tools.isEmpty() || tools.size() > 5) throw new RuntimeFailure(RuntimeFailure.Code.ARGUMENTS);
+        if (tools == null || calls == null || tools.isEmpty() || tools.size() > 6) throw new RuntimeFailure(RuntimeFailure.Code.ARGUMENTS);
         if (!definitions.compareAndSet(null, List.copyOf(tools))) throw new RuntimeFailure(RuntimeFailure.Code.TOOL_ERROR);
         if (!host.compareAndSet(null, calls)) throw new RuntimeFailure(RuntimeFailure.Code.TOOL_ERROR);
     }

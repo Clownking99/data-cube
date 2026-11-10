@@ -16,7 +16,7 @@ final class AgentProfileControls {
         root.setId("agent-profile-controls");budget.setId("agent-profile-budget");budget.setWrapText(true);
         root.getChildren().addAll(new Separator(),new Label("发送许可与工具上限（默认全关，保存后生效）"),metadata,preview);
         for(var tool:SyntheticTool.values()){
-            var box=check("agent-profile-tool-"+tool.name(),switch(tool){case SEARCH_CATALOG->"检索元数据 search_catalog";case DESCRIBE_OBJECTS->"描述对象 describe_objects";case GET_METRIC_DEFINITION->"读取指标定义 get_metric_definition";case PREVIEW_QUERY->"执行已批准预览 preview_query";case GET_JOB_STATUS->"查询本轮预览状态 get_job_status";});
+            var box=check("agent-profile-tool-"+tool.name(),switch(tool){case SEARCH_CATALOG->"检索元数据 search_catalog";case DESCRIBE_OBJECTS->"描述对象 describe_objects";case GET_METRIC_DEFINITION->"读取指标定义 get_metric_definition";case PREVIEW_QUERY->"执行已批准预览 preview_query";case GET_JOB_STATUS->"查询本轮预览状态 get_job_status";case PROPOSE_PREVIEW->"提案预览草稿 propose_preview";});
             tools.put(tool,box);root.getChildren().add(box);
         }
         var note=new Label("配置不是数据库授权。每个范围仍需单独同意读取/发送、选择对象并审阅批准；本窗口不自动联动许可。预算只读，超限会拒绝。");note.setWrapText(true);combination.setId("agent-profile-combination");combination.setWrapText(true);root.getChildren().addAll(note,combination,budget);

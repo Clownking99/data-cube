@@ -120,8 +120,8 @@ public final class AppShell {
     private final SqlHistoryStore sqlHistory = new SqlHistoryStore();
     private final LazyValue<AgentConversationTabs> agentConversations=new LazyValue<>(() ->
             new AgentConversationTabs(contentTabs,agentModels.get().session(),() -> agentModels.get().open(
-                    root.getScene()==null?null:root.getScene().getWindow(),themeManager::applyTo),() -> agentModels.get().openScope(
-                    root.getScene()==null?null:root.getScene().getWindow(),themeManager::applyTo)));
+                    root.getScene()==null?null:root.getScene().getWindow(),themeManager::applyTo),load -> agentModels.get().openScope(
+                    root.getScene()==null?null:root.getScene().getWindow(),themeManager::applyTo,load)));
     private final ShortcutSettings shortcuts = new ShortcutSettings();
     private final TreeActions treeActions = new TreeActions();
     private ConnectionTreePane connectionTree;

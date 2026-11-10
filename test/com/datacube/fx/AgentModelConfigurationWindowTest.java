@@ -100,8 +100,8 @@ class AgentModelConfigurationWindowTest {
                 assertEquals(1,h.node("agent-key-mode",ComboBox.class).getItems().size()); });
             h.fill(); h.save(); var configured=h.service.get().view().settings().orElseThrow();
             assertTrue(configured.profile().tools().isEmpty()); assertFalse(configured.profile().sendMetadata()); assertFalse(configured.profile().sendPreview());
-            assertEquals(new Budget(20,8192,16384,16384,65536,8,4,10000,8192),configured.profile().budget());
-            h.fx(()->{for(var tool:SyntheticTool.values())assertFalse(h.node("agent-profile-tool-"+tool.name(),CheckBox.class).isSelected());assertFalse(h.node("agent-profile-send-metadata",CheckBox.class).isSelected());assertFalse(h.node("agent-profile-send-preview",CheckBox.class).isSelected());assertTrue(h.node("agent-profile-budget",Label.class).getText().contains("累计估算 8192 tokens"));});
+            assertEquals(new Budget(20,8192,16384,16384,65536,8,4,10000,12288),configured.profile().budget());
+            h.fx(()->{for(var tool:SyntheticTool.values())assertFalse(h.node("agent-profile-tool-"+tool.name(),CheckBox.class).isSelected());assertFalse(h.node("agent-profile-send-metadata",CheckBox.class).isSelected());assertFalse(h.node("agent-profile-send-preview",CheckBox.class).isSelected());assertTrue(h.node("agent-profile-budget",Label.class).getText().contains("累计估算 12288 tokens"));});
             assertFalse(Files.readString(h.file).contains(KEY));
             h.fx(() -> h.node("agent-close",Button.class).fire()); h.window.disposal().get(5,TimeUnit.SECONDS); h.open();
             assertEquals(1,h.loads.get()); char[] copy=h.service.get().snapshot().copyKey(); try { assertTrue(Arrays.equals(KEY.toCharArray(),copy)); } finally { Arrays.fill(copy,'\0'); }

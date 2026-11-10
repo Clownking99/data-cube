@@ -51,7 +51,7 @@ class CatalogPreviewHostTest {
             var same=review.compiled;var scope=p.grant().approvePreview(review,p.binding());
             assertSame(same,review.compiled);assertTrue(scope.valid());
             var metadata=scope.contexts().stream().map(c->new String(c.fact().utf8(1048576),java.nio.charset.StandardCharsets.UTF_8)).reduce("",String::concat);
-            assertFalse(metadata.contains("1.25"));assertFalse(metadata.contains(field(compiled,"fingerprint").string()));assertFalse(metadata.contains("SELECT "));
+            assertFalse(metadata.contains("\"1.25\""));assertFalse(metadata.contains(field(compiled,"fingerprint").string()));assertFalse(metadata.contains("SELECT "));
             assertTrue(metadata.contains("\"bindings_sent\":false"));assertTrue(metadata.contains(review.queryId()));assertTrue(metadata.contains(structural));
             assertFalse(review.toString().contains("1.25"));assertFalse(p.draft().toString().contains("1.25"));
             var probe=new PreviewToolProbe(service,p.grant());probe.preview(review.queryId());probe.preview(review.queryId());

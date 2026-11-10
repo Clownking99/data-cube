@@ -12,7 +12,7 @@ public record AgentSettings(ModelConnection model, AgentProfile profile, KeyMode
     public enum Authentication { NONE, BEARER }
     public enum KeyMode { NONE, SESSION, PERSISTENT }
     public enum SyntheticTool {
-        SEARCH_CATALOG, DESCRIBE_OBJECTS, GET_METRIC_DEFINITION, PREVIEW_QUERY, GET_JOB_STATUS
+        SEARCH_CATALOG, DESCRIBE_OBJECTS, GET_METRIC_DEFINITION, PREVIEW_QUERY, GET_JOB_STATUS, PROPOSE_PREVIEW
     }
 
     public AgentSettings {

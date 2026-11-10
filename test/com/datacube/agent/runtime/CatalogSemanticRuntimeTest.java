@@ -32,7 +32,7 @@ class CatalogSemanticRuntimeTest {
         try(var service=new AgentCatalogService(f.manager)) {
             var p=prepare(service);p.grant().installSemantics(snapshot(p,true,Status.HOST_CONFIRMED));var input=p.grant().input(new UserInput("synthetic sales"),stream);int opens=f.opens.get(),executes=f.executes.get();
             try(var model=LoopbackModels.open(false,(request,n)->reply(protocol,stream,n==1?List.of(new RuntimeFixtures.Call("field-call","search_catalog",args(input.binding(),"\"domain\":\"FIELDS\",\"object_ids\":["+RuntimeFixtures.quoted(p.objectIds().getFirst())+"],\"query\":\"Revenue\""))):n==2?List.of(metricCall(input.binding())):List.of()));
-                var harness=new RuntimeHarness(directory,model.base(),protocol,service.tools(p.grant()))) {
+                var harness=new RuntimeHarness(directory,model.base(),protocol,new AgentProfile("synthetic",Set.of(SyntheticTool.SEARCH_CATALOG,SyntheticTool.DESCRIBE_OBJECTS,SyntheticTool.GET_METRIC_DEFINITION),true,true,RuntimeHarness.DEFAULT),service.tools(p.grant()),1500,Duration.ofSeconds(1))) {
                 var handle=harness.runtime.start(input);var view=RuntimeHarness.complete(handle);assertEquals(State.COMPLETED,view.state());assertEquals(3,model.requests().size());assertEquals(2,view.facts().size());
                 assertEquals("field-call",view.facts().getFirst().callId());assertEquals("metric-call",view.facts().getLast().callId());assertTrue(view.facts().stream().allMatch(fact->fact.state()==ToolState.SUCCESS));
                 for(int i=0;i<3;i++)assertArrayEquals(model.requests().get(i).body(),handle.requests().get(i).body());

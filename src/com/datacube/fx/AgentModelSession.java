@@ -84,6 +84,13 @@ final class AgentModelSession {
         }
         @Override public String toString(){return "AgentScopeView["+(valid?"valid":"invalid")+",objects="+objects.size()+"]";}
     }
+    /** Host-issued proposal display data; exact names and canonical values, never a capability. */
+    record PreviewProposalView(CatalogPreview.Proposal proposal,String connectionId,String schema,String scopeId) {
+        PreviewProposalView {
+            Objects.requireNonNull(proposal);Objects.requireNonNull(connectionId);Objects.requireNonNull(schema);Objects.requireNonNull(scopeId);
+        }
+        @Override public String toString(){return "PreviewProposalView[host-issued,redacted]";}
+    }
     private record Candidate(String id,String connectionId,String schema,long configurationRevision,
                              AgentCatalogService.Limits limits,AgentCatalogService.CatalogGrant grant,long consentGeneration,
                              List<CatalogScope.ScopeObject> objects,boolean preview,CatalogPreview.HostBinding previewBinding,PreviewEpoch previewEpoch) {
@@ -514,6 +521,16 @@ final class AgentModelSession {
         boolean valid=applied!=null&&applied.valid()&&current!=null&&current.view().current();
         return Optional.of(valid?view:view.invalid());
     }
+
+    /** Same validity as scopeView; an invalidated scope never exposes a stale proposal. */
+    Optional<PreviewProposalView> previewProposalView() {
+        var view=publishedScope;
+        if(view==null)return Optional.empty();
+        var applied=scope;var current=conversation;
+        if(applied==null||!applied.valid()||current==null||!current.view().current())return Optional.empty();
+        return applied.previewProposal().map(proposal->new PreviewProposalView(proposal,view.connectionId(),view.schema(),view.id()));
+    }
+    void dismissPreviewProposal(){var applied=scope;if(applied!=null)applied.dismissPreviewProposal();}
 
     /** Page ownership cleanup, including while application admission is suspended. Background only. */
     void retireConversationAndAwait(UUID id) {

@@ -16,6 +16,29 @@ public final class PreviewProductFixtures implements ToolRouter.Factory {
     public List<ToolRouter.View> views(){return routers.stream().map(McpToolRouter::view).toList();}
     public List<Process> children(){return routers.stream().filter(r->r.ownedTransport()!=null&&r.ownedTransport().retainedProcess()!=null).map(r->r.ownedTransport().retainedProcess()).toList();}
     public boolean ownersEnded(){return routers.stream().allMatch(r->r.view().settled()&&(r.cleanupOwner()==null||!r.cleanupOwner().isAlive())&&(r.ownedTransport()==null||r.ownedTransport().ownedTasks().stream().noneMatch(Thread::isAlive)))&&delegate.directories().stream().noneMatch(Files::exists);}
+    public static String proposeReply(Protocol protocol,boolean stream,byte[] request,int round){
+        var calls=new ArrayList<RuntimeFixtures.Call>();
+        if(round==1){
+            var body=RuntimeFixtures.JSON.readTree(request);String scope=null,revision=null;
+            for(var tool:body.get("tools")){var definition=protocol==Protocol.CHAT_COMPLETIONS?tool.get("function"):tool;
+                if(definition.get("name").asString().equals("propose_preview")){var fields=definition.get("parameters").get("properties");scope=fields.get("scope").get("const").asString();revision=fields.get("revision").get("const").asString();}}
+            if(scope==null)throw new AssertionError("propose definition missing");
+            String object=null,amount=null,note=null;
+            for(var item:body.get(protocol==Protocol.RESPONSES?"input":"messages")){
+                var content=item.get("content");if(content==null||!content.isString())continue;
+                tools.jackson.databind.JsonNode envelope;try{envelope=RuntimeFixtures.JSON.readTree(content.asString());}catch(RuntimeException notJson){continue;}
+                var fact=envelope.get("fact");if(fact==null||!fact.has("columns")||!fact.get("name").asString().equals("object0"))continue;
+                object=fact.get("object_id").asString();
+                for(var column:fact.get("columns")){var name=column.get("name").asString();if(name.equals("amount"))amount=column.get("column_id").asString();if(name.equals("note"))note=column.get("column_id").asString();}
+            }
+            if(object==null||amount==null||note==null)throw new AssertionError("object0 metadata context missing");
+            String draft="{\"scope\":"+RuntimeFixtures.quoted(scope)+",\"revision\":"+RuntimeFixtures.quoted(revision)+",\"draft\":{\"object_id\":"+RuntimeFixtures.quoted(object)+
+                    ",\"projection\":["+RuntimeFixtures.quoted(amount)+","+RuntimeFixtures.quoted(note)+"],\"conditions\":[{\"column_id\":"+RuntimeFixtures.quoted(amount)+
+                    ",\"operator\":\"GT\",\"value\":\"0.75\"}],\"order\":[{\"column_id\":"+RuntimeFixtures.quoted(amount)+",\"direction\":\"DESC\"}],\"max_rows\":3}}";
+            calls.add(new RuntimeFixtures.Call("propose","propose_preview",draft));
+        }
+        return stream?RuntimeFixtures.stream(protocol,calls,"synthetic proposal answer",true):RuntimeFixtures.full(protocol,calls,"synthetic proposal answer",true);
+    }
     public static String reply(Protocol protocol,boolean stream,byte[] request,int round){
         var calls=new ArrayList<RuntimeFixtures.Call>();
         if(round==1){var body=RuntimeFixtures.JSON.readTree(request);var all=body.get("tools");

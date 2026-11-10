@@ -126,11 +126,12 @@ final class AgentModelConfigurations {
         window.show();
     }
 
-    void openScope(Window owner,Consumer<Scene> theme) {
+    void openScope(Window owner,Consumer<Scene> theme) { openScope(owner,theme,null); }
+    void openScope(Window owner,Consumer<Scene> theme,AgentModelSession.PreviewProposalView load) {
         if (!Platform.isFxApplicationThread()) throw new IllegalStateException("FX_THREAD_REQUIRED");
         if (session.state()!=AgentModelSession.State.ACTIVE) return;
         if (scopeWindow!=null && !scopeWindow.isDisposed()) { scopeWindow.stage().toFront(); return; }
-        scopeWindow=new AgentScopeDialog(session,owner,theme);
+        scopeWindow=new AgentScopeDialog(session,owner,theme,load);
         scopeWindow.show();
     }
 

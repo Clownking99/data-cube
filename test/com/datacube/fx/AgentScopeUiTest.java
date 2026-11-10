@@ -84,7 +84,7 @@ class AgentScopeUiTest {
             configs=new AgentModelConfigurations(factory,true,catalog,()->connections,null);
             session=configs.session();
             tabs=FxUiTestSupport.call(ContentTabPane::new);
-            agent=new AgentConversationTabs(tabs,session,()->{},()->configs.openScope(null,value -> AgentConversationPaneTest.theme(value,"light")));
+            agent=new AgentConversationTabs(tabs,session,()->{},load->configs.openScope(null,value -> AgentConversationPaneTest.theme(value,"light"),load));
             scene=FxUiTestSupport.call(() -> {var value=new Scene(new StackPane(tabs.getNode()),980,900);
                 AgentConversationPaneTest.theme(value,"light");return value;});
             open();

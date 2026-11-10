@@ -62,6 +62,43 @@ final class AgentPreviewEditor {
     }
     VBox node(){return root;}
     CompletableFuture<?> operation(){return operation;}
+    /** All-or-nothing: every name resolves and every value re-parses before any control is set. */
+    String prefill(CatalogPreview.Proposal proposal){
+        if(disposed)return "编辑器已关闭，无法载入提案。";
+        var projectionFields=new ArrayList<Field>();
+        for(String name:proposal.projection()){
+            var field=field(name);if(field==null)return "提案投影列 "+name+" 已不存在；请手动编制计划。";
+            if(!supported(field))return "提案投影列 "+name+" 的类型已不再支持原始行预览；请手动编制计划。";
+            projectionFields.add(field);
+        }
+        var conditionFields=new ArrayList<Field>();
+        for(var condition:proposal.conditions()){
+            var field=field(condition.columnName());if(field==null)return "提案条件列 "+condition.columnName()+" 已不存在；请手动编制计划。";
+            if(!supported(field))return "提案条件列 "+condition.columnName()+" 的类型已不再支持原始行预览；请手动编制计划。";
+            if(condition.valueText()!=null)try{CatalogPreview.parseValue(db,field.row(),condition.valueText());}catch(RuntimeException invalid){return "提案条件列 "+condition.columnName()+" 的值不再符合当前类型；请手动编制计划。";}
+            conditionFields.add(field);
+        }
+        var orderFields=new ArrayList<Field>();
+        for(var sort:proposal.order()){
+            var field=field(sort.columnName());if(field==null)return "提案排序列 "+sort.columnName()+" 已不存在；请手动编制计划。";
+            if(!supported(field))return "提案排序列 "+sort.columnName()+" 的类型已不再支持原始行预览；请手动编制计划。";
+            orderFields.add(field);
+        }
+        if(proposal.maxRows()>maxRows)return "提案行限 "+proposal.maxRows()+" 超过当前上限 "+maxRows+"；请手动编制计划。";
+        for(var field:projectionFields)projection.getSelectionModel().select(field);
+        for(int i=0;i<proposal.conditions().size();i++){
+            var condition=proposal.conditions().get(i);var row=new ConditionRow(serial++);conditions.add(row);conditionsBox.getChildren().add(row.node);
+            row.column.setValue(conditionFields.get(i));row.operator.setValue(condition.operator());if(condition.valueText()!=null)row.text.setText(condition.valueText());
+        }
+        for(int i=0;i<proposal.order().size();i++){
+            var sort=proposal.order().get(i);var row=new SortRow(serial++);sorts.add(row);sortBox.getChildren().add(row.node);
+            row.column.setValue(orderFields.get(i));row.direction.setValue(sort.direction());
+        }
+        rows.setText(Integer.toString(proposal.maxRows()));
+        return null;
+    }
+    private Field field(String name){return fields.stream().filter(f->f.name().equals(name)).findFirst().orElse(null);}
+    private boolean supported(Field field){try{CatalogPreview.valueKind(db,field.row());return true;}catch(RuntimeException unsupported){return false;}}
     private void changed(){
         if(disposed)return;revision=new Object();ticket=null;reviewText.clear();error.setText("");
         session.editPreview(candidate.id());

@@ -67,7 +67,7 @@ public final class GatewayMain {
         byte[] body;
         try (var stream = response.body()) { body = bounded(stream, MAX_MANIFEST); }
         StrictJson.Value array = StrictJson.parse(body, MAX_MANIFEST);
-        if (!array.isArray() || array.size() < 1 || array.size() > 5) fail("MANIFEST_SHAPE");
+        if (!array.isArray() || array.size() < 1 || array.size() > 6) fail("MANIFEST_SHAPE");
         var result = new ArrayList<McpSchema.Tool>(array.size());
         for (int i = 0; i < array.size(); i++) {
             StrictJson.Value tool = array.at(i);

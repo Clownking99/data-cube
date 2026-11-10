@@ -71,7 +71,7 @@ public final class HostTools {
     }
     private final Map<SyntheticTool,Tool> tools; private final Set<String> previewIds;
     public HostTools(Map<SyntheticTool,Tool> tools,Set<String> approvedPreviewQueryIds) {
-        if (tools==null || approvedPreviewQueryIds==null || tools.size()>5 || approvedPreviewQueryIds.size()>32) throw new RuntimeFailure(ARGUMENTS);
+        if (tools==null || approvedPreviewQueryIds==null || tools.size()>6 || approvedPreviewQueryIds.size()>32) throw new RuntimeFailure(ARGUMENTS);
         this.tools=Map.copyOf(tools);this.previewIds=Set.copyOf(approvedPreviewQueryIds);
         for(String id:previewIds) if(id==null || !id.matches("[A-Za-z0-9_-]{1,64}")) throw new RuntimeFailure(ARGUMENTS);
     }
@@ -88,18 +88,29 @@ public final class HostTools {
     /** Host-only manifest; the runtime treats it as the single authority for a run. */
     public List<ToolDefinition> definitions(AgentProfile profile,Binding binding) {
         var result=new ArrayList<ToolDefinition>();
-        for(var tool:SyntheticTool.values()) if(allowed(tool,profile)) result.add(new ToolDefinition(name(tool),"Explicit host read tool",schema(tool,binding)));
+        for(var tool:SyntheticTool.values()) if(allowed(tool,profile)) result.add(new ToolDefinition(name(tool),description(tool),schema(tool,binding)));
         return List.copyOf(result);
+    }
+    private static String description(SyntheticTool tool) {
+        if(tool!=SyntheticTool.PROPOSE_PREVIEW)return "Explicit host read tool";
+        return "Propose a bounded single-table RAW_ROWS preview draft (fields, filters, ordering, row limit) for explicit user review. "
+                +"Call only when the user's request and host-confirmed semantics fully determine the fields, filters and time basis; "
+                +"otherwise ask the user a specific question in your reply and do not call this tool. The host validates the draft; "
+                +"only the user can review and approve it in the trusted host UI. You cannot approve, execute, or widen a proposal. "
+                +"Condition values are canonical text for the described column type; no SQL.";
     }
     private Value schema(SyntheticTool tool,Binding binding) {
         String field=field(tool);var properties=new LinkedHashMap<String,Value>();
         properties.put("scope",StrictJson.object(Map.of("type",StrictJson.text("string"),"const",StrictJson.text(binding.scope()))));
         properties.put("revision",StrictJson.object(Map.of("type",StrictJson.text("string"),"const",StrictJson.text(binding.revision()))));
-        String type=tool==SyntheticTool.DESCRIBE_OBJECTS?"array":"string";
-        var main=new LinkedHashMap<String,Value>();main.put("type",StrictJson.text(type));
-        if(tool==SyntheticTool.DESCRIBE_OBJECTS)main.put("items",StrictJson.object(Map.of("type",StrictJson.text("string"))));
-        if(tool==SyntheticTool.PREVIEW_QUERY)main.put("enum",StrictJson.array(previewIds.stream().sorted().map(StrictJson::text).toList()));
-        properties.put(field,StrictJson.object(main));
+        if(tool==SyntheticTool.PROPOSE_PREVIEW)properties.put(field,draftSchema());
+        else {
+            String type=tool==SyntheticTool.DESCRIBE_OBJECTS?"array":"string";
+            var main=new LinkedHashMap<String,Value>();main.put("type",StrictJson.text(type));
+            if(tool==SyntheticTool.DESCRIBE_OBJECTS)main.put("items",StrictJson.object(Map.of("type",StrictJson.text("string"))));
+            if(tool==SyntheticTool.PREVIEW_QUERY)main.put("enum",StrictJson.array(previewIds.stream().sorted().map(StrictJson::text).toList()));
+            properties.put(field,StrictJson.object(main));
+        }
         if(tool==SyntheticTool.SEARCH_CATALOG) {
             properties.put("limit",StrictJson.parse("{\"type\":\"integer\",\"minimum\":1,\"maximum\":200}".getBytes(StandardCharsets.UTF_8),256));
             properties.put("domain",StrictJson.parse("{\"type\":\"string\",\"enum\":[\"OBJECTS\",\"FIELDS\"]}".getBytes(StandardCharsets.UTF_8),256));
@@ -112,7 +123,57 @@ public final class HostTools {
         return StrictJson.object(schema);
     }
     private static String field(SyntheticTool tool) {
-        return switch(tool) { case SEARCH_CATALOG->"query";case DESCRIBE_OBJECTS->"object_ids";case GET_METRIC_DEFINITION->"metric";case PREVIEW_QUERY->"query_id";case GET_JOB_STATUS->"job_id"; };
+        return switch(tool) { case SEARCH_CATALOG->"query";case DESCRIBE_OBJECTS->"object_ids";case GET_METRIC_DEFINITION->"metric";case PREVIEW_QUERY->"query_id";case GET_JOB_STATUS->"job_id";case PROPOSE_PREVIEW->"draft"; };
+    }
+    /** Closed wire contract; the catalog handler maps these names onto the host grammar enums. */
+    private static final Set<String> OPERATORS=Set.of("EQ","NE","LT","LE","GT","GE","IS_NULL","IS_NOT_NULL");
+    private static Value draftSchema() {
+        return StrictJson.parse(("""
+            {"type":"object","additionalProperties":false,"required":["object_id","projection","max_rows"],"properties":{\
+            "object_id":{"type":"string","maxLength":128},\
+            "projection":{"type":"array","items":{"type":"string","maxLength":128},"minItems":1,"maxItems":32,"uniqueItems":true},\
+            "conditions":{"type":"array","maxItems":32,"items":{"type":"object","additionalProperties":false,"required":["column_id","operator"],"properties":{\
+            "column_id":{"type":"string","maxLength":128},\
+            "operator":{"type":"string","enum":["EQ","NE","LT","LE","GT","GE","IS_NULL","IS_NOT_NULL"]},\
+            "value":{"type":"string","maxLength":4096}}}},\
+            "order":{"type":"array","maxItems":8,"items":{"type":"object","additionalProperties":false,"required":["column_id","direction"],"properties":{\
+            "column_id":{"type":"string","maxLength":128},"direction":{"type":"string","enum":["ASC","DESC"]}}}},\
+            "max_rows":{"type":"integer","minimum":1,"maximum":200}}}""").getBytes(StandardCharsets.UTF_8),8192);
+    }
+    private static void validateDraft(Value draft,AgentProfile profile) {
+        if(!draft.isObject()||!Set.of("object_id","projection","conditions","order","max_rows").containsAll(draft.fieldNames()))throw new RuntimeFailure(ARGUMENTS);
+        text(draft.field("object_id").orElseThrow(),128);
+        var projection=draft.field("projection").orElseThrow();
+        if(!projection.isArray()||projection.size()<1||projection.size()>32)throw new RuntimeFailure(ARGUMENTS);
+        var projected=new HashSet<String>();for(int i=0;i<projection.size();i++)if(!projected.add(text(projection.at(i),128)))throw new RuntimeFailure(ARGUMENTS);
+        var rows=draft.field("max_rows").orElseThrow().integer();
+        if(rows.signum()<1||rows.compareTo(java.math.BigInteger.valueOf(Math.min(200,profile.budget().maxRows())))>0)throw new RuntimeFailure(ARGUMENTS);
+        var conditions=draft.field("conditions");
+        if(conditions.isPresent()) {
+            var array=conditions.orElseThrow();if(!array.isArray()||array.size()>32)throw new RuntimeFailure(ARGUMENTS);
+            for(int i=0;i<array.size();i++) {
+                var condition=array.at(i);
+                if(!condition.isObject()||!Set.of("column_id","operator","value").containsAll(condition.fieldNames()))throw new RuntimeFailure(ARGUMENTS);
+                text(condition.field("column_id").orElseThrow(),128);
+                String operator=text(condition.field("operator").orElseThrow(),16);
+                if(!OPERATORS.contains(operator))throw new RuntimeFailure(ARGUMENTS);
+                var value=condition.field("value");
+                if((operator.equals("IS_NULL")||operator.equals("IS_NOT_NULL"))==value.isPresent())throw new RuntimeFailure(ARGUMENTS);
+                if(value.isPresent()&&value.orElseThrow().string().length()>4096)throw new RuntimeFailure(ARGUMENTS);
+            }
+        }
+        var order=draft.field("order");
+        if(order.isPresent()) {
+            var array=order.orElseThrow();if(!array.isArray()||array.size()>8)throw new RuntimeFailure(ARGUMENTS);
+            var sorted=new HashSet<String>();
+            for(int i=0;i<array.size();i++) {
+                var sort=array.at(i);
+                if(!sort.isObject()||!Set.of("column_id","direction").containsAll(sort.fieldNames()))throw new RuntimeFailure(ARGUMENTS);
+                if(!sorted.add(text(sort.field("column_id").orElseThrow(),128)))throw new RuntimeFailure(ARGUMENTS);
+                String direction=text(sort.field("direction").orElseThrow(),8);
+                if(!direction.equals("ASC")&&!direction.equals("DESC"))throw new RuntimeFailure(ARGUMENTS);
+            }
+        }
     }
     SyntheticTool validate(ToolCall call,AgentProfile profile,Binding binding,Set<String> issuedHandles) {
         SyntheticTool tool=Arrays.stream(SyntheticTool.values()).filter(t->name(t).equals(call.name())).findFirst().orElseThrow(()->new RuntimeFailure(AUTHORIZATION));
@@ -122,7 +183,8 @@ public final class HostTools {
             if(!allowed.containsAll(args.fieldNames()) || args.fieldNames().size()<3)throw new RuntimeFailure(ARGUMENTS);
             if(!args.field("scope").orElseThrow().string().equals(binding.scope()) || !args.field("revision").orElseThrow().string().equals(binding.revision()))throw new RuntimeFailure(SOURCE);
             Value value=args.field(field).orElseThrow();
-            if(tool==SyntheticTool.DESCRIBE_OBJECTS) {
+            if(tool==SyntheticTool.PROPOSE_PREVIEW)validateDraft(value,profile);
+            else if(tool==SyntheticTool.DESCRIBE_OBJECTS) {
                 if(!value.isArray() || value.size()<1 || value.size()>20)throw new RuntimeFailure(ARGUMENTS);
                 var unique=new HashSet<String>();for(int i=0;i<value.size();i++){String id=text(value.at(i),128);if(!unique.add(id))throw new RuntimeFailure(ARGUMENTS);}
             }else {

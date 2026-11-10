@@ -70,7 +70,7 @@ final class McpToolRouter implements ToolRouter {
         this.binding = request.binding();
         this.host = request.host();
         this.definitions = request.definitions();
-        if (definitions.isEmpty() || definitions.size() > 5) throw new RuntimeFailure(ARGUMENTS);
+        if (definitions.isEmpty() || definitions.size() > 6) throw new RuntimeFailure(ARGUMENTS);
         var names = new HashMap<String, ToolDefinition>();
         for (ToolDefinition definition : definitions) {
             if (names.putIfAbsent(definition.name(), definition) != null) throw new RuntimeFailure(TOOL_ERROR);

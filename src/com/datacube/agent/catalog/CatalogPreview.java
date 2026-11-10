@@ -40,6 +40,39 @@ public final class CatalogPreview {
         }
         @Override public String toString(){return "PreviewDraft[redacted]";}
     }
+    /** Host-issued pending draft data: exact names and canonical values, no opaque IDs or capability. Dies with its grant. */
+    public static final class Proposal {
+        public record Condition(String columnName,PreviewPlans.Operator operator,String valueText) {
+            @Override public String toString(){return "ProposedCondition[redacted]";}
+        }
+        public record Sort(String columnName,PreviewPlans.Direction direction) {
+            @Override public String toString(){return "ProposedSort[host-supplied]";}
+        }
+        private final String proposalId,schema,objectName,observationId;
+        private final List<String> projection;
+        private final List<Condition> conditions;
+        private final List<Sort> order;
+        private final int maxRows;
+        private final com.datacube.agent.runtime.RuntimeData.Binding binding;
+        private final Instant observedAt;
+        Proposal(String proposalId,String schema,String objectName,String observationId,List<String> projection,
+                 List<Condition> conditions,List<Sort> order,int maxRows,com.datacube.agent.runtime.RuntimeData.Binding binding,Instant observedAt) {
+            this.proposalId=proposalId;this.schema=schema;this.objectName=objectName;this.observationId=observationId;
+            this.projection=List.copyOf(projection);this.conditions=List.copyOf(conditions);this.order=List.copyOf(order);
+            this.maxRows=maxRows;this.binding=binding;this.observedAt=observedAt;
+        }
+        public String proposalId(){return proposalId;}
+        public String schema(){return schema;}
+        public String objectName(){return objectName;}
+        public String observationId(){return observationId;}
+        public List<String> projection(){return projection;}
+        public List<Condition> conditions(){return conditions;}
+        public List<Sort> order(){return order;}
+        public int maxRows(){return maxRows;}
+        public com.datacube.agent.runtime.RuntimeData.Binding binding(){return binding;}
+        public Instant observedAt(){return observedAt;}
+        @Override public String toString(){return "PreviewProposal[host-issued,redacted]";}
+    }
     /** Captured from the host session's saved configuration, never from model JSON. */
     public static final class HostBinding {
         final Object session;

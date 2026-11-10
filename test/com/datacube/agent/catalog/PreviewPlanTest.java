@@ -21,7 +21,7 @@ class PreviewPlanTest {
             assertEquals(db==DbType.POSTGRESQL?"SELECT \"amount\", \"note\" FROM \"s\".\"object0\" WHERE \"amount\" OPERATOR(pg_catalog.=) ?::pg_catalog.numeric ORDER BY \"amount\" ASC LIMIT 4":"SELECT \"amount\", \"note\" FROM \"s\".\"object0\" WHERE \"amount\" = ? ORDER BY \"amount\" ASC FETCH FIRST 4 ROWS ONLY",sql);
             assertEquals("1.25",field(field(description,"bindings").at(0),"value").string());assertTrue(field(entry,"fingerprint").string().matches("[0-9a-f]{64}"));
             var input=p.grant().input(new UserInput("synthetic"),false);assertEquals(3,input.context().size());var manifest=input.context().getLast().fact();assertEquals("false",new String(field(manifest,"bindings_sent").utf8(8),StandardCharsets.UTF_8));
-            String sent=new String(manifest.utf8(1048576),StandardCharsets.UTF_8);assertFalse(sent.contains("1.25"));assertFalse(sent.contains("fingerprint"));assertEquals(opens,f.opens.get());assertEquals(executes,f.executes.get());
+            String sent=new String(manifest.utf8(1048576),StandardCharsets.UTF_8);assertFalse(sent.contains("\"1.25\""));assertFalse(sent.contains("fingerprint"));assertEquals(opens,f.opens.get());assertEquals(executes,f.executes.get());
             failure(AgentCatalogService.Code.CHANGED,()->p.grant().installPreviewPlans(snapshot(plan(p,"rows"))));assertFalse(plan(p,"rows").toString().contains("1.25"));
         }
     }

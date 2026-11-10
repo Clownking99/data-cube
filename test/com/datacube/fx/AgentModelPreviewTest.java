@@ -64,7 +64,7 @@ class AgentModelPreviewTest {
             assertFalse(f.session.scopeConsent().readPreview());assertFalse(f.session.scopeConsent().sendPreview());
             var candidate=f.session.beginScope("catalog","s",LIMITS).get(5,TimeUnit.SECONDS).value();
             var result=f.session.applyScope(candidate.id(),List.of(candidate.objects().getFirst().id())).get(5,TimeUnit.SECONDS);assertTrue(result.succeeded(),result.toString());
-            assertEquals(List.of("search_catalog","describe_objects","get_metric_definition"),result.value().definitions().stream().map(d->d.name()).toList());assertEquals(0,f.jdbc.business.get());
+            assertEquals(List.of("search_catalog","describe_objects","get_metric_definition","propose_preview"),result.value().definitions().stream().map(d->d.name()).toList());assertEquals(0,f.jdbc.business.get());
         }
     }
     @ParameterizedTest @ValueSource(ints={0,1,2,3})

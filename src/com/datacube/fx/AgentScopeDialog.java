@@ -47,7 +47,7 @@ final class AgentScopeDialog {
     private final ListView<CatalogScope.ScopeObject> objects=new ListView<>();
     private final Label status=label("agent-scope-status",""),error=label("agent-scope-error",""),
             current=label("agent-scope-current",""),selection=label("agent-scope-selection",""),
-            provenance=label("agent-scope-provenance","");
+            provenance=label("agent-scope-provenance",""),loadNote=label("agent-scope-load-note","");
     private final Timeline poll=new Timeline(new KeyFrame(Duration.millis(120),event -> pulse()));
     private final CompletableFuture<Void> disposedFuture=new CompletableFuture<>();
     private List<AgentModelSession.ConnectionChoice> choices=List.of();
@@ -55,12 +55,14 @@ final class AgentScopeDialog {
     private AgentModelSession.ScopeView shown;
     private String shownKey;
     private CompletableFuture<?> operation;
-    private boolean busy,disposed,closeRequested,syncingConsent;
+    private boolean busy,disposed,closeRequested,syncingConsent,syncingLoad;
     private AgentModelSession.ScopeConsent consent;
+    private AgentModelSession.PreviewProposalView load;
     private BooleanSupplier confirmReauthorization=this::confirmReauthorization;
 
-    AgentScopeDialog(AgentModelSession session,Window owner,Consumer<Scene> theme) {
-        this.session=Objects.requireNonNull(session);consent=session.scopeConsent();
+    AgentScopeDialog(AgentModelSession session,Window owner,Consumer<Scene> theme) { this(session,owner,theme,null); }
+    AgentScopeDialog(AgentModelSession session,Window owner,Consumer<Scene> theme,AgentModelSession.PreviewProposalView load) {
+        this.session=Objects.requireNonNull(session);this.load=load;consent=session.scopeConsent();
         stage.setTitle("数据库范围");
         if(owner!=null){stage.initOwner(owner);stage.initModality(Modality.WINDOW_MODAL);}
         else stage.initModality(Modality.APPLICATION_MODAL);
@@ -96,7 +98,7 @@ final class AgentScopeDialog {
                 label(null,"候选对象（仅手动选择 1–20 个；不自动全选）"),objects,selection,
                 new FlowPane(8,8,apply),previewHolder,new Separator(),
                 label(null,"当前范围"),current,provenance,
-                new FlowPane(8,8,refresh,revoke),new Separator(),warning,status,error);
+                new FlowPane(8,8,refresh,revoke),new Separator(),warning,loadNote,status,error);
         form.setPadding(new Insets(16));
         ScrollPane scroll=new ScrollPane(form);scroll.setFitToWidth(true);scroll.setHbarPolicy(ScrollPane.ScrollBarPolicy.NEVER);
         VBox footer=new VBox(close);footer.setPadding(new Insets(12,16,16,16));
@@ -117,6 +119,8 @@ final class AgentScopeDialog {
         readPreview.selectedProperty().addListener((o,a,b)->consentChanged());sendPreview.selectedProperty().addListener((o,a,b)->consentChanged());
         preview.selectedProperty().addListener((o,a,b)->inputChanged());
         objects.getSelectionModel().getSelectedItems().addListener((ListChangeListener<CatalogScope.ScopeObject>)change -> {
+            if(syncingLoad){refreshControls();return;}
+            if(load!=null&&candidate!=null&&!busy)dropLoad("选集已偏离提案对象，载入取消；请手动编制计划。");
             if(previewEditor!=null){clearPreview(true);session.cancelScopeOperation();candidate=null;objects.getItems().clear();error.setText("选集已变化，请重新读取候选。");}refreshControls();
         });
         poll.setCycleCount(Timeline.INDEFINITE);
@@ -125,12 +129,24 @@ final class AgentScopeDialog {
 
     void show() {
         requireFx();if(disposed)return;
-        choices=session.scopeConnections();connection.getItems().setAll(choices);
-        shown=session.scopeView().orElse(null);shownKey=key(shown);
-        consent=session.scopeConsent();syncingConsent=true;
-        try{read.setSelected(consent.read());send.setSelected(consent.send());readPreview.setSelected(consent.readPreview());sendPreview.setSelected(consent.sendPreview());}finally{syncingConsent=false;}
+        syncingLoad=true;
+        try{
+            choices=session.scopeConnections();connection.getItems().setAll(choices);
+            shown=session.scopeView().orElse(null);shownKey=key(shown);
+            consent=session.scopeConsent();syncingConsent=true;
+            try{read.setSelected(consent.read());send.setSelected(consent.send());readPreview.setSelected(consent.readPreview());sendPreview.setSelected(consent.sendPreview());}finally{syncingConsent=false;}
+            if(load!=null){
+                var source=load;var choice=choices.stream().filter(c->c.id().equals(source.connectionId())).findFirst().orElse(null);
+                if(choice==null)dropLoad("提案来源连接已不可用；请手动选择连接并重新授权。");
+                else{
+                    connection.setValue(choice);schema.setText(source.schema());preview.setSelected(true);
+                    loadNote.setText("正在载入模型提案：读取候选会立即关闭当前范围与旧对话，提案随之退役；取消或失败不会恢复提案。许可仍须逐项显式勾选。");
+                }
+            }
+        }finally{syncingLoad=false;}
         renderScope();refreshControls();stage.show();poll.play();
     }
+    private void dropLoad(String message){load=null;loadNote.setText("");error.setText(message);}
     Stage stage() { return stage; }
     boolean isDisposed() { return disposed; }
     CompletableFuture<Void> disposal() { return disposedFuture.copy(); }
@@ -156,9 +172,18 @@ final class AgentScopeDialog {
                 shown=session.scopeView().orElse(null);shownKey=key(shown);renderScope();
                 error.setText("读取候选失败（"+code+"）："+authorizationFailure(code)+" 旧范围已失效，请重新授权。");
             } else if(result.value().consentGeneration()==consent.generation()&&consent.allowed()) {
-                candidate=result.value();
-                objects.getItems().setAll(candidate.objects());objects.getSelectionModel().clearSelection();
-                error.setText("");shown=session.scopeView().orElse(null);renderScope();
+                candidate=result.value();String loadError=null;
+                syncingLoad=true;
+                try{
+                    objects.getItems().setAll(candidate.objects());objects.getSelectionModel().clearSelection();
+                    if(load!=null&&preview.isSelected()){
+                        var name=load.proposal().objectName();
+                        var match=candidate.objects().stream().filter(o->o.name().equals(name)).findFirst().orElse(null);
+                        if(match==null||!match.kind().equals("TABLE")){load=null;loadNote.setText("");loadError="提案对象 "+name+" 已不存在或不再是 TABLE；请手动选择对象。";}
+                        else objects.getSelectionModel().select(match);
+                    }
+                }finally{syncingLoad=false;}
+                error.setText(loadError==null?"":loadError);shown=session.scopeView().orElse(null);renderScope();
             }
             busy(false);if(closeRequested)dispose(true);
         }));
@@ -242,8 +267,11 @@ final class AgentScopeDialog {
     }
 
     private void inputChanged(){
-        if(disposed)return;revision=new Object();clearPreview(true);
-        if(candidate!=null||busy||session.scopeOperationPending()){session.cancelScopeOperation();candidate=null;objects.getItems().clear();error.setText("连接、Schema 或模式已变化，请重新读取候选。");}refreshControls();
+        if(disposed||syncingLoad)return;revision=new Object();clearPreview(true);
+        boolean dropped=load!=null;if(dropped){load=null;loadNote.setText("");}
+        if(candidate!=null||busy||session.scopeOperationPending()){session.cancelScopeOperation();candidate=null;objects.getItems().clear();error.setText((dropped?"已偏离提案来源，载入取消；":"")+"连接、Schema 或模式已变化，请重新读取候选。");}
+        else if(dropped)error.setText("已偏离提案来源，提案载入取消；请手动授权。");
+        refreshControls();
     }
     private void clearPreview(boolean cancel){var editor=previewEditor;previewEditor=null;if(editor!=null)editor.dispose(cancel);previewHolder.getChildren().clear();}
     private boolean previewProfileAllowed(){
@@ -268,6 +296,7 @@ final class AgentScopeDialog {
                     clearPreview(false);candidate=null;objects.getItems().clear();error.setText("");shown=session.scopeView().orElse(null);shownKey=key(shown);renderScope();refreshControls();
                 },()->{if(!disposed&&candidate==live){clearPreview(false);candidate=null;objects.getItems().clear();error.setText("计划或审阅已失效，请重新读取候选。");refreshControls();}});
                 previewHolder.getChildren().setAll(previewEditor.node());error.setText("");
+                if(load!=null){var proposal=load.proposal();load=null;loadNote.setText("");var problem=previewEditor.prefill(proposal);if(problem!=null)error.setText(problem);}
             }else {clearPreview(true);candidate=null;objects.getItems().clear();error.setText("准备原始行计划失败（"+(failure==null&&result!=null?result.error():"CHANGED")+"）；请核对配置、单表选集及类型后重新授权。");}
             busy(false);
         }));

@@ -88,7 +88,7 @@ class McpProductPathTest {
             configs=new AgentModelConfigurations(factory,true,catalog,()->List.of(connection()),gateways);
             session=configs.session();
             tabs=FxUiTestSupport.call(ContentTabPane::new);
-            agent=new AgentConversationTabs(tabs,session,()->{},()->{});
+            agent=new AgentConversationTabs(tabs,session,()->{},load->{});
             scene=FxUiTestSupport.call(() -> {var value=new Scene(new StackPane(tabs.getNode()),1100,950);
                 AgentConversationPaneTest.theme(value,"light");return value;});
             fx(() -> {agent.open();pane=agent.pane();scene.getRoot().applyCss();scene.getRoot().layout();});

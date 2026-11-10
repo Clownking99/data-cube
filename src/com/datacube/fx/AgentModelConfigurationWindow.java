@@ -202,7 +202,7 @@ final class AgentModelConfigurationWindow {
     }
     private void add(String name,Control control) { control.setMaxWidth(Double.MAX_VALUE); fields.getChildren().addAll(new Label(name),control); }
     private static AgentProfile defaultProfile() { return new AgentProfile("profile-"+UUID.randomUUID(),Set.of(),false,false,
-            new Budget(20,8192,16384,16384,65536,8,4,10000,8192)); }
+            new Budget(20,8192,16384,16384,65536,8,4,10000,12288)); }
     private static TextField text(String id) { TextField field=new TextField(); field.setId(id); return field; }
     private static void limit(TextInputControl field,int maximum) {
         field.setTextFormatter(new TextFormatter<String>(change -> change.getControlNewText().length()<=maximum ? change : null));

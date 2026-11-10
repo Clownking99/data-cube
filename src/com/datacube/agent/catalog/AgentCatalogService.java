@@ -114,6 +114,7 @@ public final class AgentCatalogService implements AutoCloseable {
         private final AtomicReference<Preparation> semantics=new AtomicReference<>(DRAFT);
         private volatile CatalogPreview.Prepared previewDraft;
         private volatile CatalogPreview.Review previewReview;
+        volatile CatalogPreview.Proposal previewProposal; // catalog package read model; publication-owned writes
         private long previewEdit; // admission lock
         private volatile CatalogPreview.HostBinding previewBinding;
         private volatile boolean previewPending;
@@ -200,7 +201,7 @@ public final class AgentCatalogService implements AutoCloseable {
             return AgentCatalogService.this.describe(this,objectIds,()->{},()->false,budget.maxRows(),budget.maxRowBytes());
         }
         private void invalidateIntent() {
-            revoked.set(true);previewDraft=null;previewReview=null;authority.close();snapshot.set(REVOKED);structures.set(REVOKED_STRUCTURES);semantics.set(REVOKED_SEMANTICS);previewResults.revoke();activeGrant.compareAndSet(this,null);
+            revoked.set(true);previewDraft=null;previewReview=null;previewProposal=null;authority.close();snapshot.set(REVOKED);structures.set(REVOKED_STRUCTURES);semantics.set(REVOKED_SEMANTICS);previewResults.revoke();activeGrant.compareAndSet(this,null);
             Job job=activeJob.get();if(job!=null&&job.grant==this)job.requestCancel();
         }
         @Override public void close() {
@@ -233,10 +234,16 @@ public final class AgentCatalogService implements AutoCloseable {
             return describe(grant,ids,invocation::checkCurrent,invocation::cancelled,invocation.remainingRows(),invocation.remainingRowBytes());
         };
         var tools=new EnumMap<SyntheticTool,HostTools.Tool>(SyntheticTool.class);tools.put(SyntheticTool.SEARCH_CATALOG,search);tools.put(SyntheticTool.DESCRIBE_OBJECTS,describe);
-        if(semantics!=null)tools.put(SyntheticTool.GET_METRIC_DEFINITION,invocation->{
-            invocation.requireAuthority(grant.authority);grant.allowed();if(!invocation.binding().equals(grant.binding))throw fail(Code.AUTHORIZATION);
-            return metricDefinition(grant,invocation.call().arguments().field("metric").orElseThrow().string(),invocation::checkCurrent,invocation::cancelled,invocation.remainingRows(),invocation.remainingRowBytes());
-        });
+        if(semantics!=null) {
+            tools.put(SyntheticTool.PROPOSE_PREVIEW,invocation->{
+                invocation.requireAuthority(grant.authority);grant.allowed();if(!invocation.binding().equals(grant.binding))throw fail(Code.AUTHORIZATION);
+                return proposePreview(grant,invocation);
+            });
+            tools.put(SyntheticTool.GET_METRIC_DEFINITION,invocation->{
+                invocation.requireAuthority(grant.authority);grant.allowed();if(!invocation.binding().equals(grant.binding))throw fail(Code.AUTHORIZATION);
+                return metricDefinition(grant,invocation.call().arguments().field("metric").orElseThrow().string(),invocation::checkCurrent,invocation::cancelled,invocation.remainingRows(),invocation.remainingRowBytes());
+            });
+        }
         var previews=grant.semantics.get().preview();
         if(previews!=null&&!previews.plans.isEmpty()&&grant.permissions.readPreview()&&grant.permissions.sendPreview()) {
             tools.put(SyntheticTool.PREVIEW_QUERY,invocation->preview(grant,invocation));
@@ -482,6 +489,73 @@ public final class AgentCatalogService implements AutoCloseable {
             finally{job.finish();}
             beforePublication.run();job.check();return output;
         }finally{job.releaseSlot();}
+    }
+    private record ProposalVerdict(CatalogPreview.Proposal proposal,Code reason,String field,Instant observedAt) {}
+    private ToolOutput proposePreview(CatalogGrant grant,HostTools.Invocation invocation) {
+        StrictJson.Value draft=invocation.call().arguments().field("draft").orElseThrow();
+        return memory(grant,invocation::checkCurrent,invocation::cancelled,job->{
+            var semantic=requiredSemantics(grant);var verdict=validateProposal(grant,semantic,draft);
+            var source=new Source(grant.binding.scope(),grant.binding.revision(),verdict.observedAt(),Sensitivity.METADATA,Completeness.COMPLETE);
+            if(verdict.proposal()==null) {
+                var output=new ToolOutput(source,FactStatus.SUCCESS,AgentStructureSnapshot.json("accepted",false,"reason",verdict.reason().name(),"field",verdict.field(),
+                        "notice","Draft rejected; correct it from the host context or ask the user. Nothing was approved or executed."),List.of());
+                outputBudget(grant,output,SyntheticTool.PROPOSE_PREVIEW,invocation.remainingRows(),invocation.remainingRowBytes());return output;
+            }
+            var proposal=verdict.proposal();
+            var conditions=new ArrayList<StrictJson.Value>();
+            for(var condition:proposal.conditions())conditions.add(AgentStructureSnapshot.json("column_name",condition.columnName(),"operator",condition.operator().name()));
+            var order=new ArrayList<StrictJson.Value>();
+            for(var sort:proposal.order())order.add(AgentStructureSnapshot.json("column_name",sort.columnName(),"direction",sort.direction().name()));
+            var output=new ToolOutput(source,FactStatus.SUCCESS,AgentStructureSnapshot.json("accepted",true,"proposal_id",proposal.proposalId(),"status","PENDING_USER_REVIEW",
+                    "object_id",draft.field("object_id").orElseThrow().string(),"object_name",proposal.objectName(),
+                    "projection",BoundSemantics.strings(proposal.projection()),"conditions",StrictJson.array(conditions),"order",StrictJson.array(order),
+                    "max_rows",proposal.maxRows(),"bindings_sent",false,
+                    "notice","Host-validated draft only; the user must review and approve it in the host preview dialog. You cannot approve or execute it; do not claim it is approved."),List.of());
+            outputBudget(grant,output,SyntheticTool.PROPOSE_PREVIEW,invocation.remainingRows(),invocation.remainingRowBytes());
+            job.check();invocation.stagePublication(new HostTools.Publication() {
+                @Override public void accept(){if(grant.current())grant.previewProposal=proposal;}
+                @Override public void discard(){if(grant.previewProposal==proposal)grant.previewProposal=null;}
+            });
+            return output;
+        });
+    }
+    private ProposalVerdict validateProposal(CatalogGrant grant,BoundSemantics semantic,StrictJson.Value draft) {
+        var observedAt=observationClock.get();var objectId=draft.field("object_id").orElseThrow().string();
+        var object=semantic.objects.get(objectId);
+        if(object==null)return new ProposalVerdict(null,Code.AUTHORIZATION,"object_id",observedAt);
+        var row=object.row();
+        if(!"TABLE".equals(BoundSemantics.field(row,"kind").string()))return new ProposalVerdict(null,Code.UNSUPPORTED_PREVIEW,"object_id",observedAt);
+        var columns=new LinkedHashMap<String,StrictJson.Value>();var raw=BoundSemantics.field(row,"columns");
+        for(int i=0;i<raw.size();i++){var column=raw.at(i);columns.put(BoundSemantics.field(column,"column_id").string(),column);}
+        var names=new ArrayList<String>();var projection=draft.field("projection").orElseThrow();
+        for(int i=0;i<projection.size();i++) {
+            var column=columns.get(projection.at(i).string());String pointer="projection["+i+"]";
+            if(column==null)return new ProposalVerdict(null,Code.AUTHORIZATION,pointer,observedAt);
+            try{PreviewType.column(grant.target.type(),column);}catch(Failure unsupported){return new ProposalVerdict(null,Code.UNSUPPORTED_PREVIEW,pointer,observedAt);}
+            names.add(BoundSemantics.field(column,"name").string());
+        }
+        var conditions=new ArrayList<CatalogPreview.Proposal.Condition>();var draftConditions=draft.field("conditions").orElse(null);
+        if(draftConditions!=null)for(int i=0;i<draftConditions.size();i++) {
+            var item=draftConditions.at(i);var column=columns.get(item.field("column_id").orElseThrow().string());String pointer="conditions["+i+"]";
+            if(column==null)return new ProposalVerdict(null,Code.AUTHORIZATION,pointer+".column_id",observedAt);
+            PreviewType type;try{type=PreviewType.column(grant.target.type(),column);}catch(Failure unsupported){return new ProposalVerdict(null,Code.UNSUPPORTED_PREVIEW,pointer+".column_id",observedAt);}
+            var operator=PreviewPlans.Operator.valueOf(item.field("operator").orElseThrow().string());var value=item.field("value").orElse(null);
+            if(value==null){conditions.add(new CatalogPreview.Proposal.Condition(BoundSemantics.field(column,"name").string(),operator,null));continue;}
+            if(type.kind()==PreviewType.Kind.BOOLEAN&&operator!=PreviewPlans.Operator.EQ&&operator!=PreviewPlans.Operator.NE)return new ProposalVerdict(null,Code.UNSUPPORTED_PREVIEW,pointer+".operator",observedAt);
+            PreviewPlans.Value parsed;try{parsed=CatalogPreview.parseValue(grant.target.type(),column,value.string());}catch(Failure invalid){return new ProposalVerdict(null,Code.ARGUMENTS,pointer+".value",observedAt);}
+            conditions.add(new CatalogPreview.Proposal.Condition(BoundSemantics.field(column,"name").string(),operator,type.binding(parsed).field("value").orElseThrow().string()));
+        }
+        var order=new ArrayList<CatalogPreview.Proposal.Sort>();var draftOrder=draft.field("order").orElse(null);
+        if(draftOrder!=null)for(int i=0;i<draftOrder.size();i++) {
+            var item=draftOrder.at(i);var column=columns.get(item.field("column_id").orElseThrow().string());String pointer="order["+i+"]";
+            if(column==null)return new ProposalVerdict(null,Code.AUTHORIZATION,pointer+".column_id",observedAt);
+            try{PreviewType.column(grant.target.type(),column);}catch(Failure unsupported){return new ProposalVerdict(null,Code.UNSUPPORTED_PREVIEW,pointer+".column_id",observedAt);}
+            order.add(new CatalogPreview.Proposal.Sort(BoundSemantics.field(column,"name").string(),PreviewPlans.Direction.valueOf(item.field("direction").orElseThrow().string())));
+        }
+        int maxRows=draft.field("max_rows").orElseThrow().integer().intValueExact();
+        if(maxRows>grant.budget.maxRows())return new ProposalVerdict(null,Code.ARGUMENTS,"max_rows",observedAt);
+        return new ProposalVerdict(new CatalogPreview.Proposal(UUID.randomUUID().toString(),BoundSemantics.field(row,"schema").string(),BoundSemantics.field(row,"name").string(),
+                BoundSemantics.field(row,"observation_id").string(),names,conditions,order,maxRows,grant.binding,object.observedAt()),null,null,observedAt);
     }
     private BoundSemantics requiredSemantics(CatalogGrant grant) {
         grant.allowed();var value=grant.semantics.get().snapshot();if(value==null)throw fail(Code.AUTHORIZATION);return value;

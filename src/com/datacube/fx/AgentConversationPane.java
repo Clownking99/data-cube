@@ -24,7 +24,8 @@ import java.util.function.BooleanSupplier;
 final class AgentConversationPane {
     private enum Operation { READ, OPEN, SEND }
     private final AgentModelSession session;
-    private final Runnable configure,scope;
+    private final Runnable configure;
+    private final java.util.function.Consumer<AgentModelSession.PreviewProposalView> scope;
     private final BorderPane root=new BorderPane();
     private final VBox messages=new VBox(12);
     private final Label model=label("agent-chat-model","正在读取模型设置…"),status=label("agent-chat-status","准备中"),error=label("agent-chat-error",""),
@@ -38,6 +39,7 @@ final class AgentConversationPane {
             contextBody=plain("agent-context-body");
     private final TitledPane details=new TitledPane(),contextDetails=new TitledPane();
     private final AgentPreviewResultView previewResults=new AgentPreviewResultView();
+    private final AgentPreviewProposalView proposals;
     private boolean databasePresentation;
     private final Timeline refresh=new Timeline(new KeyFrame(Duration.millis(80),event -> pulse()));
     private final Map<UUID,AttemptNodes> cards=new LinkedHashMap<>();
@@ -55,12 +57,13 @@ final class AgentConversationPane {
     private String scopeKey;
     private BooleanSupplier confirmClose=this::confirmClose;
 
-    AgentConversationPane(AgentModelSession session,Runnable configure) { this(session,configure,()->{}); }
-    AgentConversationPane(AgentModelSession session,Runnable configure,Runnable scope) {
+    AgentConversationPane(AgentModelSession session,Runnable configure) { this(session,configure,load->{}); }
+    AgentConversationPane(AgentModelSession session,Runnable configure,java.util.function.Consumer<AgentModelSession.PreviewProposalView> scope) {
         this.session=Objects.requireNonNull(session);this.configure=Objects.requireNonNull(configure);this.scope=Objects.requireNonNull(scope);
+        proposals=new AgentPreviewProposalView(this.scope::accept,session::dismissPreviewProposal,this::scopeConnection);
         root.setId("agent-conversation");root.getStyleClass().add("agent-conversation");root.setPadding(new Insets(12));
         settings.setId("agent-chat-config");settings.setOnAction(e -> this.configure.run());
-        scopeOpen.setId("agent-chat-scope-open");scopeOpen.setOnAction(e -> this.scope.run());
+        scopeOpen.setId("agent-chat-scope-open");scopeOpen.setOnAction(e -> this.scope.accept(null));
         Label local=label("agent-chat-local","本地会话 · 真实模型服务兼容性未验证 · 关闭后内容不保存");
         model.maxWidthProperty().bind(root.widthProperty().subtract(24));
         FlowPane heading=new FlowPane(12,8,model,scopeOpen,settings);heading.getStyleClass().add("agent-chat-heading");
@@ -93,7 +96,7 @@ final class AgentConversationPane {
         contextDetails.setId("agent-context-details");contextDetails.setText("数据库上下文（只读）");contextDetails.setContent(contextBody);
         contextDetails.setExpanded(false);contextBody.setPrefRowCount(10);
         contextDetails.expandedProperty().addListener((o,a,b) -> {if(b)renderScope();else contextBody.clear();});
-        scroll.setContent(new VBox(12,messages,previewResults.node(),contextDetails,details));
+        scroll.setContent(new VBox(12,messages,proposals.node(),previewResults.node(),contextDetails,details));
         VBox footer=new VBox(8,status,error,draft,actions);footer.setPadding(new Insets(12,0,0,0));root.setBottom(footer);
         refresh.setCycleCount(Timeline.INDEFINITE);renderScope();controls();
     }
@@ -152,6 +155,7 @@ final class AgentConversationPane {
         if(operation==null||operationKind!=Operation.OPEN)adopt(current);
         var nextScope=session.scopeView().orElse(null);String nextKey=scopeKey(nextScope);if(nextScope!=null&&nextScope.valid())databasePresentation=true;
         if(!Objects.equals(scopeKey,nextKey)){scopeKey=nextKey;shownScope=nextScope;renderScope();}
+        proposals.update(session.previewProposalView().orElse(null));
         if(ownedId!=null){
             if(current.isPresent()&&current.get().conversationId().equals(ownedId)){
                 view=current.get();
@@ -334,7 +338,7 @@ final class AgentConversationPane {
         for(int i=0;i<text.length();i++){char c=text.charAt(i);if(c<128)bytes++;else if(c<2048)bytes+=2;else if(Character.isHighSurrogate(c)){if(++i>=text.length()||!Character.isLowSurrogate(text.charAt(i)))return false;bytes+=4;}else if(Character.isLowSurrogate(c))return false;else bytes+=3;if(bytes>65536)return false;}return true;
     }
     private void setDraft(String text){syncing=true;try{if(!draft.getText().equals(text))draft.setText(text);}finally{syncing=false;}}
-    private void clearPresentation(){previewResults.clear();cards.clear();messages.getChildren().clear();requestRefs=List.of();requests.getItems().clear();body.clear();provenance.clear();streamBytes=0;}
+    private void clearPresentation(){previewResults.clear();proposals.clear();cards.clear();messages.getChildren().clear();requestRefs=List.of();requests.getItems().clear();body.clear();provenance.clear();streamBytes=0;}
     private boolean confirmClose(){
         Alert alert=new Alert(Alert.AlertType.CONFIRMATION,"关闭本页会取消运行并清除本页对话，模型设置和密钥会保留。",ButtonType.OK,ButtonType.CANCEL);
         if(root.getScene()!=null&&root.getScene().getWindow()!=null)alert.initOwner(root.getScene().getWindow());return alert.showAndWait().orElse(ButtonType.CANCEL)==ButtonType.OK;
