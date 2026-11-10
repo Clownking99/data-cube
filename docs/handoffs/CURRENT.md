@@ -1,6 +1,14 @@
 # DataCube 当前状态
 
-更新：2026-10-16（Asia/Shanghai）。此页是后续会话的首个入口；历史交接中的“当前/最新”均按各自日期理解。
+更新：2026-11-10（Asia/Shanghai）。此页是后续会话的首个入口；历史交接中的“当前/最新”均按各自日期理解。
+
+## 2026-11-10 A3.2 需求澄清与计划提案：本地交付，main 新隔离主线复验通过
+
+A3.1 可信预览审批已于 2026-10-24 本地交付并快进合入 main `e43b50bd6985e7c8a878e701169b1bb8bb1ef971`（见 [A3.1 交接](2026-10-24-agent-a31-local-delivery.md)）。A3.2 在基线 main `e74cc32d1b6c2814020d294c344cd7c2fa19a8f1` 上实现并已提交 main `e6b87ce1a3074491292049d0f3aeebb5b685a38b`：新工具 `propose_preview`（默认关，模型只提有限结构化单表草稿，宿主封闭语法+语义校验，模型不能批准自己），提案卡片→显式载入→四项同意→预填→审阅→批准→已批准 query_id 预览，单槽 publication 与既有生命周期失效，缺失口径明确提问；新建默认 token 上限经维护者裁决 8192→12288。
+
+P3 新隔离候选验证全部 gate 接受且清洁：定向 1100 通过、clean 全量 5836 通过/零失败/3 既定 live 跳过、强制 buildSrc 8、jlink/jpackageImage exit 0、实际镜像探针 preview 33/26 真实子进程 + proposal 4/8 真实子进程全部结算/scratch 删除；1019 输入、镜像 187 文件/142,951,313 bytes、922 测试 class 不在镜像，输入/工具/镜像身份前后一致。全量首失败根因为 A3.1 既有裸十进制子串泄漏断言对 ISO `observed_at` 时间戳的偶发误匹配（压力测试 i=1502 复现，元数据确已脱敏，非安全回归），改带引号 JSON 令牌并保留首失败原件；镜像探针驱动 `$home` 只读自动变量冲突已机械修复（`$homeDir`），首失败日志保留。移植忠实性对 A3.1 基线复验 PORT_VALIDATION_OK。
+
+**提交后 main 新隔离主线复验**（全新基目录 `build/a32m-5132b045…` 与全新 C 盘 UUID 短临时根）逐项复现候选结果：定向 1100、clean 全量 5836 通过/零失败/3 既定 live 跳过、buildSrc 8、image exit 0、探针 preview 33/26 + proposal 4/8 全部结算/scratch 删除；两侧 `candidate-inputs.json` 聚合 SHA256 均为 `91a71d972a711b99ab85aab5d0ec7ee783f4a979314cc760cd36afe02509c800`（IDENTICAL_INPUT_SET，1019 输入），即提交 `e6b87ce1` 工程字节与候选验证完全一致。未 push/fetch/tag/PR/发布。维护者暂无可用模型 API，真实模型/真库验证明确暂缓。证据原件现保存在独占 gitignored build 目录，归档 git 迁移与 README AI 段卫生待裁决。详见 [A3.2 P3 交接](2026-11-10-agent-a32-p3-verification.md)、[任务书](../superpowers/plans/2026-11-09-agent-a3-2-proposal-task.md)、[设计记录](../agent/a3-2-design-notes.md)。A3.3 统计校核、A3.4 导出、A4 多模型、A5 写能力未启动；人工桌面、真实 Oracle/PG、真实模型、外部 DDL、签名安装与分发许可仍待验，3 live 跳过不计通过。
 
 ## 2026-10-16 A2.3 受控查询预览本地交付
 
