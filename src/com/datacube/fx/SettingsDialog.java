@@ -3,6 +3,7 @@ package com.datacube.fx;
 import com.datacube.config.AppSettings;
 import com.datacube.config.AppSettings.CommentMode;
 import com.datacube.config.JvmOptions;
+import com.datacube.config.ProxySettings;
 import com.datacube.config.ShortcutSettings;
 
 import javafx.event.ActionEvent;
@@ -16,11 +17,16 @@ import javafx.scene.control.Label;
 import javafx.scene.control.RadioButton;
 import javafx.scene.control.ScrollPane;
 import javafx.scene.control.Spinner;
+import javafx.scene.control.TextArea;
+import javafx.scene.control.TextField;
 import javafx.scene.control.TitledPane;
 import javafx.scene.control.ToggleGroup;
 import javafx.scene.layout.HBox;
 import javafx.scene.layout.VBox;
 import javafx.stage.Window;
+
+import java.util.ArrayList;
+import java.util.List;
 
 /**
  * 全局设置对话框（模态）。当前仅含“SQL 结果字段注释显示”一项。
@@ -111,7 +117,59 @@ public final class SettingsDialog {
         TitledPane shortcutPane = new TitledPane("键盘快捷键", scPane.getNode());
         shortcutPane.setCollapsible(false);
 
-        VBox content = new VBox(10, themePane, group1, hint, group2, shortcutPane);
+        // ---------- 网络代理 ----------
+        ToggleGroup proxyGroup = new ToggleGroup();
+        RadioButton pDirect = new RadioButton("直连（不使用代理）");
+        pDirect.setUserData(ProxySettings.Mode.DIRECT);
+        pDirect.setToggleGroup(proxyGroup);
+        pDirect.setId("proxy-mode-direct");
+        RadioButton pSystem = new RadioButton("使用系统代理");
+        pSystem.setUserData(ProxySettings.Mode.SYSTEM);
+        pSystem.setToggleGroup(proxyGroup);
+        pSystem.setId("proxy-mode-system");
+        RadioButton pManual = new RadioButton("手动 HTTP(S) 代理");
+        pManual.setUserData(ProxySettings.Mode.MANUAL);
+        pManual.setToggleGroup(proxyGroup);
+        pManual.setId("proxy-mode-manual");
+        ProxySettings currentProxy = settings.getProxySettings();
+        switch (currentProxy.mode()) {
+            case SYSTEM -> pSystem.setSelected(true);
+            case MANUAL -> pManual.setSelected(true);
+            default -> pDirect.setSelected(true);
+        }
+        TextField proxyHost = new TextField(currentProxy.host());
+        proxyHost.setPromptText("代理主机，如 127.0.0.1");
+        proxyHost.setPrefWidth(220);
+        proxyHost.setId("proxy-host");
+        Spinner<Integer> proxyPort = new Spinner<>(1, 65535,
+                currentProxy.port() < 1 ? 7890 : currentProxy.port(), 1);
+        proxyPort.setEditable(true);
+        proxyPort.setPrefWidth(110);
+        proxyPort.setId("proxy-port");
+        HBox manualRow = new HBox(8, new Label("主机："), proxyHost, new Label("端口："), proxyPort);
+        manualRow.setAlignment(Pos.CENTER_LEFT);
+        TextArea bypassArea = new TextArea(String.join("\n", currentProxy.bypass()));
+        bypassArea.setPromptText("每行一个：*.example.com、.example.com、IP、CIDR、<local>");
+        bypassArea.setPrefRowCount(4);
+        bypassArea.setId("proxy-bypass");
+        Label proxyHint = new Label("仅作用于模型 API 与应用更新检查；数据库连接不走此代理。loopback 恒直连；不支持 SOCKS。");
+        proxyHint.setStyle("-fx-text-fill: #888; -fx-font-size: 12px;");
+        proxyHint.setWrapText(true);
+        Runnable syncProxyEnable = () -> {
+            boolean manual = proxyGroup.getSelectedToggle() != null
+                    && proxyGroup.getSelectedToggle().getUserData() == ProxySettings.Mode.MANUAL;
+            proxyHost.setDisable(!manual);
+            proxyPort.setDisable(!manual);
+        };
+        proxyGroup.selectedToggleProperty().addListener((obs, o, n) -> syncProxyEnable.run());
+        syncProxyEnable.run();
+        VBox proxyBox = new VBox(8, pDirect, pSystem, pManual, manualRow,
+                new Label("跳过代理（域名/IP）："), bypassArea, proxyHint);
+        proxyBox.setPadding(new Insets(10));
+        TitledPane proxyPane = new TitledPane("网络代理", proxyBox);
+        proxyPane.setCollapsible(false);
+
+        VBox content = new VBox(10, themePane, group1, hint, group2, proxyPane, shortcutPane);
         content.setPadding(new Insets(12));
         content.setPrefWidth(460);
         ScrollPane scroll = new ScrollPane(content);
@@ -131,6 +189,22 @@ public final class SettingsDialog {
                 warn.setHeaderText(null);
                 if (owner != null) warn.initOwner(owner);
                 warn.showAndWait();
+                return;
+            }
+            if (proxyGroup.getSelectedToggle() != null
+                    && proxyGroup.getSelectedToggle().getUserData() == ProxySettings.Mode.MANUAL) {
+                try {
+                    Integer port = proxyPort.getValue();
+                    ProxySettings.manual(proxyHost.getText(), port == null ? 0 : port,
+                            parseBypassLines(bypassArea.getText()));
+                } catch (IllegalArgumentException invalid) {
+                    ev.consume();
+                    Alert warn = new Alert(Alert.AlertType.WARNING,
+                            "代理设置无效：" + invalid.getMessage(), ButtonType.OK);
+                    warn.setHeaderText(null);
+                    if (owner != null) warn.initOwner(owner);
+                    warn.showAndWait();
+                }
             }
         });
 
@@ -143,6 +217,17 @@ public final class SettingsDialog {
                 if (group.getSelectedToggle() != null) {
                     settings.setCommentMode((CommentMode) group.getSelectedToggle().getUserData());
                 }
+                ProxySettings.Mode proxyMode = proxyGroup.getSelectedToggle() == null
+                        ? ProxySettings.Mode.DIRECT
+                        : (ProxySettings.Mode) proxyGroup.getSelectedToggle().getUserData();
+                List<String> bypassLines = parseBypassLines(bypassArea.getText());
+                ProxySettings desiredProxy = switch (proxyMode) {
+                    case MANUAL -> ProxySettings.manual(proxyHost.getText(),
+                            proxyPort.getValue() == null ? 0 : proxyPort.getValue(), bypassLines);
+                    case SYSTEM -> new ProxySettings(ProxySettings.Mode.SYSTEM, "", 0, bypassLines);
+                    default -> new ProxySettings(ProxySettings.Mode.DIRECT, "", 0, bypassLines);
+                };
+                settings.setProxySettings(desiredProxy);
                 Integer rows = rowsSpinner.getValue();
                 if (rows != null) settings.setMaxResultRows(rows);
                 Integer heap = heapSpinner.getValue();
@@ -162,5 +247,18 @@ public final class SettingsDialog {
                 }
             }
         });
+    }
+
+    /** 跳过列表按换行/逗号分隔，逐项 trim，过滤空白与超长，限制总数（与 AppSettings 容错一致）。 */
+    private static List<String> parseBypassLines(String text) {
+        if (text == null || text.isBlank()) return List.of();
+        List<String> out = new ArrayList<>();
+        for (String line : text.replace(',', '\n').split("\n")) {
+            String t = line.trim();
+            if (t.isEmpty() || t.length() > ProxySettings.MAX_BYPASS_LENGTH) continue;
+            out.add(t);
+            if (out.size() >= ProxySettings.MAX_BYPASS_ENTRIES) break;
+        }
+        return out;
     }
 }

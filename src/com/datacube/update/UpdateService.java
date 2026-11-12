@@ -24,6 +24,12 @@ public final class UpdateService implements AutoCloseable {
                 () -> System.getProperty("os.name", "").startsWith("Windows")
                         && Set.of("amd64", "x86_64").contains(System.getProperty("os.arch", "")));
     }
+    public UpdateService(Executor background, Consumer<Runnable> callbacks, java.net.ProxySelector proxy) {
+        this(background, callbacks, new UpdateChecker(proxy), new UpdateApplier(proxy), InstallMode::detect,
+                InstallMode::appDir, AppVersion::current,
+                () -> System.getProperty("os.name", "").startsWith("Windows")
+                        && Set.of("amd64", "x86_64").contains(System.getProperty("os.arch", "")));
+    }
     UpdateService(Executor background, Consumer<Runnable> callbacks, UpdateChecker checker, UpdateApplier applier,
                   Supplier<InstallMode> mode, Supplier<Optional<Path>> appDir, Supplier<String> version,
                   BooleanSupplier supportedPlatform) {

@@ -5,11 +5,15 @@ import javafx.beans.property.ObjectProperty;
 import javafx.beans.property.SimpleIntegerProperty;
 import javafx.beans.property.SimpleObjectProperty;
 
+import com.datacube.config.ProxySettings.Mode;
+
 import java.io.IOException;
 import java.io.InputStream;
 import java.io.OutputStream;
 import java.nio.file.Files;
 import java.nio.file.Path;
+import java.util.ArrayList;
+import java.util.List;
 import java.util.Properties;
 import java.util.logging.Logger;
 
@@ -45,6 +49,10 @@ public final class AppSettings {
     private static final String KEY_MAX_RESULT_ROWS = "sql.result.maxRows";
     private static final String KEY_MAX_HEAP_MB = "jvm.maxHeapMb";
     private static final String KEY_THEME = "ui.theme";
+    private static final String KEY_PROXY_MODE = "net.proxy.mode";
+    private static final String KEY_PROXY_HOST = "net.proxy.host";
+    private static final String KEY_PROXY_PORT = "net.proxy.port";
+    private static final String KEY_PROXY_BYPASS = "net.proxy.bypass";
 
     /** 结果集默认最大保留行数（0 表示不限制）。 */
     public static final int DEFAULT_MAX_RESULT_ROWS = 2000;
@@ -60,6 +68,8 @@ public final class AppSettings {
             new SimpleIntegerProperty(DEFAULT_MAX_HEAP_MB);
     private final ObjectProperty<Theme> theme =
             new SimpleObjectProperty<>(Theme.DARK);
+    private final ObjectProperty<ProxySettings> proxySettings =
+            new SimpleObjectProperty<>(ProxySettings.direct());
 
     public AppSettings() {
         this(Path.of(System.getProperty("user.home"), ".datacube", "settings.properties"));
@@ -73,6 +83,7 @@ public final class AppSettings {
         maxResultRows.addListener((obs, o, n) -> save());
         maxHeapMb.addListener((obs, o, n) -> save());
         theme.addListener((obs, o, n) -> save());
+        proxySettings.addListener((obs, o, n) -> save());
     }
 
     public ObjectProperty<CommentMode> commentModeProperty() {
@@ -109,6 +120,18 @@ public final class AppSettings {
 
     public void setTheme(Theme t) {
         if (t != null) theme.set(t);
+    }
+
+    public ObjectProperty<ProxySettings> proxySettingsProperty() {
+        return proxySettings;
+    }
+
+    public ProxySettings getProxySettings() {
+        return proxySettings.get();
+    }
+
+    public void setProxySettings(ProxySettings settings) {
+        if (settings != null) proxySettings.set(settings);
     }
 
     public IntegerProperty maxHeapMbProperty() {
@@ -153,6 +176,42 @@ public final class AppSettings {
                 // 未知值，保留默认
             }
         }
+        proxySettings.set(loadProxy(p));
+    }
+
+    /** 容错解析代理设置：未知模式/非法 MANUAL 主机或端口降级 DIRECT，绝不阻断启动。 */
+    private static ProxySettings loadProxy(Properties p) {
+        Mode mode = Mode.DIRECT;
+        String modeName = p.getProperty(KEY_PROXY_MODE);
+        if (modeName != null) {
+            try {
+                mode = Mode.valueOf(modeName.trim());
+            } catch (IllegalArgumentException ignored) {
+                mode = Mode.DIRECT;
+            }
+        }
+        List<String> bypass = parseBypass(p.getProperty(KEY_PROXY_BYPASS));
+        String host = p.getProperty(KEY_PROXY_HOST, "");
+        int port = parseInt(p.getProperty(KEY_PROXY_PORT), 0);
+        try {
+            return new ProxySettings(mode, host, port, bypass);
+        } catch (IllegalArgumentException invalid) {
+            LOG.warning("代理设置非法，降级为直连: " + invalid.getMessage());
+            return new ProxySettings(Mode.DIRECT, "", 0, bypass);
+        }
+    }
+
+    /** 跳过列表按换行/逗号分隔，逐项 trim，过滤空白与超长，限制总数。 */
+    private static List<String> parseBypass(String raw) {
+        if (raw == null || raw.isBlank()) return List.of();
+        List<String> out = new ArrayList<>();
+        for (String line : raw.replace(',', '\n').split("\n")) {
+            String t = line.trim();
+            if (t.isEmpty() || t.length() > ProxySettings.MAX_BYPASS_LENGTH) continue;
+            out.add(t);
+            if (out.size() >= ProxySettings.MAX_BYPASS_ENTRIES) break;
+        }
+        return out;
     }
 
     private static int parseInt(String s, int def) {
@@ -170,6 +229,11 @@ public final class AppSettings {
         p.setProperty(KEY_MAX_RESULT_ROWS, Integer.toString(maxResultRows.get()));
         p.setProperty(KEY_MAX_HEAP_MB, Integer.toString(maxHeapMb.get()));
         p.setProperty(KEY_THEME, theme.get().name());
+        ProxySettings proxy = proxySettings.get();
+        p.setProperty(KEY_PROXY_MODE, proxy.mode().name());
+        p.setProperty(KEY_PROXY_HOST, proxy.host());
+        p.setProperty(KEY_PROXY_PORT, Integer.toString(proxy.port()));
+        p.setProperty(KEY_PROXY_BYPASS, String.join("\n", proxy.bypass()));
         try {
             Files.createDirectories(file.getParent());
             try (OutputStream out = Files.newOutputStream(file)) {

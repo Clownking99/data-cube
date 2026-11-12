@@ -27,10 +27,11 @@ final class JdkModelTransport {
     private final AtomicInteger callbacks=new AtomicInteger();
     private volatile CompletableFuture<?> pending;
     private volatile Body body;
-    JdkModelTransport(int timeoutMs,UUID runId) {
+    JdkModelTransport(int timeoutMs,UUID runId) { this(timeoutMs,runId,DIRECT); }
+    JdkModelTransport(int timeoutMs,UUID runId,ProxySelector proxy) {
         executor=new ThreadPoolExecutor(2,2,0,TimeUnit.MILLISECONDS,new ArrayBlockingQueue<>(64),r->{var t=new Thread(r,"agent-http-"+runId);t.setDaemon(true);return t;},new ThreadPoolExecutor.AbortPolicy());
         try {
-            client=HttpClient.newBuilder().executor(executor).proxy(DIRECT).followRedirects(HttpClient.Redirect.NEVER)
+            client=HttpClient.newBuilder().executor(executor).proxy(proxy==null?DIRECT:proxy).followRedirects(HttpClient.Redirect.NEVER)
                     .version(HttpClient.Version.HTTP_1_1).connectTimeout(Duration.ofMillis(timeoutMs)).build();
             if(client.authenticator().isPresent() || client.cookieHandler().isPresent())throw new RuntimeFailure(AUTHORIZATION);
         }catch(RuntimeException failure){executor.shutdownNow();throw new RuntimeFailure(NETWORK);}

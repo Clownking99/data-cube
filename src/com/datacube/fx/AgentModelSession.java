@@ -18,6 +18,7 @@ import com.datacube.spi.model.DbType;
 
 import java.time.Duration;
 import java.time.Instant;
+import java.net.ProxySelector;
 import java.util.ArrayList;
 import java.util.List;
 import java.util.Map;
@@ -174,6 +175,7 @@ final class AgentModelSession {
     private final Runnable beforeConversationAdmission;
     private final Runnable beforePreviewReviewPublication;
     private final ToolRouter.Factory routerFactory;
+    private final ProxySelector proxy;
     private final AgentCatalogService catalog;
     private final Supplier<List<ConnConfig>> connectionSnapshot;
     private final long settleNanos;
@@ -203,9 +205,14 @@ final class AgentModelSession {
     /** Production-shaped session: display snapshot, catalog and gateway factory wired by the host. */
     AgentModelSession(Supplier<AgentConfigurationService> factory,HostTools tools,ToolRouter.Factory routerFactory,
                       AgentCatalogService catalog,Supplier<List<ConnConfig>> connectionSnapshot) {
+        this(factory,tools,routerFactory,catalog,connectionSnapshot,null);
+    }
+    /** Production-shaped session with an application-wide proxy selector (null = direct). */
+    AgentModelSession(Supplier<AgentConfigurationService> factory,HostTools tools,ToolRouter.Factory routerFactory,
+                      AgentCatalogService catalog,Supplier<List<ConnConfig>> connectionSnapshot,ProxySelector proxy) {
         this(factory,tools,new ThreadPoolExecutor(1,1,0,TimeUnit.MILLISECONDS,new ArrayBlockingQueue<>(32),
                         Thread.ofVirtual().name("Agent-config-",0).factory(),new ThreadPoolExecutor.AbortPolicy()),
-                ()->{},routerFactory,catalog,connectionSnapshot,DEFAULT_SETTLE);
+                ()->{},routerFactory,catalog,connectionSnapshot,DEFAULT_SETTLE,()->{},proxy);
     }
     AgentModelSession(Supplier<AgentConfigurationService> factory,HostTools tools,ExecutorService worker,Runnable beforeConversationAdmission,
                       ToolRouter.Factory routerFactory,AgentCatalogService catalog,Supplier<List<ConnConfig>> connectionSnapshot) {
@@ -219,9 +226,14 @@ final class AgentModelSession {
     AgentModelSession(Supplier<AgentConfigurationService> factory,HostTools tools,ExecutorService worker,Runnable beforeConversationAdmission,
                       ToolRouter.Factory routerFactory,AgentCatalogService catalog,Supplier<List<ConnConfig>> connectionSnapshot,Duration settleTimeout,
                       Runnable beforePreviewReviewPublication) {
+        this(factory,tools,worker,beforeConversationAdmission,routerFactory,catalog,connectionSnapshot,settleTimeout,beforePreviewReviewPublication,null);
+    }
+    AgentModelSession(Supplier<AgentConfigurationService> factory,HostTools tools,ExecutorService worker,Runnable beforeConversationAdmission,
+                      ToolRouter.Factory routerFactory,AgentCatalogService catalog,Supplier<List<ConnConfig>> connectionSnapshot,Duration settleTimeout,
+                      Runnable beforePreviewReviewPublication,ProxySelector proxy) {
         this.beforePreviewReviewPublication=Objects.requireNonNull(beforePreviewReviewPublication);
         this.factory=Objects.requireNonNull(factory);this.tools=Objects.requireNonNull(tools);this.worker=Objects.requireNonNull(worker);
-        this.beforeConversationAdmission=Objects.requireNonNull(beforeConversationAdmission);this.routerFactory=routerFactory;
+        this.beforeConversationAdmission=Objects.requireNonNull(beforeConversationAdmission);this.routerFactory=routerFactory;this.proxy=proxy;
         if((catalog==null)!=(connectionSnapshot==null))throw new IllegalArgumentException("catalog and connection snapshot must be wired together");
         this.catalog=catalog;this.connectionSnapshot=connectionSnapshot;
         long nanos=Objects.requireNonNull(settleTimeout).toNanos();
@@ -269,7 +281,7 @@ final class AgentModelSession {
     }
     private AgentRuntime newRuntime() {
         return routerFactory==null ? new AgentRuntime(service(),tools)
-                : new AgentRuntime(service(),tools,Duration.ofSeconds(2),routerFactory);
+                : new AgentRuntime(service(),tools,Duration.ofSeconds(2),routerFactory,proxy);
     }
     CompletableFuture<ConversationResult<ConversationView>> openConversation(long expectedRevision){
         return submitConversation(epoch->{

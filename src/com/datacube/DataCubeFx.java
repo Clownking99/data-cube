@@ -16,6 +16,8 @@ public class DataCubeFx extends Application {
 
     @Override
     public void start(Stage primaryStage) {
+        // 进程内启用系统代理读取：代理"使用系统代理"模式经默认 ProxySelector 读取 OS 设置（Windows WinINET/macOS/GNOME）。
+        System.setProperty("java.net.useSystemProxies", "true");
         SplashScreen splash = null;
         try {
             // 品牌启动闪屏：主窗口就绪前短暂呈现

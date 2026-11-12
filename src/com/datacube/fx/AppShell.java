@@ -68,6 +68,8 @@ public final class AppShell {
     private final ConnectionStore store = new ConnectionStore();
     private final AppSettings settings = new AppSettings();
     private final ThemeManager themeManager = new ThemeManager(settings);
+    private final com.datacube.config.AppProxySelector proxySelector =
+            new com.datacube.config.AppProxySelector(settings::getProxySettings);
     private final ConnectionManager connMgr = new ConnectionManager(cipher);
     private final AgentCatalogService agentCatalog = new AgentCatalogService(connMgr);
     private final ObjectTreeService treeSvc = new ObjectTreeService(connMgr);
@@ -103,7 +105,7 @@ public final class AppShell {
     private final LazyValue<SqlDraftUi> sqlDrafts = new LazyValue<>(() ->
             new SqlDraftUi(java.nio.file.Path.of(System.getProperty("user.home"), ".datacube", "sql-drafts"), contentTabs));
     private final LazyValue<UpdateService> updateService =
-            new LazyValue<>(() -> new UpdateService(tasks::submit, Platform::runLater));
+            new LazyValue<>(() -> new UpdateService(tasks::submit, Platform::runLater, proxySelector));
     private final LazyValue<AgentModelConfigurations> agentModels = new LazyValue<>(() ->
             new AgentModelConfigurations(() -> {
                 // Executed by the configuration worker on first open, never during AppShell assembly.
@@ -116,7 +118,7 @@ public final class AppShell {
                 return new com.datacube.agent.config.AgentConfigurationService(file,
                         new com.datacube.config.WindowsModelSecretProtector());
             },System.getProperty("os.name", "").toLowerCase(java.util.Locale.ROOT).startsWith("windows"),
-                    agentCatalog,this::connectionSnapshot,ImageGatewayFactory.FACTORY));
+                    agentCatalog,this::connectionSnapshot,ImageGatewayFactory.FACTORY,proxySelector));
     private final SqlHistoryStore sqlHistory = new SqlHistoryStore();
     private final LazyValue<AgentConversationTabs> agentConversations=new LazyValue<>(() ->
             new AgentConversationTabs(contentTabs,agentModels.get().session(),() -> agentModels.get().open(

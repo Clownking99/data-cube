@@ -9,6 +9,7 @@ public final class UpdateChecker {
     private static final String API = "https://api.github.com/repos/" + REPO + "/releases/latest";
     private final UpdateDownloads downloads;
     public UpdateChecker() { this(UpdateDownloads.http()); }
+    public UpdateChecker(java.net.ProxySelector proxy) { this(UpdateDownloads.http(proxy)); }
     UpdateChecker(UpdateDownloads downloads) { this.downloads = downloads; }
     public static String releasesPage() { return "https://github.com/" + REPO + "/releases/latest"; }
     public ReleaseInfo fetchLatest() throws Exception {

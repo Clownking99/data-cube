@@ -14,6 +14,9 @@ public final class UpdateApplier {
     public UpdateApplier() {
         this(UpdateManifest.bundled(), UpdateDownloads.http(), command -> new ProcessBuilder(command).start());
     }
+    public UpdateApplier(java.net.ProxySelector proxy) {
+        this(UpdateManifest.bundled(), UpdateDownloads.http(proxy), command -> new ProcessBuilder(command).start());
+    }
     UpdateApplier(UpdateManifest manifest, UpdateDownloads downloads, Launcher launcher) {
         this.manifest = manifest; this.downloads = downloads; this.launcher = launcher;
     }

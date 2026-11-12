@@ -21,7 +21,11 @@ final class UpdateDownloads {
     private final Transport transport;
     UpdateDownloads(Transport transport) { this.transport = transport; }
     static UpdateDownloads http() {
+        return http(java.net.ProxySelector.getDefault());
+    }
+    static UpdateDownloads http(java.net.ProxySelector proxy) {
         HttpClient client = HttpClient.newBuilder().connectTimeout(Duration.ofSeconds(15))
+                .proxy(proxy == null ? java.net.ProxySelector.getDefault() : proxy)
                 .followRedirects(HttpClient.Redirect.NEVER).build();
         return new UpdateDownloads(uri -> {
             var response = client.send(HttpRequest.newBuilder(uri).timeout(Duration.ofSeconds(30))

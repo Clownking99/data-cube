@@ -5,6 +5,7 @@ import com.datacube.agent.config.AgentConfigurationService.RunSnapshot;
 import com.datacube.agent.config.AgentSettings.*;
 import com.datacube.agent.protocol.*;
 import com.datacube.agent.protocol.ProtocolData.*;
+import java.net.ProxySelector;
 import java.time.Duration;
 import java.util.*;
 import java.util.concurrent.*;
@@ -16,6 +17,7 @@ import static com.datacube.agent.runtime.RuntimeFailure.Code.*;
 public final class AgentRuntime implements AutoCloseable {
     private final AgentConfigurationService configuration;private final HostTools tools;private final long settleNanos;
     private final ToolRouter.Factory routerFactory;private final ExecutorService worker;private final ScheduledExecutorService clock;
+    private final ProxySelector proxy;
     private volatile boolean closed;private Run active;private volatile Conversation currentConversation;
     public AgentRuntime(AgentConfigurationService configuration,HostTools tools) { this(configuration,tools,Duration.ofSeconds(2)); }
     public AgentRuntime(AgentConfigurationService configuration,HostTools tools,Duration settlementTimeout) {
@@ -28,14 +30,22 @@ public final class AgentRuntime implements AutoCloseable {
             Executors.newSingleThreadExecutor(r->{var t=new Thread(r,"agent-run-owner");t.setDaemon(true);return t;}),
             Executors.newSingleThreadScheduledExecutor(r->{var t=new Thread(r,"agent-deadline-owner");t.setDaemon(true);return t;}));
     }
+    public AgentRuntime(AgentConfigurationService configuration,HostTools tools,Duration settlementTimeout,ToolRouter.Factory routerFactory,ProxySelector proxy) {
+        this(configuration,tools,settlementTimeout,routerFactory,
+            Executors.newSingleThreadExecutor(r->{var t=new Thread(r,"agent-run-owner");t.setDaemon(true);return t;}),
+            Executors.newSingleThreadScheduledExecutor(r->{var t=new Thread(r,"agent-deadline-owner");t.setDaemon(true);return t;}),proxy);
+    }
     AgentRuntime(AgentConfigurationService configuration,HostTools tools,Duration settlementTimeout,ExecutorService worker,ScheduledExecutorService clock) {
         this(configuration,tools,settlementTimeout,DirectToolRouter.FACTORY,worker,clock);
     }
     AgentRuntime(AgentConfigurationService configuration,HostTools tools,Duration settlementTimeout,ToolRouter.Factory routerFactory,ExecutorService worker,ScheduledExecutorService clock) {
+        this(configuration,tools,settlementTimeout,routerFactory,worker,clock,null);
+    }
+    AgentRuntime(AgentConfigurationService configuration,HostTools tools,Duration settlementTimeout,ToolRouter.Factory routerFactory,ExecutorService worker,ScheduledExecutorService clock,ProxySelector proxy) {
         if(configuration==null || tools==null || routerFactory==null)throw new RuntimeFailure(ARGUMENTS);
         long nanos=RuntimeData.nanos(settlementTimeout);if(nanos<TimeUnit.MILLISECONDS.toNanos(20)||nanos>TimeUnit.SECONDS.toNanos(5))throw new RuntimeFailure(ARGUMENTS);
         this.configuration=configuration;this.tools=tools;this.routerFactory=routerFactory;settleNanos=nanos;
-        this.worker=worker;this.clock=clock;
+        this.worker=worker;this.clock=clock;this.proxy=proxy;
     }
     public RunHandle start(Input input) {
         if(input==null)throw new RuntimeFailure(ARGUMENTS);RunSnapshot snapshot;
@@ -300,7 +310,7 @@ public final class AgentRuntime implements AutoCloseable {
                     try{evidenceIndex=prepared(request,encoded);}catch(RuntimeFailure limited){notPrepared(limited.code());throw limited;}
                     synchronized(this){if(terminal!=null)throw new RuntimeFailure(failure==null?CANCELLED:failure);if(rounds>=budget.maxModelTurns())throw new RuntimeFailure(ROUND_LIMIT);rounds++;requestTokens=Math.addExact(requestTokens,encoded.estimate().tokens());updateEstimate();state=State.REQUESTING;
                         requestDeadline=Math.min(deadline,System.nanoTime()+TimeUnit.MILLISECONDS.toNanos(settings.timeoutMs()));}
-                    check();if(transport==null)transport=new JdkModelTransport(settings.timeoutMs(),id);
+                    check();if(transport==null)transport=new JdkModelTransport(settings.timeoutMs(),id,proxy);
                     Response response=transport.request(snapshot,request,encoded,requestDeadline,control(evidenceIndex,rounds));
                     check();synchronized(this){if(terminal!=null)throw new RuntimeFailure(failure==null?CANCELLED:failure);requestDeadline=0;model=response;models.add(new ModelRound(rounds,response));usages.add(response.usage());}
                     if(response.outcome()==Outcome.INCOMPLETE||response.outcome()==Outcome.FILTERED)throw new RuntimeFailure(INCOMPLETE);

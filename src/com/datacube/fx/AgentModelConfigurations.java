@@ -101,7 +101,12 @@ final class AgentModelConfigurations {
     }
     AgentModelConfigurations(Supplier<AgentConfigurationService> serviceFactory,boolean persistentAvailable,
                              AgentCatalogService catalog,Supplier<List<ConnConfig>> connectionSnapshot,ToolRouter.Factory routerFactory) {
-        this(new AgentModelSession(serviceFactory,new HostTools(Map.of(),Set.of()),routerFactory,catalog,connectionSnapshot),
+        this(serviceFactory,persistentAvailable,catalog,connectionSnapshot,routerFactory,null);
+    }
+    AgentModelConfigurations(Supplier<AgentConfigurationService> serviceFactory,boolean persistentAvailable,
+                             AgentCatalogService catalog,Supplier<List<ConnConfig>> connectionSnapshot,ToolRouter.Factory routerFactory,
+                             java.net.ProxySelector proxy) {
+        this(new AgentModelSession(serviceFactory,new HostTools(Map.of(),Set.of()),routerFactory,catalog,connectionSnapshot,proxy),
                 persistentAvailable,Duration.ofSeconds(2),AgentModelConfigurations::dispatchOnFx,part->{});
     }
     /** Package-only deterministic dispatcher/deadline/fault seams; normal production uses Platform.runLater. */
