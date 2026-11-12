@@ -1,6 +1,14 @@
 # DataCube 当前状态
 
-更新：2026-11-10（Asia/Shanghai）。此页是后续会话的首个入口；历史交接中的“当前/最新”均按各自日期理解。
+更新：2026-11-12（Asia/Shanghai）。此页是后续会话的首个入口；历史交接中的“当前/最新”均按各自日期理解。
+
+## 2026-11-12 通用网络代理配置：本地交付，main 新隔离主线复验通过
+
+维护者现可配置真实境外模型 API，但 API 在境外需经本地代理出站。在基线 main `3534f42b`（A3.2 已交付）上实现通用 HTTP(S) 代理并已提交 main `c24f1a56f4c9678191cf0178ed7e502f5499333e`：应用级全局代理设置（直连/系统/手动 + 域名/IP 跳过列表，归宿容错 `AppSettings` 而非严格 agent profile），单一 app-wide `AppProxySelector` 显式注入模型传输链与更新链（既有构造默认 DIRECT，行为不变），loopback 恒直连保护本地网关、选择期无 DNS，SYSTEM 经 `useSystemProxies`（仅 GUI 入口），SOCKS 因 JDK HttpClient 不支持而排除，认证预留未做，DB socket 不走此代理，模型授权/预算/批准/脱敏安全模型不变。
+
+**提交后 main 新隔离主线复验**（全新基目录 `build/proxy-main-ec612bb5…`、只含依赖 offline cache `build/proxy-pc-f978628424e6`、全新 C 盘 UUID 短临时根 `datacube-proxy-main-54dedd64…` 实际 8.3 别名 `DA4A4E~1` 经 samefile 证明）五阶段全部 gate 接受且清洁：定向 1102 通过/61 套件、clean 全量 5884 通过/5887 项/419 套件/零失败/3 既定 live 跳过、强制 buildSrc 8、jlink/jpackageImage exit 0、实际镜像探针 preview 33/26 + proposal 4/8 真实子进程全部结算/scratch 删除；镜像 187 文件/142,979,819 bytes、935 测试 class 不在镜像，每阶段输入/工具/镜像身份前后一致、Job naturallyEmpty、pumpEnded、exit 0、未 forced。`candidate-inputs.json` 聚合 SHA256 `e392b59e6062aad7c70d32f28476f2e013f6a096b332c316ac2e0c4a41ef40fb`（**IDENTICAL_INPUT_SET，1029 输入** = A3.2 1019 + 10 新代理文件），admitted 工程根 git-clean，隔离所验字节 == 提交 `c24f1a56`。增量与代理新增逐项吻合（全量 +48 项/+7 套件、定向 +2、镜像外测试 class +13）。P3 pwsh 移植驱动原 gitignored 目录会间被清理，本轮从 transcript 清洁重建并核验忠实（a32m 差异纯 rewiring）；批处理封装 `$LASTEXITCODE` 严格模式首失败为封装层机械缺陷（full 已独立通过并保留 receipt），改逐阶段独立调用后 buildsrc/image/image-probe 重跑通过，非产品/安全失败。
+
+未 push/fetch/tag/PR/发布。真实境外 API/鉴权/网络/计费验证由维护者配置端点+代理后另行授权（代理功能已就绪）；真实 Oracle/PG、人工桌面、代理认证/SOCKS/DB 隧道、签名安装与分发许可仍待验，3 live 跳过不计通过。证据原件现保存在独占 gitignored build 目录，归档 git 迁移与 README AI 段卫生待裁决。详见 [代理 P3 交接](2026-11-12-proxy-p3-verification.md)、[设计记录](../agent/proxy-configuration-design.md)、[任务书](../superpowers/plans/2026-11-12-proxy-configuration-task.md)。A3.3 统计校核、A3.4 导出、A4 多模型、A5 写能力未启动。
 
 ## 2026-11-10 A3.2 需求澄清与计划提案：本地交付，main 新隔离主线复验通过
 
