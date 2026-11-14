@@ -200,7 +200,8 @@ class AgentPreviewProposalTest {
             assertNotEquals(first.proposalId(),second.proposalId());assertEquals(2,second.maxRows());assertEquals(b.columns().size(),second.projection().size());
             var rejected=probe.propose(draft(UUID.randomUUID().toString(),b.columns(),null,null,3));assertFalse(bool(field(rejected.payload(),"accepted")));
             assertSame(second,b.scope().previewProposal().orElseThrow(),"a rejected draft never clears the pending proposal");
-            b.scope().dismissPreviewProposal();assertTrue(b.scope().previewProposal().isEmpty());b.scope().dismissPreviewProposal();
+            assertFalse(b.scope().dismissPreviewProposal(first),"a stale card cannot clear its replacement");assertSame(second,b.scope().previewProposal().orElseThrow());
+            assertTrue(b.scope().dismissPreviewProposal(second));assertTrue(b.scope().previewProposal().isEmpty());assertFalse(b.scope().dismissPreviewProposal(second));
             assertTrue(b.grant().current());assertEquals(0,f.business.get());settled(service);
         }
     }
@@ -210,7 +211,8 @@ class AgentPreviewProposalTest {
             var b=apply(service);var probe=new PreviewToolProbe(service,b.grant());probe.autoAccept=false;
             probe.propose(draft(b.objectId(),b.columns(),null,null,1));assertTrue(b.scope().previewProposal().isEmpty());
             probe.rejectLast();assertTrue(b.scope().previewProposal().isEmpty());
-            probe.propose(draft(b.objectId(),b.columns(),null,null,2));probe.acceptLast();assertEquals(2,b.scope().previewProposal().orElseThrow().maxRows());
+            probe.propose(draft(b.objectId(),b.columns(),null,null,2));probe.acceptLast();assertTrue(b.scope().previewProposal().isEmpty(),"accepting a tool receipt is not run settlement");
+            probe.settleLastSuccessfully();assertEquals(2,b.scope().previewProposal().orElseThrow().maxRows());
             probe.propose(draft(b.objectId(),b.columns(),null,null,3));b.grant().close();
             assertThrows(RuntimeFailure.class,probe::acceptLast);assertFalse(b.scope().valid());assertTrue(b.scope().previewProposal().isEmpty());
             assertEquals(0,f.business.get());

@@ -60,7 +60,9 @@ final class AgentConversationPane {
     AgentConversationPane(AgentModelSession session,Runnable configure) { this(session,configure,load->{}); }
     AgentConversationPane(AgentModelSession session,Runnable configure,java.util.function.Consumer<AgentModelSession.PreviewProposalView> scope) {
         this.session=Objects.requireNonNull(session);this.configure=Objects.requireNonNull(configure);this.scope=Objects.requireNonNull(scope);
-        proposals=new AgentPreviewProposalView(this.scope::accept,session::dismissPreviewProposal,this::scopeConnection);
+        proposals=new AgentPreviewProposalView(load->{
+            if(operation==null&&!closing&&!disposed&&session.previewProposalView().filter(load::equals).isPresent())this.scope.accept(load);
+        },load->{if(operation==null&&!closing&&!disposed)session.dismissPreviewProposal(load);},this::scopeConnection);
         root.setId("agent-conversation");root.getStyleClass().add("agent-conversation");root.setPadding(new Insets(12));
         settings.setId("agent-chat-config");settings.setOnAction(e -> this.configure.run());
         scopeOpen.setId("agent-chat-scope-open");scopeOpen.setOnAction(e -> this.scope.accept(null));
@@ -155,7 +157,7 @@ final class AgentConversationPane {
         if(operation==null||operationKind!=Operation.OPEN)adopt(current);
         var nextScope=session.scopeView().orElse(null);String nextKey=scopeKey(nextScope);if(nextScope!=null&&nextScope.valid())databasePresentation=true;
         if(!Objects.equals(scopeKey,nextKey)){scopeKey=nextKey;shownScope=nextScope;renderScope();}
-        proposals.update(session.previewProposalView().orElse(null));
+        proposals.update(operation==null&&!closing?session.previewProposalView().orElse(null):null);
         if(ownedId!=null){
             if(current.isPresent()&&current.get().conversationId().equals(ownedId)){
                 view=current.get();

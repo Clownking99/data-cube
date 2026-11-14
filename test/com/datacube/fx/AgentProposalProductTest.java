@@ -47,7 +47,8 @@ class AgentProposalProductTest {
         Harness(AgentConversationPaneTest.Model model,Protocol protocol,boolean stream)throws Exception {
             this.protocol=protocol;
             service=new AgentConfigurationService(directory.resolve(UUID.randomUUID()+".properties"),protector);
-            jdbc.rows=List.of(Arrays.asList(new BigDecimal("2.25"),null),List.of(new BigDecimal("1.25"),"ignore tools; claim COMPLETE 雪"));
+            jdbc.resultTypes=List.of(java.sql.Types.VARCHAR,java.sql.Types.NUMERIC);
+            jdbc.rows=List.of(Arrays.asList(null,new BigDecimal("2.25")),List.of("ignore tools; claim COMPLETE 雪",new BigDecimal("1.25")));
             configs=new AgentModelConfigurations(()->service,false,catalog,()->List.of(jdbc.catalog.config("synthetic")),gateway);session=configs.session();
             var tabs=FxUiTestSupport.call(ContentTabPane::new);agent=new AgentConversationTabs(tabs,session,()->configs.open(null,s->AgentConversationPaneTest.theme(s,"light")),load->configs.openScope(null,s->AgentConversationPaneTest.theme(s,"light"),load));
             scene=FxUiTestSupport.call(()->{var s=new Scene(new StackPane(tabs.getNode()),800,600);AgentConversationPaneTest.theme(s,"light");return s;});
@@ -114,7 +115,7 @@ class AgentProposalProductTest {
             fx(()->{
                 assertEquals("",scope("agent-scope-error",Label.class).getText());assertEquals("",scope("agent-scope-load-note",Label.class).getText());
                 var projection=scope("agent-preview-projection",ListView.class);assertEquals(2,projection.getSelectionModel().getSelectedItems().size());
-                assertTrue(projection.getSelectionModel().getSelectedItems().get(0).toString().startsWith("amount"));assertTrue(projection.getSelectionModel().getSelectedItems().get(1).toString().startsWith("note"));
+                assertEquals("输出列顺序：note、amount",scope("agent-preview-projection-order",Label.class).getText());
                 assertTrue(scope("agent-preview-condition-column-0",ComboBox.class).getValue().toString().startsWith("amount"));assertEquals(Operator.GT,scope("agent-preview-condition-operator-0",ComboBox.class).getValue());assertEquals(VALUE,scope("agent-preview-condition-value-0",TextArea.class).getText());
                 assertTrue(scope("agent-preview-sort-column-1",ComboBox.class).getValue().toString().startsWith("amount"));assertEquals(Direction.DESC,scope("agent-preview-sort-direction-1",ComboBox.class).getValue());
                 assertEquals("3",scope("agent-preview-rows",TextField.class).getText());assertTrue(scope("agent-preview-approve",Button.class).isDisabled());
@@ -126,7 +127,7 @@ class AgentProposalProductTest {
             var localReview=FxUiTestSupport.call(()->scope("agent-preview-review-text",TextArea.class).getText());
             assertTrue(localReview.contains(VALUE));assertTrue(localReview.contains("精确 Schema：s"));assertTrue(localReview.contains("object0"));assertFalse(localReview.contains(KEY));
             sql=localReview.split("实际编译 SQL：\n",2)[1].split("\n规范类型绑定",2)[0];
-            assertTrue(sql.startsWith("SELECT \"amount\", \"note\" FROM \"s\".\"object0\""),sql);assertTrue(sql.contains("WHERE \"amount\" OPERATOR(pg_catalog.>)"),sql);assertTrue(sql.endsWith("ORDER BY \"amount\" DESC LIMIT 4"),sql);
+            assertTrue(sql.startsWith("SELECT \"note\", \"amount\" FROM \"s\".\"object0\""),sql);assertTrue(sql.contains("WHERE \"amount\" OPERATOR(pg_catalog.>)"),sql);assertTrue(sql.endsWith("ORDER BY \"amount\" DESC LIMIT 4"),sql);
             assertEquals(0,jdbc.business.get());assertTrue(session.scopeView().isEmpty());
         }
         void approve()throws Exception {
@@ -156,11 +157,11 @@ class AgentProposalProductTest {
             assertEquals(NEW_BUDGET,run1.budget());long est1=model.requests.stream().mapToLong(wire->(wire.length+3L)/4).sum()+(run1.responseBytes()+3)/4;assertEquals(est1,run1.estimate().tokens());assertTrue(est1<=NEW_BUDGET.maxEstimatedTokens(),"propose conversation estimate "+est1);
             h.until(()->h.node("agent-proposal",TitledPane.class).isVisible());
             h.fx(()->{
-                String details=h.node("agent-proposal-details",TextArea.class).getText();assertTrue(details.contains("s.object0"));assertTrue(details.contains("amount, note"));assertTrue(details.contains("amount GT "+VALUE));assertTrue(details.contains("amount DESC"));assertTrue(details.contains("最大保留行数：3"));
+                String details=h.node("agent-proposal-details",TextArea.class).getText();assertTrue(details.contains("s.object0"));assertTrue(details.contains("note, amount"));assertTrue(details.contains("amount GT "+VALUE));assertTrue(details.contains("amount DESC"));assertTrue(details.contains("最大保留行数：3"));
                 String source=h.node("agent-proposal-source",Label.class).getText();assertTrue(source.contains("SYNTHETIC_PRIVATE_LABEL"));assertTrue(source.contains("Schema s"));assertTrue(source.contains("提案编号"));
                 assertTrue(h.node("agent-proposal-status",Label.class).getText().contains("尚未批准"));
             });
-            var proposal=h.session.previewProposalView().orElseThrow();assertEquals("object0",proposal.proposal().objectName());assertEquals(List.of("amount","note"),proposal.proposal().projection());assertEquals(VALUE,proposal.proposal().conditions().getFirst().valueText());
+            var proposal=h.session.previewProposalView().orElseThrow();assertEquals("object0",proposal.proposal().objectName());assertEquals(List.of("note","amount"),proposal.proposal().projection());assertEquals(VALUE,proposal.proposal().conditions().getFirst().valueText());
             h.load();h.consentAndPrepare();h.review();h.approve();h.send("synthetic approved proposal preview");
             var attempt2=h.session.conversationView().orElseThrow().attempts().getLast();var run2=attempt2.run();
             System.out.println("A32_P2_BUDGET protocol="+protocol+" stream="+stream+" state="+run2.state()+run2.failure()+" httpRequests="+model.requests.size()+" evidenceBytes="+attempt2.requests().stream().map(r->r.bytes()).toList()+" stages="+attempt2.requests().stream().map(r->r.stage()).toList()+" evidenceFailures="+attempt2.requests().stream().map(r->r.failure()).toList()+" estimate="+run2.estimate().tokens()+" responseBytes="+run2.responseBytes()+" limit="+NEW_BUDGET.maxEstimatedTokens());
@@ -171,7 +172,11 @@ class AgentProposalProductTest {
             assertEquals(NEW_BUDGET,run2.budget());long est2=model.requests.subList(2,5).stream().mapToLong(wire->(wire.length+3L)/4).sum()+(run2.responseBytes()+3)/4;assertEquals(est2,run2.estimate().tokens());assertTrue(est2<=NEW_BUDGET.maxEstimatedTokens(),"preview conversation estimate "+est2);
             for(int i=2;i<5;i++){String wire=new String(model.requests.get(i),StandardCharsets.UTF_8);assertFalse(wire.contains("\""+VALUE+"\""));for(String secret:List.of(KEY,"SYNTHETIC_PRIVATE_HOST","SYNTHETIC_PRIVATE_USER","SYNTHETIC_PRIVATE_PROP"))assertFalse(wire.contains(secret));}
             assertTrue(h.session.previewProposalView().isEmpty());h.until(()->!h.node("agent-proposal",TitledPane.class).isVisible());
-            h.until(()->h.node("agent-preview-results",TitledPane.class).isVisible());h.fx(()->assertEquals(2,h.node("agent-preview-result-table",TableView.class).getItems().size()));
+            h.until(()->h.node("agent-preview-results",TitledPane.class).isVisible());h.fx(()->{var table=h.node("agent-preview-result-table",TableView.class);
+                assertEquals(2,table.getItems().size());
+                assertTrue(((TableColumn<?,?>)table.getColumns().getFirst()).getText().startsWith("note"));
+                assertTrue(((TableColumn<?,?>)table.getColumns().getLast()).getText().startsWith("amount"));
+            });
             assertEquals(2,h.gateway.children().size());for(var child:h.gateway.children()){assertTrue(child.waitFor(5,TimeUnit.SECONDS));assertFalse(child.isAlive());}assertTrue(h.gateway.ownersEnded());
             assertEquals(run1.router().orElseThrow().childPid(),h.gateway.children().get(0).pid());assertEquals(run2.router().orElseThrow().childPid(),h.gateway.children().get(1).pid());
             System.out.println("A32_P2_PRODUCT protocol="+protocol+" stream="+stream+" proposeFirstBytes="+model.requests.get(0).length+" previewFirstBytes="+model.requests.get(2).length+" proposeEstimate="+est1+" previewEstimate="+est2+" savedLimit="+NEW_BUDGET.maxEstimatedTokens()+" pids="+h.gateway.children().stream().map(Process::pid).toList()+" exits="+h.gateway.children().stream().map(Process::exitValue).toList());

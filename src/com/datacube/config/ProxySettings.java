@@ -1,5 +1,6 @@
 package com.datacube.config;
 
+import java.net.URI;
 import java.util.List;
 import java.util.Locale;
 
@@ -51,10 +52,27 @@ public record ProxySettings(Mode mode, String host, int port, List<String> bypas
         if (raw == null) throw new IllegalArgumentException("proxy host required");
         String h = raw.trim().toLowerCase(Locale.ROOT);
         if (h.isEmpty() || h.length() > MAX_HOST_LENGTH) throw new IllegalArgumentException("invalid proxy host");
-        if (h.contains("://") || h.contains("@") || h.contains("/") || h.contains("\\"))
+        if (h.indexOf(':') >= 0) {
+            String literal = h.startsWith("[") && h.endsWith("]") ? h.substring(1, h.length() - 1) : h;
+            // URI parses IPv6 literals (including a scope id) without name resolution.
+            try {
+                String bracketed = "[" + literal + "]";
+                if (bracketed.equals(URI.create("http://" + bracketed + "/").getHost())) return literal;
+            } catch (IllegalArgumentException invalid) { /* Reject below. */ }
             throw new IllegalArgumentException("invalid proxy host");
-        for (int i = 0; i < h.length(); i++) {
-            if (Character.isWhitespace(h.charAt(i))) throw new IllegalArgumentException("invalid proxy host");
+        }
+        String name = h.endsWith(".") ? h.substring(0, h.length() - 1) : h;
+        for (String label : name.split("\\.", -1)) {
+            if (!label.matches("[a-z0-9](?:[a-z0-9-]{0,61}[a-z0-9])?"))
+                throw new IllegalArgumentException("invalid proxy host");
+        }
+        if (name.matches("[0-9.]+")) {
+            String[] octets = name.split("\\.");
+            if (octets.length != 4) throw new IllegalArgumentException("invalid proxy host");
+            for (String octet : octets) {
+                if (!octet.matches("0|[1-9][0-9]{0,2}") || Integer.parseInt(octet) > 255)
+                    throw new IllegalArgumentException("invalid proxy host");
+            }
         }
         return h;
     }

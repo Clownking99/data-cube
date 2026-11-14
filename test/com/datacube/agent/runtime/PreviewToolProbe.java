@@ -24,6 +24,7 @@ public final class PreviewToolProbe {
     public ToolOutput status(String handle)throws Exception{return invoke(SyntheticTool.GET_JOB_STATUS,"job_id",handle);}
     public ToolOutput propose(StrictJson.Value draft)throws Exception{return invoke(SyntheticTool.PROPOSE_PREVIEW,"draft",draft);}
     public void acceptLast(){calls.getLast().acceptPublication();}
+    public void settleLastSuccessfully(){calls.getLast().publishSettled();}
     public void rejectLast(){calls.getLast().rejectPublication();}
     public void trustIssuedForServiceNegativeTest(String handle){issued.add(handle);}
     public void discardRun(){cancelled.set(true);calls.forEach(HostTools.Invocation::rejectPublication);}
@@ -33,7 +34,7 @@ public final class PreviewToolProbe {
         var args=StrictJson.object(Map.of("scope",StrictJson.text(input.binding().scope()),"revision",StrictJson.text(input.binding().revision()),field,value));
         var call=new ToolCall(0,"probe-item","probe-"+UUID.randomUUID(),HostTools.name(tool),args);var contract=tools.validate(call,profile,input.binding(),issued);var budget=profile.budget();
         var invocation=new HostTools.Invocation(run,1,input.binding(),call,lease,this::check,cancelled::get,input.scopeAuthority(),budget.maxRows(),budget.maxRowBytes(),budget.maxResponseBytes(),budget.maxHistoryBytes());calls.add(invocation);
-        try {var output=tools.execute(contract,invocation,lease);afterExecute.run();check();HostTools.result(output,input.binding(),profile,contract,budget.maxRows(),budget.maxRowBytes());if(autoAccept)invocation.acceptPublication();issued.addAll(output.resultHandles());return output;}
+        try {var output=tools.execute(contract,invocation,lease);afterExecute.run();check();HostTools.result(output,input.binding(),profile,contract,budget.maxRows(),budget.maxRowBytes());if(autoAccept){invocation.acceptPublication();invocation.publishSettled();}issued.addAll(output.resultHandles());return output;}
         catch(Exception|Error failure){invocation.rejectPublication();throw failure;}
     }
 }

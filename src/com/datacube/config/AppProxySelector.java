@@ -16,7 +16,7 @@ import java.util.function.Supplier;
  * <p>任何模式下 loopback 与跳过列表目标恒直连；DIRECT 直连；SYSTEM 委托 JVM 默认选择器
  * （配合 {@code java.net.useSystemProxies=true} 读取 OS 代理）；MANUAL 经 HTTP 代理
  * （HTTPS 走 CONNECT 隧道）。选择期不做 DNS（{@code createUnresolved} + 字面量跳过匹配）。
- * 设置变更后下一个 run 的新客户端生效。
+ * 模型运行使用固定快照；不固定的调用方仍按请求读取当前配置。
  */
 public final class AppProxySelector extends ProxySelector {
 
@@ -32,10 +32,41 @@ public final class AppProxySelector extends ProxySelector {
         this.systemDelegate = Objects.requireNonNull(systemDelegate);
     }
 
+    private ProxySettings currentSettings() {
+        ProxySettings current = settings.get();
+        return current == null ? ProxySettings.direct() : current;
+    }
+
+    /** Resolve app policy once per model run; leave separately injected selectors intact. */
+    public static ProxySelector forModelRun(ProxySelector selector) {
+        if (!(selector instanceof AppProxySelector app)) return selector;
+        ProxySettings settings = app.currentSettings();
+        return new ProxySelector() {
+            private URI endpoint;
+            private List<Proxy> route;
+
+            // Resolve the OS route on first use, on the transport path, not at run admission.
+            @Override public synchronized List<Proxy> select(URI uri) {
+                if (route == null) {
+                    route = List.copyOf(app.select(uri, settings));
+                    endpoint = uri;
+                } else if (!endpoint.equals(uri)) {
+                    throw new IllegalArgumentException("unexpected model endpoint");
+                }
+                return route;
+            }
+            @Override public void connectFailed(URI uri, SocketAddress address, IOException failure) {
+                app.connectFailed(uri, address, failure);
+            }
+        };
+    }
+
     @Override
     public List<Proxy> select(URI uri) {
-        ProxySettings s = settings.get();
-        if (s == null) s = ProxySettings.direct();
+        return select(uri, currentSettings());
+    }
+
+    private List<Proxy> select(URI uri, ProxySettings s) {
         String host = uri == null ? null : uri.getHost();
         if (host == null) return List.of(Proxy.NO_PROXY);
         if (new ProxyBypass(s.bypass()).bypasses(host)) return List.of(Proxy.NO_PROXY);

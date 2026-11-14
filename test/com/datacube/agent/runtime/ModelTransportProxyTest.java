@@ -7,6 +7,14 @@ import java.io.IOException;
 import java.net.Proxy;
 import java.net.ProxySelector;
 import java.net.SocketAddress;
+import java.net.InetAddress;
+import java.net.ServerSocket;
+import java.nio.charset.StandardCharsets;
+import java.util.ArrayList;
+import java.util.concurrent.FutureTask;
+import java.util.concurrent.TimeUnit;
+import java.util.concurrent.atomic.AtomicInteger;
+import org.junit.jupiter.api.Test;
 import java.net.URI;
 import java.nio.file.Path;
 import java.util.List;
@@ -27,6 +35,58 @@ import static org.junit.jupiter.api.Assertions.*;
 class ModelTransportProxyTest {
 
     @TempDir Path directory;
+
+    @Test
+    void modelRunReadsAppProxySettingsOnceAcrossContinuationAndReadsAgainForNewRun() throws Exception {
+        var reads = new AtomicInteger();
+        var selector = new AppProxySelector(() -> {
+            int read = reads.incrementAndGet();
+            return read == 1 ? ProxySettings.manual("127.0.0.1", 9, List.of()) : ProxySettings.direct();
+        });
+        var protocol=Protocol.RESPONSES;
+        try (var model=LoopbackModels.open(false,(request,n)->LoopbackModels.Reply.json(
+                full(protocol,n==1?List.of(RuntimeFixtures.search("first")):List.of(),"done",false)));
+             var harness=new RuntimeHarness(directory,model.base(),protocol,search(i->output()),selector)) {
+            assertEquals(State.COMPLETED,harness.run(false).state());
+            assertEquals(2,model.requests().size());
+            assertEquals(1,reads.get(),"one app settings snapshot for both outbound requests");
+            assertEquals(State.COMPLETED,harness.run(false).state());
+            assertEquals(3,model.requests().size());
+            assertEquals(2,reads.get(),"a new run captures current settings again");
+        }
+    }
+
+    @Test
+    void modelHttpsUsesLocalConnectProxyWithoutSendingModelAuthorizationToProxy() throws Exception {
+        try (var listener=new ServerSocket(0,1,InetAddress.getByAddress(new byte[]{127,0,0,1}))) {
+            listener.setSoTimeout(4000);
+            var received=new FutureTask<List<String>>(() -> {
+                try(var socket=listener.accept()){
+                    socket.setSoTimeout(4000);
+                    var headers=new ArrayList<String>();var in=socket.getInputStream();
+                    for(String line;(line=LoopbackModels.Raw.line(in))!=null&&!line.isEmpty();){
+                        if(headers.size()>=64)throw new IOException("test header cap");
+                        headers.add(line);
+                    }
+                    // Stop at CONNECT: no certificate, external origin or model request is needed.
+                    socket.getOutputStream().write("HTTP/1.1 502 Test Tunnel Rejected\r\nContent-Length: 0\r\nConnection: close\r\n\r\n".getBytes(StandardCharsets.US_ASCII));
+                    socket.getOutputStream().flush();
+                    return List.copyOf(headers);
+                }
+            });
+            var proxyThread=Thread.ofVirtual().start(received);
+            var selector=new AppProxySelector(()->ProxySettings.manual("127.0.0.1",listener.getLocalPort(),List.of()));
+            try(var harness=new RuntimeHarness(directory,URI.create("https://127.model.invalid/v1"),Protocol.RESPONSES,search(i->output()),selector)){
+                var view=harness.run(false);
+                assertEquals(State.FAILED,view.state());
+                var headers=received.get(5,TimeUnit.SECONDS);
+                assertEquals("CONNECT 127.model.invalid:443 HTTP/1.1",headers.getFirst());
+                assertTrue(headers.stream().noneMatch(line->line.toLowerCase(java.util.Locale.ROOT).startsWith("authorization:")||line.contains(KEY)));
+                assertTrue(view.facts().isEmpty());
+            } finally {listener.close();proxyThread.join(5000);}
+            assertFalse(proxyThread.isAlive());
+        }
+    }
 
     @ParameterizedTest @EnumSource(Protocol.class)
     void injectedSelectorIsConsultedAndLoopbackStaysDirect(Protocol protocol) throws Exception {

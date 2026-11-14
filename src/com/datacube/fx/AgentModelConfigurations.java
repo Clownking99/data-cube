@@ -136,6 +136,7 @@ final class AgentModelConfigurations {
         if (!Platform.isFxApplicationThread()) throw new IllegalStateException("FX_THREAD_REQUIRED");
         if (session.state()!=AgentModelSession.State.ACTIVE) return;
         if (scopeWindow!=null && !scopeWindow.isDisposed()) { scopeWindow.stage().toFront(); return; }
+        if(load!=null&&session.previewProposalView().filter(load::equals).isEmpty())return;
         scopeWindow=new AgentScopeDialog(session,owner,theme,load);
         scopeWindow.show();
     }

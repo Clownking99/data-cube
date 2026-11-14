@@ -33,7 +33,7 @@ public final class PreviewProductFixtures implements ToolRouter.Factory {
             }
             if(object==null||amount==null||note==null)throw new AssertionError("object0 metadata context missing");
             String draft="{\"scope\":"+RuntimeFixtures.quoted(scope)+",\"revision\":"+RuntimeFixtures.quoted(revision)+",\"draft\":{\"object_id\":"+RuntimeFixtures.quoted(object)+
-                    ",\"projection\":["+RuntimeFixtures.quoted(amount)+","+RuntimeFixtures.quoted(note)+"],\"conditions\":[{\"column_id\":"+RuntimeFixtures.quoted(amount)+
+                    ",\"projection\":["+RuntimeFixtures.quoted(note)+","+RuntimeFixtures.quoted(amount)+"],\"conditions\":[{\"column_id\":"+RuntimeFixtures.quoted(amount)+
                     ",\"operator\":\"GT\",\"value\":\"0.75\"}],\"order\":[{\"column_id\":"+RuntimeFixtures.quoted(amount)+",\"direction\":\"DESC\"}],\"max_rows\":3}}";
             calls.add(new RuntimeFixtures.Call("propose","propose_preview",draft));
         }

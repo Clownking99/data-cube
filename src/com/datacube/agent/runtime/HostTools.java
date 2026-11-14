@@ -14,7 +14,12 @@ import static com.datacube.agent.runtime.RuntimeFailure.Code.*;
 public final class HostTools {
     @FunctionalInterface public interface Tool { ToolOutput execute(Invocation invocation) throws Exception; }
     /** Trusted nonblocking host publication. Neither method may do JDBC, wait, or call user code. */
-    public interface Publication { void accept();void discard(); }
+    public interface Publication {
+        void accept();
+        void discard();
+        /** True for UI-visible proposals, which must never be exposed by an unsettled run. */
+        default boolean afterSuccessfulSettlement() { return false; }
+    }
     public static final class Invocation {
         private final UUID runId; private final long revision; private final Binding binding;
         private final ToolCall call; private final Object lease; private final Runnable check;
@@ -59,8 +64,14 @@ public final class HostTools {
         }
         void acceptPublication() {
             var candidate=publication.get();if(candidate==null)return;
-            try{checkCurrent();if(rejected.get())throw new RuntimeFailure(CANCELLED);candidate.accept();accepted.set(true);checkCurrent();if(rejected.get())throw new RuntimeFailure(CANCELLED);}
+            try{checkCurrent();if(rejected.get())throw new RuntimeFailure(CANCELLED);if(!candidate.afterSuccessfulSettlement())candidate.accept();accepted.set(true);checkCurrent();if(rejected.get())throw new RuntimeFailure(CANCELLED);}
             catch(RuntimeException invalid){rejectPublication();throw invalid;}
+        }
+        void publishSettled(){
+            var candidate=publication.get();
+            if(candidate==null||!candidate.afterSuccessfulSettlement()||!accepted.get()||rejected.get())return;
+            try{candidate.accept();if(rejected.get())candidate.discard();}
+            catch(RuntimeException invalid){rejectPublication();}
         }
         void rejectPublication(){rejected.set(true);var candidate=publication.get();if(candidate!=null)candidate.discard();}
         /** Host execute failures discard their reservation before returning to the runtime. */

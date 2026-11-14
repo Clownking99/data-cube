@@ -539,10 +539,18 @@ final class AgentModelSession {
         var view=publishedScope;
         if(view==null)return Optional.empty();
         var applied=scope;var current=conversation;
-        if(applied==null||!applied.valid()||current==null||!current.view().current())return Optional.empty();
-        return applied.previewProposal().map(proposal->new PreviewProposalView(proposal,view.connectionId(),view.schema(),view.id()));
+        if(applied==null||!applied.valid()||current==null)return Optional.empty();
+        var conversationView=current.view();
+        if(!conversationView.current()||!view.conversationId().equals(conversationView.conversationId())
+                ||conversationView.attempts().stream().anyMatch(a->a.run().settlement()!=Settlement.COMPLETE))return Optional.empty();
+        return applied.previewProposal().filter(proposal->scope==applied&&publishedScope==view&&conversation==current)
+                .map(proposal->new PreviewProposalView(proposal,view.connectionId(),view.schema(),view.id()));
     }
-    void dismissPreviewProposal(){var applied=scope;if(applied!=null)applied.dismissPreviewProposal();}
+    void dismissPreviewProposal(PreviewProposalView expected){
+        var applied=scope;
+        if(applied!=null&&previewProposalView().filter(expected::equals).isPresent())
+            applied.dismissPreviewProposal(expected.proposal());
+    }
 
     /** Page ownership cleanup, including while application admission is suspended. Background only. */
     void retireConversationAndAwait(UUID id) {

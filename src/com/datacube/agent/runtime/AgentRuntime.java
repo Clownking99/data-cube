@@ -6,6 +6,7 @@ import com.datacube.agent.config.AgentSettings.*;
 import com.datacube.agent.protocol.*;
 import com.datacube.agent.protocol.ProtocolData.*;
 import java.net.ProxySelector;
+import com.datacube.config.AppProxySelector;
 import java.time.Duration;
 import java.util.*;
 import java.util.concurrent.*;
@@ -54,7 +55,7 @@ public final class AgentRuntime implements AutoCloseable {
         return startBound(input,snapshot,History.empty(snapshot.settings().model().protocol()),null,tools);
     }
     private RunHandle startBound(Input input,RunSnapshot snapshot,History history,Conversation conversation,HostTools runTools){
-        Run run=new Run(snapshot,input,history,conversation,runTools);
+        Run run=new Run(snapshot,input,history,conversation,runTools,AppProxySelector.forModelRun(proxy));
         synchronized(this){if(closed)throw new RuntimeFailure(CLOSED);if(active!=null)throw new RuntimeFailure(BUSY);active=run;}
         if(conversation!=null&&currentConversation!=conversation){synchronized(this){if(active==run)active=null;}throw new RuntimeFailure(CONTINUATION);}
         try{
@@ -192,7 +193,8 @@ public final class AgentRuntime implements AutoCloseable {
         volatile AutoCloseable registration;volatile ScheduledFuture<?> ticker;volatile ToolRouter router;
         State state=State.REQUESTING;State terminal;Settlement settlement=Settlement.PENDING;RuntimeFailure.Code failure;boolean settlementUnknownReported;
         Response model;int rounds,calls,rows,rowBytes;long received,requestTokens,estimate,retainedFacts;long requestDeadline,settleDeadline;
-        Run(RunSnapshot snapshot,Input input,History history,Conversation conversation,HostTools hostTools){this.snapshot=snapshot;this.input=input;initialHistory=history;acceptedItems=history.itemCount();this.conversation=conversation;this.hostTools=hostTools;profile=snapshot.settings().profile();budget=profile.budget();scopeLease=input.scopeAuthority().lease(input.binding());deadline=System.nanoTime()+TimeUnit.MILLISECONDS.toNanos(budget.runTimeoutMs());work=new FutureTask<>(()->{execute();return null;});}
+        final ProxySelector runProxy;
+        Run(RunSnapshot snapshot,Input input,History history,Conversation conversation,HostTools hostTools,ProxySelector runProxy){this.runProxy=runProxy;this.snapshot=snapshot;this.input=input;initialHistory=history;acceptedItems=history.itemCount();this.conversation=conversation;this.hostTools=hostTools;profile=snapshot.settings().profile();budget=profile.budget();scopeLease=input.scopeAuthority().lease(input.binding());deadline=System.nanoTime()+TimeUnit.MILLISECONDS.toNanos(budget.runTimeoutMs());work=new FutureTask<>(()->{execute();return null;});}
         synchronized boolean stopped(){return terminal!=null;}
         void stop(RuntimeFailure.Code code,boolean cancelled){
             if(markStopped(code,cancelled))work.cancel(true);
@@ -310,7 +312,7 @@ public final class AgentRuntime implements AutoCloseable {
                     try{evidenceIndex=prepared(request,encoded);}catch(RuntimeFailure limited){notPrepared(limited.code());throw limited;}
                     synchronized(this){if(terminal!=null)throw new RuntimeFailure(failure==null?CANCELLED:failure);if(rounds>=budget.maxModelTurns())throw new RuntimeFailure(ROUND_LIMIT);rounds++;requestTokens=Math.addExact(requestTokens,encoded.estimate().tokens());updateEstimate();state=State.REQUESTING;
                         requestDeadline=Math.min(deadline,System.nanoTime()+TimeUnit.MILLISECONDS.toNanos(settings.timeoutMs()));}
-                    check();if(transport==null)transport=new JdkModelTransport(settings.timeoutMs(),id,proxy);
+                    check();if(transport==null)transport=new JdkModelTransport(settings.timeoutMs(),id,runProxy);
                     Response response=transport.request(snapshot,request,encoded,requestDeadline,control(evidenceIndex,rounds));
                     check();synchronized(this){if(terminal!=null)throw new RuntimeFailure(failure==null?CANCELLED:failure);requestDeadline=0;model=response;models.add(new ModelRound(rounds,response));usages.add(response.usage());}
                     if(response.outcome()==Outcome.INCOMPLETE||response.outcome()==Outcome.FILTERED)throw new RuntimeFailure(INCOMPLETE);
@@ -374,10 +376,16 @@ public final class AgentRuntime implements AutoCloseable {
         void observe(){
             var http=transport;boolean client=http==null||http.clientTerminated(),executor=http==null||http.executorTerminated();
             var activeRouter=router;var routerView=activeRouter==null?null:activeRouter.view();
-            boolean complete=taskEnded&&client&&executor&&(routerView==null||routerView.settled());if(complete)settled(this);
-            synchronized(this){if(terminal==null)return;
-                if(complete){settlement=Settlement.COMPLETE;state=terminal;}
-                else if(settlement!=Settlement.COMPLETE&&settleDeadline!=0&&System.nanoTime()>=settleDeadline){settlement=Settlement.UNKNOWN;state=State.SETTLEMENT_UNKNOWN;settlementUnknownReported=true;if(router!=null)router.settlementUnknown();}
+            boolean complete=taskEnded&&client&&executor&&(routerView==null||routerView.settled());
+            synchronized(this){if(terminal==null||settlement==Settlement.COMPLETE)return;
+                if(complete){
+                    settlement=Settlement.COMPLETE;state=terminal;
+                    if(terminal==State.COMPLETED&&!AgentRuntime.this.closed&&snapshot.isCurrent()
+                            &&input.scopeAuthority().isCurrent(scopeLease)&&(conversation==null||conversation.current()))
+                        publications.forEach(HostTools.Invocation::publishSettled);
+                    settled(this);
+                }
+                else if(settleDeadline!=0&&System.nanoTime()>=settleDeadline){settlement=Settlement.UNKNOWN;state=State.SETTLEMENT_UNKNOWN;settlementUnknownReported=true;if(router!=null)router.settlementUnknown();}
                 notifyAll();}
             if(complete&&conversation!=null)conversation.completed(this);
         }

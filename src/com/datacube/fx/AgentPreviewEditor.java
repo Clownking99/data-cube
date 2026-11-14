@@ -26,6 +26,9 @@ final class AgentPreviewEditor {
     private final VBox root=new VBox(10),form=new VBox(8),conditionsBox=new VBox(8),sortBox=new VBox(8);
     private final ListView<Field> projection=new ListView<>();
     private final List<Field> fields;
+    // JavaFX selectedItems follows list index, not the proposed projection order.
+    private final List<Field> projectionOrder=new ArrayList<>();
+    private final Label projectionSummary=wrap("");
     private final List<ConditionRow> conditions=new ArrayList<>();
     private final List<SortRow> sorts=new ArrayList<>();
     private final TextField rows=new TextField();
@@ -52,10 +55,17 @@ final class AgentPreviewEditor {
         status.setId("agent-preview-status");status.setMinWidth(0);error.setMinWidth(0);error.setId("agent-preview-error");error.setWrapText(true);error.getStyleClass().add("error-label");
         reviewText.setId("agent-preview-review-text");reviewText.setEditable(false);reviewText.setWrapText(true);reviewText.setPrefRowCount(16);
         form.getChildren().addAll(wrap("用户批准的原始行预览 · RAW_ROWS 单表。手动选列，不支持任意 SQL、JOIN、聚合或导出。"),
-                wrap("列（手动选择 1–32 个；不自动全选）"),projection,wrap("条件（最多 32 个，IS_NULL/IS_NOT_NULL 不绑定值）"),conditionsBox,addCondition,
+                wrap("列（手动选择 1–32 个；不自动全选）"),projection,projectionSummary,wrap("条件（最多 32 个，IS_NULL/IS_NOT_NULL 不绑定值）"),conditionsBox,addCondition,
                 wrap("排序（最多 8 个，不重复字段）"),sortBox,addSort,wrap("最大保留行数（1–"+maxRows+"；超限拒绝，不截断输入）"),rows);
         root.getChildren().addAll(form,new FlowPane(8,8,review,back),status,error,wrap("本地可信审阅（SQL/绑定不会作为元数据发送）"),reviewText,approve);
-        projection.getSelectionModel().getSelectedItems().addListener((ListChangeListener<Field>)change->changed());rows.textProperty().addListener((o,a,b)->changed());
+        projectionSummary.setId("agent-preview-projection-order");
+        projection.getSelectionModel().getSelectedItems().addListener((ListChangeListener<Field>)change->{
+            var selected=projection.getSelectionModel().getSelectedItems();
+            projectionOrder.retainAll(selected);
+            for(var field:selected)if(!projectionOrder.contains(field))projectionOrder.add(field);
+            projectionSummary.setText(projectionOrder.isEmpty()?"":"输出列顺序："+String.join("、",projectionOrder.stream().map(Field::name).toList()));
+            changed();
+        });rows.textProperty().addListener((o,a,b)->changed());
         addCondition.setOnAction(e->{if(conditions.size()>=32)return;var row=new ConditionRow(serial++);conditions.add(row);conditionsBox.getChildren().add(row.node);changed();});
         addSort.setOnAction(e->{if(sorts.size()>=8)return;var row=new SortRow(serial++);sorts.add(row);sortBox.getChildren().add(row.node);changed();});
         back.setOnAction(e->changed());review.setOnAction(e->review());approve.setOnAction(e->approve());controls();
@@ -107,7 +117,7 @@ final class AgentPreviewEditor {
     }
     private void retireUnacknowledged(){session.scopeView().filter(v->v.candidateId().equals(candidate.id())).ifPresent(v->session.revokeScope());}
     private CatalogPreview.Draft draft(){
-        var selected=projection.getSelectionModel().getSelectedItems();
+        var selected=projectionOrder;
         if(selected.isEmpty()||selected.size()>32)throw new InvalidField("投影列：请明确选择 1–32 个字段。");
         for(var value:selected)try{CatalogPreview.valueKind(db,value.row());}catch(RuntimeException unsupported){throw new InvalidField("投影列："+value.name()+" 的类型不支持原始行预览。");}
         int cap;try{if(!rows.getText().matches("[0-9]+"))throw new NumberFormatException();cap=Integer.parseInt(rows.getText());if(cap<1||cap>maxRows)throw new NumberFormatException();}catch(RuntimeException invalid){throw new InvalidField("最大保留行数：请输入 1–"+maxRows+" 的整数，不增加或截断预算。");}
@@ -140,7 +150,7 @@ final class AgentPreviewEditor {
         }));
     }
     private void controls(){form.setDisable(busy||ticket!=null||disposed);review.setDisable(busy||disposed);approve.setDisable(busy||disposed||ticket==null);back.setDisable(disposed);addCondition.setDisable(conditions.size()>=32);addSort.setDisable(sorts.size()>=8);}
-    void dispose(boolean cancel){if(disposed)return;if(cancel){session.editPreview(candidate.id());retireUnacknowledged();}disposed=true;ticket=null;reviewText.clear();for(var condition:conditions)condition.text.clear();projection.getItems().clear();rows.clear();conditions.clear();sorts.clear();conditionsBox.getChildren().clear();sortBox.getChildren().clear();object=null;}
+    void dispose(boolean cancel){if(disposed)return;if(cancel){session.editPreview(candidate.id());retireUnacknowledged();}disposed=true;ticket=null;reviewText.clear();for(var condition:conditions)condition.text.clear();projection.getItems().clear();projectionOrder.clear();projectionSummary.setText("");rows.clear();conditions.clear();sorts.clear();conditionsBox.getChildren().clear();sortBox.getChildren().clear();object=null;}
     private final class ConditionRow {
         final ComboBox<Field> column=new ComboBox<>();final ComboBox<Operator> operator=new ComboBox<>();final TextArea text=new TextArea();final VBox node=new VBox(6);
         ConditionRow(long index){

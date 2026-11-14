@@ -48,6 +48,14 @@ class ProxySettingsTest {
     }
 
     @Test
+    void manualRejectsAuthoritiesAndAcceptsHostOnlyIpv6() {
+        for(String invalid:List.of("proxy.invalid:8080","proxy?x","proxy#fragment","-proxy","a..b","127.0.0.256","[::1]:8080"))
+            assertThrows(IllegalArgumentException.class,()->ProxySettings.manual(invalid,7890,List.of()),invalid);
+        assertEquals("::1",ProxySettings.manual("[::1]",7890,List.of()).host());
+        assertEquals("2001:db8::1",ProxySettings.manual("2001:db8::1",7890,List.of()).host());
+    }
+
+    @Test
     void manualRequiresValidPort() {
         assertThrows(IllegalArgumentException.class, () -> ProxySettings.manual("127.0.0.1", 0, List.of()));
         assertThrows(IllegalArgumentException.class, () -> ProxySettings.manual("127.0.0.1", -1, List.of()));

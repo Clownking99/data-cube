@@ -68,8 +68,8 @@ public final class AppSettings {
             new SimpleIntegerProperty(DEFAULT_MAX_HEAP_MB);
     private final ObjectProperty<Theme> theme =
             new SimpleObjectProperty<>(Theme.DARK);
-    private final ObjectProperty<ProxySettings> proxySettings =
-            new SimpleObjectProperty<>(ProxySettings.direct());
+    // Selected by background HTTP clients; writes come from the settings dialog.
+    private volatile ProxySettings proxySettings = ProxySettings.direct();
 
     public AppSettings() {
         this(Path.of(System.getProperty("user.home"), ".datacube", "settings.properties"));
@@ -83,7 +83,6 @@ public final class AppSettings {
         maxResultRows.addListener((obs, o, n) -> save());
         maxHeapMb.addListener((obs, o, n) -> save());
         theme.addListener((obs, o, n) -> save());
-        proxySettings.addListener((obs, o, n) -> save());
     }
 
     public ObjectProperty<CommentMode> commentModeProperty() {
@@ -122,16 +121,13 @@ public final class AppSettings {
         if (t != null) theme.set(t);
     }
 
-    public ObjectProperty<ProxySettings> proxySettingsProperty() {
-        return proxySettings;
-    }
-
-    public ProxySettings getProxySettings() {
-        return proxySettings.get();
-    }
+    public ProxySettings getProxySettings() { return proxySettings; }
 
     public void setProxySettings(ProxySettings settings) {
-        if (settings != null) proxySettings.set(settings);
+        if (settings != null && !settings.equals(proxySettings)) {
+            proxySettings = settings;
+            save();
+        }
     }
 
     public IntegerProperty maxHeapMbProperty() {
@@ -176,7 +172,7 @@ public final class AppSettings {
                 // 未知值，保留默认
             }
         }
-        proxySettings.set(loadProxy(p));
+        proxySettings = loadProxy(p);
     }
 
     /** 容错解析代理设置：未知模式/非法 MANUAL 主机或端口降级 DIRECT，绝不阻断启动。 */
@@ -229,7 +225,7 @@ public final class AppSettings {
         p.setProperty(KEY_MAX_RESULT_ROWS, Integer.toString(maxResultRows.get()));
         p.setProperty(KEY_MAX_HEAP_MB, Integer.toString(maxHeapMb.get()));
         p.setProperty(KEY_THEME, theme.get().name());
-        ProxySettings proxy = proxySettings.get();
+        ProxySettings proxy = proxySettings;
         p.setProperty(KEY_PROXY_MODE, proxy.mode().name());
         p.setProperty(KEY_PROXY_HOST, proxy.host());
         p.setProperty(KEY_PROXY_PORT, Integer.toString(proxy.port()));

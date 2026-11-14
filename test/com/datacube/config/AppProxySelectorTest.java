@@ -90,6 +90,31 @@ class AppProxySelectorTest {
     }
 
     @Test
+    void fixedModelRunUsesOriginalSettingsAndResolvesSystemRouteOnce() {
+        URI model = URI.create("https://model.invalid/v1/responses");
+        var ref = new AtomicReference<>(ProxySettings.system(List.of()));
+        var system = new FakeSystem();
+        var live = selector(ref, system);
+        var first = AppProxySelector.forModelRun(live);
+        ref.set(ProxySettings.manual("127.0.0.1", 7890, List.of()));
+        assertSame(system.proxy, first.select(model).getFirst());
+        system.last = null;
+        assertSame(system.proxy, first.select(model).getFirst());
+        assertEquals(null, system.last, "system selector must not be called again for the same model run");
+        assertEquals(7890, ((InetSocketAddress)AppProxySelector.forModelRun(live).select(model).getFirst().address()).getPort());
+    }
+
+    @Test
+    void onlyNumeric127AddressesAndMappedLoopbackBypassManualProxy() {
+        var ref = new AtomicReference<>(ProxySettings.manual("127.0.0.1", 7890, List.of()));
+        var live = selector(ref, new FakeSystem());
+        assertEquals(Proxy.Type.HTTP, live.select(URI.create("https://127.model.invalid")).getFirst().type());
+        assertSame(Proxy.NO_PROXY, live.select(URI.create("https://127.1.2.3")).getFirst());
+        assertSame(Proxy.NO_PROXY, live.select(URI.create("https://[::ffff:127.0.0.1]")).getFirst());
+        assertEquals(Proxy.Type.HTTP, live.select(URI.create("https://[::ffff:192.0.2.1]")).getFirst().type());
+    }
+
+    @Test
     void nullSettingsOrHostFallsBackToDirect() {
         var ref = new AtomicReference<ProxySettings>(null);
         var s = selector(ref, new FakeSystem());

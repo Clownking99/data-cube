@@ -60,10 +60,12 @@ public final class CatalogScope implements AutoCloseable {
 
     /** Latest host-validated pending proposal, if this scope is still current. Never a capability. */
     public Optional<CatalogPreview.Proposal> previewProposal() {
-        var proposal = grant.previewProposal;
+        var proposal = grant.previewProposal.get();
         return valid() && proposal != null ? Optional.of(proposal) : Optional.empty();
     }
-    public void dismissPreviewProposal() { if (valid()) grant.previewProposal = null; }
+    public boolean dismissPreviewProposal(CatalogPreview.Proposal expected) {
+        return expected!=null&&valid()&&grant.previewProposal.compareAndSet(expected,null);
+    }
 
     @Override public void close() {
         if (closed.compareAndSet(false, true)) grant.close();

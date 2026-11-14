@@ -114,7 +114,7 @@ public final class AgentCatalogService implements AutoCloseable {
         private final AtomicReference<Preparation> semantics=new AtomicReference<>(DRAFT);
         private volatile CatalogPreview.Prepared previewDraft;
         private volatile CatalogPreview.Review previewReview;
-        volatile CatalogPreview.Proposal previewProposal; // catalog package read model; publication-owned writes
+        final AtomicReference<CatalogPreview.Proposal> previewProposal=new AtomicReference<>();
         private long previewEdit; // admission lock
         private volatile CatalogPreview.HostBinding previewBinding;
         private volatile boolean previewPending;
@@ -201,7 +201,7 @@ public final class AgentCatalogService implements AutoCloseable {
             return AgentCatalogService.this.describe(this,objectIds,()->{},()->false,budget.maxRows(),budget.maxRowBytes());
         }
         private void invalidateIntent() {
-            revoked.set(true);previewDraft=null;previewReview=null;previewProposal=null;authority.close();snapshot.set(REVOKED);structures.set(REVOKED_STRUCTURES);semantics.set(REVOKED_SEMANTICS);previewResults.revoke();activeGrant.compareAndSet(this,null);
+            revoked.set(true);previewDraft=null;previewReview=null;previewProposal.set(null);authority.close();snapshot.set(REVOKED);structures.set(REVOKED_STRUCTURES);semantics.set(REVOKED_SEMANTICS);previewResults.revoke();activeGrant.compareAndSet(this,null);
             Job job=activeJob.get();if(job!=null&&job.grant==this)job.requestCancel();
         }
         @Override public void close() {
@@ -513,8 +513,14 @@ public final class AgentCatalogService implements AutoCloseable {
                     "notice","Host-validated draft only; the user must review and approve it in the host preview dialog. You cannot approve or execute it; do not claim it is approved."),List.of());
             outputBudget(grant,output,SyntheticTool.PROPOSE_PREVIEW,invocation.remainingRows(),invocation.remainingRowBytes());
             job.check();invocation.stagePublication(new HostTools.Publication() {
-                @Override public void accept(){if(grant.current())grant.previewProposal=proposal;}
-                @Override public void discard(){if(grant.previewProposal==proposal)grant.previewProposal=null;}
+                @Override public boolean afterSuccessfulSettlement(){return true;}
+                @Override public void accept(){
+                    if(grant.current()){
+                        grant.previewProposal.set(proposal);
+                        if(!grant.current())discard();
+                    }
+                }
+                @Override public void discard(){grant.previewProposal.compareAndSet(proposal,null);}
             });
             return output;
         });

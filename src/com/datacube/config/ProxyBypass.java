@@ -60,11 +60,14 @@ public final class ProxyBypass {
     }
 
     private static boolean isLoopback(String h) {
-        if (h.equals("localhost") || h.startsWith("127.")) return true;
+        if (h.equals("localhost")) return true;
         byte[] b = parseIp(h);
         if (b == null) return false;
         if (b.length == 4) return (b[0] & 0xff) == 127;
-        for (int i = 0; i < 15; i++) if (b[i] != 0) return false;
+        // IPv4-mapped addresses are treated as IPv4 by the JVM and OS.
+        for (int i = 0; i < 10; i++) if (b[i] != 0) return false;
+        if (b[10] == (byte) 0xff && b[11] == (byte) 0xff) return (b[12] & 0xff) == 127;
+        for (int i = 10; i < 15; i++) if (b[i] != 0) return false;
         return b[15] == 1;
     }
 
@@ -122,7 +125,7 @@ public final class ProxyBypass {
         if (s.isEmpty()) return null;
         int dc = s.indexOf("::");
         boolean compressed = dc >= 0;
-        if (compressed && s.indexOf("::", dc + 1) >= 0) return null;
+        if (compressed && (s.indexOf("::", dc + 1) >= 0 || s.substring(0, dc).indexOf('.') >= 0)) return null;
         String left = compressed ? s.substring(0, dc) : s;
         String right = compressed ? s.substring(dc + 2) : "";
         byte[] lb = parseGroups(left);

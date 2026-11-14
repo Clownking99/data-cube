@@ -13,6 +13,8 @@ import java.nio.charset.StandardCharsets;
 import java.nio.file.Path;
 import java.time.Duration;
 import java.util.*;
+import java.util.concurrent.CountDownLatch;
+import java.util.concurrent.TimeUnit;
 import org.junit.jupiter.api.io.TempDir;
 import org.junit.jupiter.params.ParameterizedTest;
 import org.junit.jupiter.params.provider.*;
@@ -64,6 +66,30 @@ class CatalogProposalRuntimeTest {
                 String first=new String(model.requests().getFirst().body(),StandardCharsets.UTF_8);assertTrue(first.contains("propose_preview"));assertFalse(first.contains("10.5"));
                 assertEquals(executes,s.jdbc.executes.get());
             }
+        }
+    }
+    @ParameterizedTest @ValueSource(booleans={false,true})
+    void proposalStaysHiddenWhileContinuationWaitsAndOnlySuccessfulSettlementPublishes(boolean cancel)throws Exception {
+        var protocol=Protocol.RESPONSES;
+        var arrived=new CountDownLatch(1);var release=new CountDownLatch(1);
+        try(var s=new Scope(false);var model=LoopbackModels.open(false,(request,n)->{
+            if(n==2){arrived.countDown();if(!release.await(8,TimeUnit.SECONDS))throw new AssertionError("continuation was not released");}
+            return reply(protocol,false,n==1?List.of(propose("held-proposal",s.scope.binding(),s.objectId,s.zId,s.aId,"10.5")):List.of(),"synthetic answer");
+        });var harness=new RuntimeHarness(directory,model.base(),protocol,profile(false),s.scope.tools(),5000,Duration.ofSeconds(1))) {
+            int executes=s.jdbc.executes.get();
+            var conversation=s.open(harness);var handle=conversation.send(new UserInput("synthetic review"),false);
+            try {
+                assertTrue(arrived.await(4,TimeUnit.SECONDS));
+                var pending=handle.view();
+                assertEquals(State.REQUESTING,pending.state());assertEquals(Settlement.PENDING,pending.settlement());
+                assertEquals(ToolState.SUCCESS,pending.facts().getFirst().state(),"provider already received the accepted receipt");
+                assertTrue(s.scope.previewProposal().isEmpty(),"a tool receipt must not publish an unsettled proposal");
+                if(cancel)handle.cancel();
+            } finally {release.countDown();}
+            var settled=RuntimeHarness.complete(handle);
+            assertEquals(cancel?State.CANCELLED:State.COMPLETED,settled.state());
+            assertEquals(!cancel,s.scope.previewProposal().isPresent());
+            assertEquals(executes,s.jdbc.executes.get());
         }
     }
     @ParameterizedTest @MethodSource("modes")

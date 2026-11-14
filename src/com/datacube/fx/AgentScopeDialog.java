@@ -168,7 +168,7 @@ final class AgentScopeDialog {
             }
             if(failure!=null||result==null||!result.succeeded()) {
                 var code=failure!=null?AgentModelSession.ScopeFailure.CHANGED:result.error();
-                candidate=null;objects.getItems().clear();objects.getSelectionModel().clearSelection();
+                candidate=null;load=null;loadNote.setText("");objects.getItems().clear();objects.getSelectionModel().clearSelection();
                 shown=session.scopeView().orElse(null);shownKey=key(shown);renderScope();
                 error.setText("读取候选失败（"+code+"）："+authorizationFailure(code)+" 旧范围已失效，请重新授权。");
             } else if(result.value().consentGeneration()==consent.generation()&&consent.allowed()) {
@@ -236,7 +236,7 @@ final class AgentScopeDialog {
     }
 
     private void revoke() {
-        revision=new Object();clearPreview(true);busy(true);
+        load=null;loadNote.setText("");revision=new Object();clearPreview(true);busy(true);
         var future=session.revokeScope();operation=future;
         future.whenComplete((result,failure) -> Platform.runLater(() -> {
             if(disposed)return;
@@ -260,7 +260,7 @@ final class AgentScopeDialog {
         refreshControls();
     }
     private void cancelCandidate() {
-        revision=new Object();clearPreview(true);session.cancelScopeOperation();
+        load=null;loadNote.setText("");revision=new Object();clearPreview(true);session.cancelScopeOperation();
         candidate=null;objects.getItems().clear();objects.getSelectionModel().clearSelection();
         error.setText(session.scopeOperationPending()?"取消已请求；未结束的资源继续由原操作负责，旧范围不会恢复。":"候选已取消；当前无数据库范围。");
         shown=session.scopeView().orElse(null);shownKey=key(shown);renderScope();refreshControls();
@@ -297,7 +297,7 @@ final class AgentScopeDialog {
                 },()->{if(!disposed&&candidate==live){clearPreview(false);candidate=null;objects.getItems().clear();error.setText("计划或审阅已失效，请重新读取候选。");refreshControls();}});
                 previewHolder.getChildren().setAll(previewEditor.node());error.setText("");
                 if(load!=null){var proposal=load.proposal();load=null;loadNote.setText("");var problem=previewEditor.prefill(proposal);if(problem!=null)error.setText(problem);}
-            }else {clearPreview(true);candidate=null;objects.getItems().clear();error.setText("准备原始行计划失败（"+(failure==null&&result!=null?result.error():"CHANGED")+"）；请核对配置、单表选集及类型后重新授权。");}
+            }else {clearPreview(true);candidate=null;load=null;loadNote.setText("");objects.getItems().clear();error.setText("准备原始行计划失败（"+(failure==null&&result!=null?result.error():"CHANGED")+"）；请核对配置、单表选集及类型后重新授权。");}
             busy(false);
         }));
     }
@@ -417,7 +417,7 @@ final class AgentScopeDialog {
     }
     private void dispose(boolean cancelCandidate) {
         if(disposed)return;disposed=true;poll.stop();stage.hide();
-        clearPreview(cancelCandidate);candidate=null;
+        clearPreview(cancelCandidate);candidate=null;load=null;loadNote.setText("");
         if(cancelCandidate)session.cancelScopeOperation();
         objects.getItems().clear();objects.getSelectionModel().clearSelection();schema.clear();current.setText("");provenance.setText("");selection.setText("");error.setText("");
         disposedFuture.complete(null);
