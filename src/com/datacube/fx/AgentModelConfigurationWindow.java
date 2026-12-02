@@ -27,10 +27,13 @@ import static com.datacube.agent.config.AgentSettings.*;
 /** Public model fields only. Existing secret material never enters a JavaFX control. */
 final class AgentModelConfigurationWindow {
     enum Intent { KEEP, REPLACE, CLEAR }
+    private record EndpointDraft(String base,String model) { }
+    private record LegacyDraft(EndpointDraft endpoint,Authentication auth,KeyMode mode,Intent intent,AgentProfile profile) { }
+    private static final EndpointDraft DEFAULT_OLLAMA=new EndpointDraft("http://127.0.0.1:11434/","");
     private final AgentModelSession session;
     private final Stage stage=new Stage();
     private final TextField display=text("agent-display-name"), base=text("agent-base-url"), model=text("agent-model-name"), timeout=text("agent-timeout");
-    private final ComboBox<Protocol> protocol=combo("agent-protocol",Protocol.RESPONSES,Protocol.CHAT_COMPLETIONS);
+    private final ComboBox<Protocol> protocol=combo("agent-protocol",Protocol.values());
     private final ComboBox<Authentication> auth=combo("agent-auth",Authentication.values());
     private final ComboBox<KeyMode> mode=combo("agent-key-mode",KeyMode.SESSION);
     private final ComboBox<Intent> intent=combo("agent-key-intent",Intent.values());
@@ -45,7 +48,9 @@ final class AgentModelConfigurationWindow {
     private AgentConfigurationService.View view;
     private AgentProfile profile=defaultProfile();
     private String modelId="model-"+UUID.randomUUID();
-    private boolean busy, disposed, closeRequested;
+    private EndpointDraft ollamaDraft=DEFAULT_OLLAMA;
+    private LegacyDraft legacyDraft;
+    private boolean busy, disposed, closeRequested, populating;
     private CompletableFuture<AgentModelSession.Result> operation;
     private BooleanSupplier confirmReload=this::confirmReload;
 
@@ -57,7 +62,11 @@ final class AgentModelConfigurationWindow {
         if (persistentAvailable) mode.getItems().add(KeyMode.PERSISTENT);
         label(protocol,Protocol::displayName);
         label(auth,a -> a==Authentication.NONE ? "无认证" : "Bearer");
-        label(mode,m -> m==KeyMode.PERSISTENT ? "由当前 Windows 账户保护保存" : "仅本次应用会话（默认）");
+        label(mode,m -> switch(m) {
+            case NONE -> "不保存密钥";
+            case SESSION -> "仅本次应用会话（默认）";
+            case PERSISTENT -> "由当前 Windows 账户保护保存";
+        });
         label(intent,i -> switch(i) { case KEEP -> "保留已有密钥"; case REPLACE -> "替换为新输入"; case CLEAR -> "清除密钥"; });
         protocol.setValue(Protocol.RESPONSES); auth.setValue(Authentication.BEARER);
         mode.setValue(KeyMode.SESSION); intent.setValue(Intent.REPLACE); timeout.setText("30000");
@@ -81,6 +90,7 @@ final class AgentModelConfigurationWindow {
         stage.setMinWidth(320); stage.setMinHeight(360);
         save.setOnAction(e -> save()); reload.setOnAction(e -> { if (confirmReload.getAsBoolean()) read(true); });
         close.setOnAction(e -> requestClose()); stage.setOnCloseRequest(e -> { e.consume(); requestClose(); });
+        protocol.valueProperty().addListener((o,a,b) -> protocolChanged(a,b));
         auth.valueProperty().addListener((o,a,b) -> refresh()); intent.valueProperty().addListener((o,a,b) -> refresh());
         listener=session.listen(ignored -> Platform.runLater(() -> { if (!disposed) refresh(); }));
         refresh();
@@ -106,13 +116,21 @@ final class AgentModelConfigurationWindow {
     }
 
     private void populate() {
+        populating=true;
+        try { populateSavedFields(); }
+        finally { populating=false; }
+    }
+
+    private void populateSavedFields() {
+        legacyDraft=null; ollamaDraft=DEFAULT_OLLAMA;
         key.clear();
         if (view.settings().isPresent()) {
             var settings=view.settings().orElseThrow(); var m=settings.model(); profile=settings.profile(); modelId=m.id();
             display.setText(m.displayName()); protocol.setValue(m.protocol()); base.setText(m.baseUri().toASCIIString()); model.setText(m.modelName());
             auth.setValue(m.authentication()); timeout.setText(Integer.toString(m.timeoutMs()));
-            mode.setValue(settings.keyMode()==KeyMode.PERSISTENT && mode.getItems().contains(KeyMode.PERSISTENT) ? KeyMode.PERSISTENT : KeyMode.SESSION);
-            intent.setValue(view.keyAvailable() ? Intent.KEEP : Intent.REPLACE);
+            if (nativeTextSelected()) mode.setValue(KeyMode.NONE);
+            else mode.setValue(settings.keyMode()==KeyMode.PERSISTENT && mode.getItems().contains(KeyMode.PERSISTENT) ? KeyMode.PERSISTENT : KeyMode.SESSION);
+            intent.setValue(nativeTextSelected() ? Intent.CLEAR : view.keyAvailable() ? Intent.KEEP : Intent.REPLACE);
         } else {
             profile=defaultProfile(); modelId="model-"+UUID.randomUUID();
             display.clear(); base.clear(); model.clear(); timeout.setText("30000");
@@ -123,14 +141,44 @@ final class AgentModelConfigurationWindow {
         keyStatus.setText(status(view));
     }
 
+    private void protocolChanged(Protocol previous,Protocol selected) {
+        if (populating || previous==selected) return;
+        if (selected==Protocol.OLLAMA_TEXT) {
+            legacyDraft=new LegacyDraft(new EndpointDraft(base.getText(),model.getText()),auth.getValue(),
+                    mode.getValue(),intent.getValue(),profileControls.desired(profile));
+            showEndpoint(ollamaDraft);
+            key.clear(); auth.setValue(Authentication.NONE); mode.setValue(KeyMode.NONE); intent.setValue(Intent.CLEAR);
+            profileControls.populate(textProfile());
+        } else if (previous==Protocol.OLLAMA_TEXT) {
+            ollamaDraft=new EndpointDraft(base.getText(),model.getText());
+            key.clear();
+            if (legacyDraft==null) {
+                showEndpoint(new EndpointDraft("",""));
+                auth.setValue(Authentication.BEARER); mode.setValue(KeyMode.SESSION); intent.setValue(Intent.REPLACE);
+                profileControls.populate(textProfile());
+            } else {
+                showEndpoint(legacyDraft.endpoint());
+                auth.setValue(legacyDraft.auth()); mode.setValue(legacyDraft.mode()); intent.setValue(legacyDraft.intent());
+                profileControls.populate(legacyDraft.profile());
+            }
+        }
+        refresh();
+    }
+
+    private void showEndpoint(EndpointDraft endpoint) { base.setText(endpoint.base()); model.setText(endpoint.model()); }
+
+    private AgentProfile textProfile() { return new AgentProfile(profile.id(),Set.of(),false,false,profile.budget()); }
+
     private void save() {
-        if (busy || disposed || view==null || nativeTextConfiguration() || session.state()!=AgentModelSession.State.ACTIVE) return;
+        if (busy || disposed || view==null || session.state()!=AgentModelSession.State.ACTIVE) return;
         SecretChange change=null;
         try {
-            boolean clear=auth.getValue()==Authentication.NONE || intent.getValue()==Intent.CLEAR;
+            boolean nativeText=nativeTextSelected();
+            var authentication=nativeText ? Authentication.NONE : auth.getValue();
+            boolean clear=authentication==Authentication.NONE || intent.getValue()==Intent.CLEAR;
             KeyMode storage=clear ? KeyMode.NONE : mode.getValue();
             var desired=new AgentSettings(new ModelConnection(modelId,display.getText(),protocol.getValue(),URI.create(base.getText()),
-                    model.getText(),auth.getValue(),Integer.parseInt(timeout.getText())),profileControls.desired(profile),storage);
+                    model.getText(),authentication,Integer.parseInt(timeout.getText())),nativeText ? textProfile() : profileControls.desired(profile),storage);
             if (clear) change=SecretChange.clear();
             else if (intent.getValue()==Intent.KEEP) change=SecretChange.keep();
             else {
@@ -153,23 +201,22 @@ final class AgentModelConfigurationWindow {
 
     private void refresh() {
         boolean paused=session.state()!=AgentModelSession.State.ACTIVE;
-        boolean readOnly=nativeTextConfiguration();
-        fields.setDisable(busy || paused || view==null || readOnly);
-        save.setDisable(busy || paused || view==null || readOnly); reload.setDisable(busy || paused);
-        boolean clear=auth.getValue()==Authentication.NONE || intent.getValue()==Intent.CLEAR;
-        mode.setDisable(clear); intent.setDisable(auth.getValue()==Authentication.NONE);
+        boolean nativeText=nativeTextSelected();
+        fields.setDisable(busy || paused || view==null);
+        save.setDisable(busy || paused || view==null); reload.setDisable(busy || paused);
+        boolean clear=nativeText || auth.getValue()==Authentication.NONE || intent.getValue()==Intent.CLEAR;
+        auth.setDisable(nativeText); profileControls.node().setDisable(nativeText);
+        mode.setDisable(clear); intent.setDisable(nativeText || auth.getValue()==Authentication.NONE);
         key.setDisable(clear || intent.getValue()!=Intent.REPLACE);
-        keyAction.setText(clear ? "保存时将清除已有密钥。" : "已有密钥不会显示在输入框中。");
+        keyAction.setText(nativeText ? "Ollama 仅直连本机 127.0.0.1 的 HTTP 服务，每次只发送当前文本。保存时将清除已有密钥。"
+                : clear ? "保存时将清除已有密钥。" : "已有密钥不会显示在输入框中。");
         if (closeRequested && busy) state.setText("正在等待保存或加载的实际结果，完成后关闭…");
         else if (busy) state.setText("正在后台处理…");
         else if (paused) state.setText("应用正在退出，配置操作已暂停。");
-        else if (readOnly) state.setText("Ollama 配置在此窗口只读。");
-        else if (state.getText().startsWith("正在") || state.getText().startsWith("应用") || state.getText().startsWith("Ollama")) state.setText("");
+        else if (state.getText().startsWith("正在") || state.getText().startsWith("应用")) state.setText("");
     }
 
-    private boolean nativeTextConfiguration() {
-        return view!=null && view.settings().filter(settings->settings.model().protocol()==Protocol.OLLAMA_TEXT).isPresent();
-    }
+    private boolean nativeTextSelected() { return protocol.getValue()==Protocol.OLLAMA_TEXT; }
 
     private void requestClose() { if (busy) { closeRequested=true; refresh(); } else dispose(); }
     void closeAfterApplicationSettlement() { dispose(); }

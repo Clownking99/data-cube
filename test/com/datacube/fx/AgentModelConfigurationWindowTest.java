@@ -93,32 +93,100 @@ class AgentModelConfigurationWindowTest {
         }
     }
 
-    @Test void nativeOllamaConfigIsDisplayedReadOnlyAndNeverOfferedInSelector() throws Exception {
-        var protector=new Protector();
-        var old=settings(KeyMode.SESSION);
-        var desired=new AgentSettings(new ModelConnection("ollama","Ollama local",Protocol.OLLAMA_TEXT,
-                URI.create("http://127.0.0.1:11434/"),"synthetic:tag",Authentication.NONE,30000),
-                new AgentProfile("text",Set.of(),false,false,old.profile().budget()),KeyMode.NONE);
-        try (var h=new Harness(protector,false)) {
-            try (var service=new AgentConfigurationService(h.file,protector);var change=SecretChange.keep()) {
-                service.save(service.view().revision(),desired,change);
-            }
-            var bytes=Files.readAllBytes(h.file);
-            h.open();
-            var revision=h.service.get().view().revision();
+    @Test void ollamaMigrationKeepsDraftsSeparateAndClearsPersistentKeyOnlyOnSave() throws Exception {
+        var protector=new Protector();seed(protector,KeyMode.PERSISTENT);
+        var old=settings(KeyMode.PERSISTENT);
+        try (var h=new Harness(protector,true)) {
+            h.open();byte[] original=Files.readAllBytes(h.file);
+            long revision=h.service.get().view().revision();
             h.fx(()->{
-                var protocol=h.node("agent-protocol",ComboBox.class);
-                assertEquals(java.util.List.of(Protocol.RESPONSES,Protocol.CHAT_COMPLETIONS),protocol.getItems());
-                assertEquals(Protocol.OLLAMA_TEXT,protocol.getValue());
-                assertTrue(protocol.isDisabled());
-                assertEquals("synthetic:tag",h.node("agent-model-name",TextField.class).getText());
-                assertTrue(h.node("agent-save",Button.class).isDisabled());
-                h.select("agent-protocol",Protocol.RESPONSES);
-                h.node("agent-save",Button.class).fire();
+                assertTrue(h.node("agent-protocol",ComboBox.class).getItems().contains(Protocol.OLLAMA_TEXT));
+                h.select("agent-key-intent",AgentModelConfigurationWindow.Intent.REPLACE);
+                h.node("agent-key",PasswordField.class).setText("synthetic unsaved key");
+                h.select("agent-protocol",Protocol.OLLAMA_TEXT);
+                assertEquals("http://127.0.0.1:11434/",h.node("agent-base-url",TextField.class).getText());
+                assertEquals("",h.node("agent-model-name",TextField.class).getText());
+                assertEquals(Authentication.NONE,h.node("agent-auth",ComboBox.class).getValue());
+                assertEquals(KeyMode.NONE,h.node("agent-key-mode",ComboBox.class).getValue());
+                assertEquals(AgentModelConfigurationWindow.Intent.CLEAR,h.node("agent-key-intent",ComboBox.class).getValue());
+                assertTrue(h.node("agent-auth",ComboBox.class).isDisabled());
+                assertTrue(h.node("agent-key-mode",ComboBox.class).isDisabled());
+                assertTrue(h.node("agent-key-intent",ComboBox.class).isDisabled());
+                assertTrue(h.node("agent-profile-tool-SEARCH_CATALOG",CheckBox.class).isDisabled());
+                assertFalse(h.node("agent-profile-tool-SEARCH_CATALOG",CheckBox.class).isSelected());
+                h.node("agent-base-url",TextField.class).setText("http://127.0.0.1:12345/custom/");
+                h.node("agent-model-name",TextField.class).setText("local:tag");
+                h.select("agent-protocol",Protocol.CHAT_COMPLETIONS);
+                assertEquals(old.model().baseUri().toString(),h.node("agent-base-url",TextField.class).getText());
+                assertEquals(old.model().modelName(),h.node("agent-model-name",TextField.class).getText());
+                assertEquals(Authentication.BEARER,h.node("agent-auth",ComboBox.class).getValue());
+                assertEquals(KeyMode.PERSISTENT,h.node("agent-key-mode",ComboBox.class).getValue());
+                assertEquals(AgentModelConfigurationWindow.Intent.REPLACE,h.node("agent-key-intent",ComboBox.class).getValue());
+                assertEquals("",h.node("agent-key",PasswordField.class).getText());
+                assertTrue(h.node("agent-profile-tool-SEARCH_CATALOG",CheckBox.class).isSelected());
+                h.select("agent-protocol",Protocol.OLLAMA_TEXT);
+                assertEquals("http://127.0.0.1:12345/custom/",h.node("agent-base-url",TextField.class).getText());
+                assertEquals("local:tag",h.node("agent-model-name",TextField.class).getText());
             });
             assertEquals(revision,h.service.get().view().revision());
-            assertEquals(desired,h.service.get().snapshot().settings());
-            assertArrayEquals(bytes,Files.readAllBytes(h.file));
+            assertArrayEquals(original,Files.readAllBytes(h.file));
+            char[] copy=h.service.get().snapshot().copyKey();
+            try{assertArrayEquals(KEY.toCharArray(),copy);}finally{Arrays.fill(copy,'\0');}
+            h.save();
+            var nativeSettings=h.service.get().snapshot().settings();
+            assertEquals(Protocol.OLLAMA_TEXT,nativeSettings.model().protocol());
+            assertEquals("http://127.0.0.1:12345/custom/",nativeSettings.model().baseUri().toString());
+            assertEquals("local:tag",nativeSettings.model().modelName());
+            assertEquals(Authentication.NONE,nativeSettings.model().authentication());
+            assertEquals(KeyMode.NONE,nativeSettings.keyMode());
+            assertEquals(old.profile().budget(),nativeSettings.profile().budget());
+            assertTrue(nativeSettings.profile().tools().isEmpty());
+            assertFalse(nativeSettings.profile().sendMetadata());assertFalse(nativeSettings.profile().sendPreview());
+            assertEquals(AgentConfigurationService.KeyStatus.NOT_REQUIRED,h.service.get().view().keyStatus());
+            assertTrue(Files.readAllLines(h.file).contains("secret.payload="));
+            assertEquals(1,protector.calls.get());
+        }
+    }
+
+    @Test void ollamaAddressValidationPreservesSavedConfigAndReloadRestoresCustomValues() throws Exception {
+        var protector=new Protector();var budget=settings(KeyMode.SESSION).profile().budget();
+        var nativeSettings=new AgentSettings(new ModelConnection("ollama","Ollama local",Protocol.OLLAMA_TEXT,
+                URI.create("http://127.0.0.1:21000/"),"initial:tag",Authentication.NONE,30000),
+                new AgentProfile("text",Set.of(),false,false,budget),KeyMode.NONE);
+        try (var h=new Harness(protector,false)) {
+            try (var service=new AgentConfigurationService(h.file,protector);var change=SecretChange.keep()) {
+                service.save(service.view().revision(),nativeSettings,change);
+            }
+            h.open();var original=Files.readAllBytes(h.file);long revision=h.service.get().view().revision();
+            for(String invalid:java.util.List.of("http://localhost:11434/","http://127.0.0.2:11434/","https://remote.invalid/")) {
+                h.fx(()->h.node("agent-base-url",TextField.class).setText(invalid));h.save();
+                h.fx(()->assertTrue(h.node("agent-error",Label.class).getText().contains("配置无效")));
+                assertArrayEquals(original,Files.readAllBytes(h.file));
+                assertEquals(revision,h.service.get().view().revision());
+            }
+            h.fx(()->{
+                h.select("agent-protocol",Protocol.RESPONSES);
+                assertEquals("",h.node("agent-base-url",TextField.class).getText());
+                assertEquals(Authentication.BEARER,h.node("agent-auth",ComboBox.class).getValue());
+                assertEquals(AgentModelConfigurationWindow.Intent.REPLACE,h.node("agent-key-intent",ComboBox.class).getValue());
+                assertFalse(h.node("agent-key",PasswordField.class).isDisabled());
+                h.select("agent-protocol",Protocol.OLLAMA_TEXT);
+                h.node("agent-base-url",TextField.class).setText("http://127.0.0.1:21001/custom/");
+                h.node("agent-model-name",TextField.class).setText("edited:tag");
+            });h.save();
+            var edited=h.service.get().snapshot().settings();
+            assertEquals("edited:tag",edited.model().modelName());assertEquals(budget,edited.profile().budget());
+            h.fx(()->{
+                h.node("agent-model-name",TextField.class).setText("unsaved draft");
+                h.window.confirmReloadWith(()->true);h.node("agent-reload",Button.class).fire();
+            });h.settle();
+            h.fx(()->{
+                assertEquals(Protocol.OLLAMA_TEXT,h.node("agent-protocol",ComboBox.class).getValue());
+                assertEquals("http://127.0.0.1:21001/custom/",h.node("agent-base-url",TextField.class).getText());
+                assertEquals("edited:tag",h.node("agent-model-name",TextField.class).getText());
+                assertFalse(h.node("agent-save",Button.class).isDisabled());
+            });
+            assertEquals(edited,h.service.get().snapshot().settings());
             assertEquals(0,protector.calls.get());
         }
     }

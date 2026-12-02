@@ -62,17 +62,24 @@ class AgentConversationPaneTest {
     final class Harness implements AutoCloseable {
         final boolean expectConfigured;
         final AgentModelSession session;final AtomicInteger loads=new AtomicInteger(),configure=new AtomicInteger();
+        final AgentModelConfigurations configs;
         final ContentTabPane tabs;final AgentConversationTabs agent;final Scene scene;final CountDownLatch release=new CountDownLatch(1);
         AgentConfigurationService service;AgentConversationPane pane;Tab tab;
         Harness(AgentSettings seed,HostTools tools,ExecutorService worker)throws Exception{
             this(seed,tools,worker,null);
         }
         Harness(AgentSettings seed,HostTools tools,ExecutorService worker,ProxySelector proxy)throws Exception{
+            this(seed,tools,worker,proxy,false);
+        }
+        Harness(AgentSettings seed,HostTools tools,ExecutorService worker,ProxySelector proxy,boolean openConfigWindow)throws Exception{
             expectConfigured=seed!=null;
             Supplier<AgentConfigurationService> factory=() -> {assertFalse(Platform.isFxApplicationThread());loads.incrementAndGet();service=new AgentConfigurationService(directory.resolve(UUID.randomUUID()+".properties"),PROTECTOR);if(seed!=null)try(var change=seed.keyMode()==KeyMode.NONE?SecretChange.keep():SecretChange.replace(KEY.toCharArray())){service.save(service.view().revision(),seed,change);}return service;};
             if(proxy!=null)session=new AgentModelSession(factory,tools,request->{throw new AssertionError("Native text must not open gateway");},null,null,proxy);
             else session=worker==null?new AgentModelSession(factory,tools):new AgentModelSession(factory,tools,worker);
-            tabs=FxUiTestSupport.call(ContentTabPane::new);agent=new AgentConversationTabs(tabs,session,configure::incrementAndGet);
+            configs=openConfigWindow?new AgentModelConfigurations(session,false,java.time.Duration.ofSeconds(2),task->{Platform.runLater(task);return true;},part->{}):null;
+            tabs=FxUiTestSupport.call(ContentTabPane::new);agent=new AgentConversationTabs(tabs,session,()->{
+                configure.incrementAndGet();if(configs!=null)configs.open(null,s->theme(s,"light"));
+            });
             scene=FxUiTestSupport.call(() -> {var s=new Scene(new StackPane(tabs.getNode()),900,850);theme(s,"light");return s;});
             open();
         }
@@ -81,12 +88,13 @@ class AgentConversationPaneTest {
         boolean seedReady(){return service!=null&&session.configurationView().map(v -> v.settings().isPresent()).orElse(false);}
         void fx(Runnable action)throws Exception{FxUiTestSupport.call(() -> {action.run();return null;});}
         <T> T node(String id,Class<T> type){scene.getRoot().applyCss();scene.getRoot().layout();return type.cast(scene.lookup("#"+id));}
+        <T> T config(String id,Class<T> type){return type.cast(configs.window().stage().getScene().lookup("#"+id));}
         Button button(String id){return node(id,Button.class);}Label label(String id){return node(id,Label.class);}TextArea draft(){return node("agent-chat-draft",TextArea.class);}
         void send(String text)throws Exception{fx(() -> draft().setText(text));eventually(() -> !button("agent-chat-send").isDisabled());fx(() -> button("agent-chat-send").fire());}
         void settled(int count)throws Exception{eventually(() -> session.conversationView().map(v -> v.attempts().size()==count&&v.attempts().getLast().run().settlement()==Settlement.COMPLETE).orElse(false));eventually(() -> !button("agent-chat-new").isDisabled());}
         void eventually(BooleanSupplier predicate)throws Exception{long end=System.nanoTime()+TimeUnit.SECONDS.toNanos(8);while(!FxUiTestSupport.call(predicate::getAsBoolean)){if(System.nanoTime()>end)fail("Scene condition timed out: "+session.conversationView().map(v->"current="+v.current()+",attempts="+v.attempts().stream().map(a->a.run().toString()+a.run().failure()).toList()).orElse("no conversation")+",sendDisabled="+FxUiTestSupport.call(()->button("agent-chat-send").isDisabled()));Thread.sleep(10);}}
         String visible(){scene.getRoot().applyCss();scene.getRoot().layout();StringBuilder out=new StringBuilder();walk(scene.getRoot(),out);return out.toString();}
-        public void close()throws Exception{release.countDown();session.closeAndAwait();fx(() -> {if(pane!=null)pane.finalizeOnFx();});assertTrue(session.closedAndSettled());}
+        public void close()throws Exception{release.countDown();if(configs==null)session.closeAndAwait();else configs.closeFromBackground();fx(() -> {if(pane!=null)pane.finalizeOnFx();});assertTrue(session.closedAndSettled());}
     }
     static void walk(javafx.scene.Node node,StringBuilder text){if(node instanceof Label l)text.append(l.getText()).append('\n');if(node instanceof TextArea t)text.append(t.getText()).append('\n');if(node instanceof javafx.scene.Parent p)for(var child:p.getChildrenUnmodifiable())walk(child,text);}
     static void theme(Scene scene,String theme){scene.getStylesheets().setAll(AgentConversationPaneTest.class.getResource("theme-base.css").toExternalForm(),AgentConversationPaneTest.class.getResource("theme-"+theme+".css").toExternalForm());}
@@ -104,6 +112,44 @@ class AgentConversationPaneTest {
         try(var h=new Harness(null)){
             h.fx(() -> {assertTrue(h.visible().contains("尚未授权数据库工具"));assertTrue(h.visible().contains("真实模型服务兼容性未验证"));h.draft().setText("first");h.draft().positionCaret(5);Event.fireEvent(h.draft(),new KeyEvent(KeyEvent.KEY_PRESSED,"","",KeyCode.ENTER,false,false,false,false));assertEquals("first\n",h.draft().getText());assertTrue(h.button("agent-chat-send").isDisabled());h.button("agent-chat-config").fire();});
             assertEquals(1,h.configure.get());assertTrue(h.session.conversationView().isEmpty());
+        }
+    }
+
+    @Test void createsOllamaFromEmptySettingsAndSendsOneNativeRequestFromDesktop()throws Exception {
+        try(var model=new Model((request,n)->new Reply(nativeAnswer("合成回复雪"),false));
+            var h=new Harness(null,new HostTools(Map.of(),Set.of()),null,null,true)){
+            h.fx(()->h.button("agent-chat-config").fire());
+            h.eventually(()->h.configs.window()!=null&&!h.config("agent-save",Button.class).isDisabled());
+            var saved=FxUiTestSupport.call(()->{
+                @SuppressWarnings("unchecked") var protocols=(ComboBox<Protocol>)h.config("agent-protocol",ComboBox.class);
+                protocols.setValue(Protocol.OLLAMA_TEXT);
+                assertEquals("http://127.0.0.1:11434/",h.config("agent-base-url",TextField.class).getText());
+                h.config("agent-display-name",TextField.class).setText("本地模型");
+                h.config("agent-base-url",TextField.class).setText(model.uri().resolve("/").toString());
+                h.config("agent-model-name",TextField.class).setText("synthetic:tag");
+                h.config("agent-save",Button.class).fire();
+                return h.configs.window().operation();
+            }).get(5,TimeUnit.SECONDS);
+            assertTrue(saved.succeeded());
+            assertEquals(Protocol.OLLAMA_TEXT,saved.view().settings().orElseThrow().model().protocol());
+            assertTrue(model.requests.isEmpty());
+            h.eventually(()->!h.config("agent-save",Button.class).isDisabled());
+            h.fx(()->h.config("agent-close",Button.class).fire());
+            h.eventually(()->!h.button("agent-chat-new").isDisabled());
+            h.fx(()->h.button("agent-chat-new").fire());
+            // Session publication precedes the FX pulse that completes OPEN and resets the draft.
+            h.eventually(()->h.session.conversationView().filter(v->v.protocol()==Protocol.OLLAMA_TEXT&&v.current()
+                    &&v.configurationRevision()==saved.view().revision()).isPresent()
+                    &&!h.draft().isDisabled()&&!h.button("agent-chat-new").isDisabled()
+                    &&h.label("agent-chat-status").getText().contains("就绪"));
+            assertTrue(model.requests.isEmpty());
+            h.send("仅发送当前文本");h.settled(1);
+            assertEquals(List.of(new Model.Wire("POST","/api/chat",false)),model.wire);
+            assertEquals(1,model.requests.size());
+            assertEquals(JSON.readTree("""
+                    {"model":"synthetic:tag","stream":false,"messages":[{"role":"user","content":"仅发送当前文本"}]}
+                    """),JSON.readTree(model.requests.getFirst()));
+            h.eventually(()->h.visible().contains("合成回复雪"));
         }
     }
 
