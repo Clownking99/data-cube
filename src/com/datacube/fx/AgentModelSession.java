@@ -296,8 +296,8 @@ final class AgentModelSession {
         return submitConversation(epoch->{
             if(scopeOperationPending())throw new RuntimeFailure(RuntimeFailure.Code.BUSY);
             var snapshot=service().snapshot();if(snapshot.revision()!=expectedRevision)throw new RuntimeFailure(RuntimeFailure.Code.CONFIG_CHANGED);
-            if(snapshot.settings().model().protocol()==AgentSettings.Protocol.OLLAMA_TEXT)throw new RuntimeFailure(RuntimeFailure.Code.CONTINUATION);
             checkAdmission(epoch);
+            if(snapshot.settings().model().protocol()==AgentSettings.Protocol.OLLAMA_TEXT)return openTextSession(snapshot,epoch);
             var activeScope=scope;
             if(activeScope!=null) {
                 if(!activeScope.valid())throw new RuntimeFailure(RuntimeFailure.Code.SCOPE_CHANGED);
@@ -321,6 +321,23 @@ final class AgentModelSession {
             catch(Throwable failure){authority.close();throw failure;}
             if(old!=null&&old!=authority)old.close();return openedConversation.view();
         });
+    }
+    private ConversationView openTextSession(AgentConfigurationService.RunSnapshot snapshot,long epoch){
+        if(runtime==null)runtime=newRuntime();
+        beforeConversationAdmission.run();
+        AgentRuntime.Conversation opened;ScopeAuthority oldAuthority;CatalogScope oldScope;Candidate oldCandidate;
+        synchronized(this){
+            checkAdmission(epoch);
+            if(scopeOperationPending())throw new RuntimeFailure(RuntimeFailure.Code.BUSY);
+            opened=runtime.openTextSession(snapshot,ConversationLimits.defaults());
+            oldAuthority=conversationAuthority;conversationAuthority=null;conversation=opened;
+            oldScope=scope;scope=null;publishedScope=null;appliedLimits=null;
+            oldCandidate=candidate;candidate=null;previewDraft=null;previewReview=null;
+        }
+        if(oldAuthority!=null)oldAuthority.close();
+        if(oldScope!=null)oldScope.close();
+        if(oldCandidate!=null)oldCandidate.grant().close();
+        return opened.view();
     }
     /** Memory-only draft/view operations; no configuration creation, snapshot or IO on the caller. */
     void draft(UUID conversationId,String text){synchronized(this){if(state!=State.ACTIVE)throw new RuntimeFailure(RuntimeFailure.Code.CLOSED);}var current=conversation;if(current==null||!current.view().conversationId().equals(conversationId))throw new RuntimeFailure(RuntimeFailure.Code.CONTINUATION);current.draft(text);}

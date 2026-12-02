@@ -80,6 +80,15 @@ public final class AgentRuntime implements AutoCloseable {
     public Conversation openConversation(RunSnapshot snapshot,Binding binding,ScopeAuthority authority,ConversationLimits limits){
         return openConversation(snapshot,binding,authority,limits,tools,List.of());
     }
+    /** A text session retains local attempts and evidence, with an independent direct request per send. */
+    public Conversation openTextSession(RunSnapshot snapshot,ConversationLimits limits){
+        if(snapshot==null||limits==null)throw new RuntimeFailure(ARGUMENTS);
+        if(snapshot.settings().model().protocol()!=Protocol.OLLAMA_TEXT)throw new RuntimeFailure(CONTINUATION);
+        var binding=new Binding("ollama-text",UUID.randomUUID().toString());
+        var authority=new ScopeAuthority(binding);
+        try{return publishConversation(snapshot,binding,authority,limits,new HostTools(Map.of(),Set.of()),List.of());}
+        catch(RuntimeException failure){authority.close();throw failure;}
+    }
     /** A scoped conversation seals one immutable Context list and one grant-bound tool instance. */
     public Conversation openConversation(RunSnapshot snapshot,Binding binding,ScopeAuthority authority,ConversationLimits limits,
                                          HostTools scopedTools,List<Context> contexts){
@@ -88,7 +97,10 @@ public final class AgentRuntime implements AutoCloseable {
         if(contexts.size()>64)throw new RuntimeFailure(REQUEST_LIMIT);
         var profile=snapshot.settings().profile();
         for(var context:contexts){if(context==null)throw new RuntimeFailure(ARGUMENTS);HostTools.source(context.source(),binding,profile);}
-        contexts=List.copyOf(contexts);
+        return publishConversation(snapshot,binding,authority,limits,scopedTools,List.copyOf(contexts));
+    }
+    private Conversation publishConversation(RunSnapshot snapshot,Binding binding,ScopeAuthority authority,ConversationLimits limits,
+                                              HostTools scopedTools,List<Context> contexts){
         if(!snapshot.belongsTo(configuration)||!snapshot.isCurrent())throw new RuntimeFailure(CONFIG_CHANGED);
         var conversation=new Conversation(snapshot,binding,authority,limits,scopedTools,contexts);Conversation old;
         synchronized(this){if(closed)throw new RuntimeFailure(CLOSED);if(active!=null)throw new RuntimeFailure(BUSY);if(!snapshot.isCurrent())throw new RuntimeFailure(CONFIG_CHANGED);old=currentConversation;currentConversation=conversation;}
@@ -102,8 +114,9 @@ public final class AgentRuntime implements AutoCloseable {
     public final class Conversation implements AutoCloseable {
         private final UUID id=UUID.randomUUID();private final RunSnapshot snapshot;private final Binding binding;private final ScopeAuthority authority;
         private final ScopeAuthority.Lease scopeLease;private final ConversationLimits limits;private final ArrayList<Attempt> attempts=new ArrayList<>();
-        private final HostTools scopedTools;private final List<Context> contexts;
+        private final HostTools scopedTools;private final List<Context> contexts;private final boolean textOnly;
         private History history;private Continuation token;private volatile boolean closed;private String draft="";private long draftVersion,contentBytes,evidenceBytes;private int evidenceRecords;
+        private long lastTextDraftVersion=-1;
         private final ArrayDeque<RoundEvent> pendingEvents=new ArrayDeque<>();private int pendingEventBytes;
         private final class Attempt {
             final UserInput user;final long submittedDraftVersion;RunHandle running;View saved;List<RequestEvidence> requests=List.of();boolean accepted;
@@ -112,7 +125,8 @@ public final class AgentRuntime implements AutoCloseable {
         }
         private Conversation(RunSnapshot snapshot,Binding binding,ScopeAuthority authority,ConversationLimits limits,HostTools scopedTools,List<Context> contexts){
             this.snapshot=snapshot;this.binding=binding;this.authority=authority;this.limits=limits;this.scopedTools=scopedTools;this.contexts=contexts;scopeLease=authority.lease(binding);
-            history=History.empty(snapshot.settings().model().protocol());token=new Continuation(this);
+            var protocol=snapshot.settings().model().protocol();textOnly=protocol==Protocol.OLLAMA_TEXT;
+            history=History.empty(protocol);if(!textOnly)token=new Continuation(this);
         }
         private boolean current(){return !closed&&!AgentRuntime.this.closed&&currentConversation==this&&snapshot.isCurrent()&&authority.isCurrent(scopeLease);}
         private void checkCurrent(){if(closed||AgentRuntime.this.closed)throw new RuntimeFailure(CLOSED);if(currentConversation!=this)throw new RuntimeFailure(CONTINUATION);if(!snapshot.isCurrent())throw new RuntimeFailure(CONFIG_CHANGED);if(!authority.isCurrent(scopeLease))throw new RuntimeFailure(SCOPE_CHANGED);}
@@ -131,17 +145,27 @@ public final class AgentRuntime implements AutoCloseable {
             }
             if((closed||AgentRuntime.this.closed)&&attempts.stream().noneMatch(x->x.running!=null))purge();
         }
-        private void purge(){attempts.clear();history=null;token=null;draft="";pendingEvents.clear();pendingEventBytes=0;}
-        public synchronized Continuation continuation(){refresh();checkCurrent();return token;}
+        private void purge(){if(textOnly)authority.close();attempts.clear();history=null;token=null;draft="";pendingEvents.clear();pendingEventBytes=0;}
+        public synchronized Continuation continuation(){refresh();checkCurrent();if(textOnly)throw new RuntimeFailure(CONTINUATION);return token;}
         public synchronized void draft(String text){checkCurrent();ConversationData.utf8(text,limits.draftBytes(),REQUEST_LIMIT);draft=text;draftVersion++;}
         public synchronized RunHandle sendDraft(long expectedDraftVersion,boolean stream){
             if(draftVersion!=expectedDraftVersion)throw new RuntimeFailure(ARGUMENTS);
             UserInput input;try{input=new UserInput(draft);}catch(ProtocolException invalid){throw new RuntimeFailure(ARGUMENTS);}
-            return send(input,stream);
+            if(textOnly&&lastTextDraftVersion==expectedDraftVersion)throw new RuntimeFailure(ARGUMENTS);
+            var handle=send(input,stream);
+            if(textOnly)lastTextDraftVersion=expectedDraftVersion;
+            return handle;
         }
-        public synchronized RunHandle send(UserInput user,boolean stream){refresh();return send(user,stream,token);}
+        public synchronized RunHandle send(UserInput user,boolean stream){
+            refresh();checkCurrent();
+            if(textOnly){if(stream)throw new RuntimeFailure(AUTHORIZATION);return sendAttempt(user,false);}
+            return send(user,stream,token);
+        }
         public synchronized RunHandle send(UserInput user,boolean stream,Continuation expected){
             refresh();checkCurrent();if(expected==null||expected.owner!=this||expected!=token)throw new RuntimeFailure(CONTINUATION);
+            return sendAttempt(user,stream);
+        }
+        private RunHandle sendAttempt(UserInput user,boolean stream){
             if(user==null)throw new RuntimeFailure(ARGUMENTS);int bytes=ConversationData.utf8(user.text(),limits.draftBytes(),REQUEST_LIMIT);
             if(attempts.size()>=limits.attempts()||bytes>limits.contentBytes()-contentBytes)throw new RuntimeFailure(CONVERSATION_LIMIT);
             var handle=startBound(new Input(user,contexts,binding,authority,stream),snapshot,history,this,scopedTools);
@@ -161,7 +185,7 @@ public final class AgentRuntime implements AutoCloseable {
             while(iterator.hasNext()&&result.size()<max){var event=iterator.next();if(runId==null||runId.equals(event.runId())){iterator.remove();pendingEventBytes-=ConversationData.utf8(event.event().data(),65536,EVENT_BACKPRESSURE);result.add(event);}}
             return List.copyOf(result);
         }
-        public synchronized ConversationView view(){refresh();return new ConversationView(id,snapshot.revision(),current(),closed||AgentRuntime.this.closed,draft,draftVersion,history==null?0:history.bytes(),contentBytes,evidenceBytes,List.copyOf(attempts).stream().map(Attempt::view).toList());}
+        public synchronized ConversationView view(){refresh();return new ConversationView(id,snapshot.revision(),snapshot.settings().model().protocol(),current(),closed||AgentRuntime.this.closed,draft,draftVersion,textOnly||history==null?0:history.bytes(),contentBytes,evidenceBytes,List.copyOf(attempts).stream().map(Attempt::view).toList());}
         public void requestCancel(){RunHandle handle;synchronized(this){handle=attempts.isEmpty()?null:attempts.getLast().running;}if(handle!=null)handle.requestCancel();}
         @Override public void close(){synchronized(this){closed=true;}requestCancel();synchronized(this){refresh();}}
         private synchronized void ownerClosed(){closed=true;refresh();}
@@ -324,7 +348,7 @@ public final class AgentRuntime implements AutoCloseable {
                     if(response.outcome()==Outcome.FAILED)throw new RuntimeFailure(PROTOCOL);
                     synchronized(this){currentEvidenceIndex=-1;}
                     if(response.outcome()!=Outcome.TOOL_CALLS){
-                        if(conversation!=null&&response.outcome()==Outcome.COMPLETED&&facts.stream().allMatch(f->f.state()==ToolState.SUCCESS&&f.output().orElseThrow().source().completeness()==Completeness.COMPLETE)){
+                        if(conversation!=null&&!conversation.textOnly&&response.outcome()==Outcome.COMPLETED&&facts.stream().allMatch(f->f.state()==ToolState.SUCCESS&&f.output().orElseThrow().source().completeness()==Completeness.COMPLETE)){
                             History candidate;try{candidate=ProtocolCodec.historyAfter(request,response,List.of());}catch(ProtocolException invalid){throw new RuntimeFailure(HISTORY_LIMIT);}
                             if(candidate.itemCount()>256)throw new RuntimeFailure(HISTORY_LIMIT);
                             synchronized(this){if(terminal!=null)throw new RuntimeFailure(CANCELLED);candidateHistory=candidate;}

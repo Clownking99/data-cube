@@ -90,13 +90,14 @@ class AgentModelScopeTest {
                     session.beginScope("catalog","s",LIMITS,consent).get(10,TimeUnit.SECONDS).error());
             assertEquals(AgentModelSession.ScopeFailure.AUTHORIZATION,
                     session.beginPreviewScope("catalog","s",LIMITS,consent).get(10,TimeUnit.SECONDS).error());
-            assertEquals(RuntimeFailure.Code.CONTINUATION,
-                    session.openConversation(service.view().revision()).get(10,TimeUnit.SECONDS).error());
+            var opened=session.openConversation(service.view().revision()).get(10,TimeUnit.SECONDS);
+            assertTrue(opened.succeeded());
+            assertEquals(Protocol.OLLAMA_TEXT,opened.value().protocol());
             assertEquals(0,fixture.opens.get());
             assertEquals(0,fixture.prepares.get());
             assertEquals(0,fixture.executes.get());
             assertTrue(session.scopeView().isEmpty());
-            assertTrue(session.conversationView().isEmpty());
+            assertEquals(0,session.conversationView().orElseThrow().acceptedHistoryBytes());
         } finally { session.closeAndAwait(); }
     }
 

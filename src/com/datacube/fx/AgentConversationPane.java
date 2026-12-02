@@ -1,6 +1,7 @@
 package com.datacube.fx;
 
 import com.datacube.agent.config.AgentConfigurationService;
+import com.datacube.agent.config.AgentSettings.Protocol;
 import com.datacube.agent.runtime.ConversationData.*;
 import com.datacube.agent.runtime.RuntimeData.*;
 import com.datacube.agent.runtime.RuntimeFailure;
@@ -139,11 +140,13 @@ final class AgentConversationPane {
         requireFx();if(send.isDisabled())return;
         try{
             session.draft(ownedId,draft.getText());view=session.conversationView().orElseThrow();draftVersion=view.draftVersion();
-            error.setText("");begin(Operation.SEND,session.sendConversation(ownedId,view.configurationRevision(),view.draftVersion(),streaming.isSelected()));
+            error.setText("");begin(Operation.SEND,session.sendConversation(ownedId,view.configurationRevision(),view.draftVersion(),!textOnly()&&streaming.isSelected()));
         }catch(RuntimeException invalid){error.setText("消息未提交，草稿已保留。请检查模型配置或新建对话。");}
     }
     private void newConversation(){
         requireFx();if(fresh.isDisabled())return;
+        configuration=session.configurationView().orElse(configuration);
+        if(!ready()){controls();return;}
         clearOnOpen=true;error.setText("");begin(Operation.OPEN,open(configuration.revision()));
     }
     private void pulse(){
@@ -222,19 +225,25 @@ final class AgentConversationPane {
         return scope==null?null:scope.id()+"|"+scope.valid()+"|"+scope.conversationId()+"|"+scope.objects().size()+"|"+scope.observedAt();
     }
     private boolean ready(){return configuration!=null&&configuration.settings().isPresent()&&configuration.keyAvailable();}
+    private boolean textOnly(){return configuration!=null&&configuration.settings().filter(s->s.model().protocol()==Protocol.OLLAMA_TEXT).isPresent();}
     private boolean unsettled(){return view!=null&&view.attempts().stream().anyMatch(a -> a.run().settlement()!=Settlement.COMPLETE);}
     private void controls(){
         boolean active=!closing&&!disposed&&session.state()==AgentModelSession.State.ACTIVE;
         boolean busy=operation!=null||unsettled();
-        boolean invalidScope=shownScope!=null&&!shownScope.valid();
-        streaming.setDisable(!active||busy);
+        boolean nativeText=textOnly();
+        boolean invalidScope=!nativeText&&shownScope!=null&&!shownScope.valid();
+        streaming.setDisable(!active||busy||nativeText);
+        streaming.setVisible(!nativeText);streaming.setManaged(!nativeText);
+        scopeOpen.setVisible(!nativeText);scopeOpen.setManaged(!nativeText);
+        scopeLabel.setVisible(!nativeText);scopeLabel.setManaged(!nativeText);
+        contextDetails.setVisible(!nativeText);contextDetails.setManaged(!nativeText);
         send.setDisable(!active||busy||invalidScope||!ready()||view==null||!view.current()||draft.getText().isBlank()||view.attempts().size()>=20);
         cancel.setDisable(!unsettled()||disposed);
         fresh.setDisable(!active||busy||invalidScope||!ready());settings.setDisable(!active||operation!=null);
-        scopeOpen.setDisable(!active);draft.setDisable(!active||(operation!=null&&operationKind==Operation.OPEN));
+        scopeOpen.setDisable(!active||nativeText);draft.setDisable(!active||(operation!=null&&operationKind==Operation.OPEN));
         if(view==null)status.setText(ready()?(operation==null?"请点击新对话开始。":"准备本地对话…"):"请先配置模型和密钥。不会自动连接服务。");
         else if(!view.current()&&!closing)status.setText("模型设置已变化。请新建对话；旧内容不会自动发送到新服务。");
-        else if(view.attempts().isEmpty())status.setText("就绪 · 仅发送本页输入和本会话已接受的历史");
+        else if(view.attempts().isEmpty())status.setText(nativeText?"就绪 · 每次仅发送当前输入":"就绪 · 仅发送本页输入和本会话已接受的历史");
         else status.setText(state(view.attempts().getLast().run()));
         if(invalidScope)status.setText("范围已失效，请重新授权。");
         if(session.state()==AgentModelSession.State.SUSPENDED)status.setText("应用正在关闭，停止接收新消息；正在观察本次收尾。");
@@ -289,10 +298,13 @@ final class AgentConversationPane {
             }
             for(var fact:run.facts())tools.computeIfAbsent(fact.callId(),id -> {var node=new ToolNodes();facts.getChildren().add(node.box);return node;}).update(fact,previewCurrent(run));
             boolean settled=run.settlement()==Settlement.COMPLETE;
-            history.setText(attempt.historyAccepted()?"已纳入后续对话历史。":settled?"本次未纳入后续历史。失败、取消、拒答、截断或等待补充的半轮不会续接。"+(run.state()==State.NEEDS_CLARIFICATION?"请以新请求补充说明；不会恢复本次工具执行。":""):"尚未纳入后续历史，等待完整结果与物理收尾。");
+            boolean nativeText=view.protocol()==Protocol.OLLAMA_TEXT;
+            history.setText(nativeText?"本次请求仅发送当前输入。":attempt.historyAccepted()?"已纳入后续对话历史。":settled?"本次未纳入后续历史。失败、取消、拒答、截断或等待补充的半轮不会续接。"+(run.state()==State.NEEDS_CLARIFICATION?"请以新请求补充说明；不会恢复本次工具执行。":""):"尚未纳入后续历史，等待完整结果与物理收尾。");
             String reported=run.usages().isEmpty()?"未知":String.join("；",run.usages().stream().map(u -> "输入 "+u.inputTokens().map(Object::toString).orElse("未知")+" / 输出 "+u.outputTokens().map(Object::toString).orElse("未知")+" / 总计 "+u.totalTokens().map(Object::toString).orElse("未知")).toList());
             usage.setText("服务商 token："+reported+"\n本地估算："+run.estimate().tokens()+" / "+run.budget().maxEstimatedTokens()+" tokens（本次运行累计请求/响应估算，非账单或模型输出上限）");
-            var b=run.budget();budget.setText("原设置 revision "+run.configurationRevision()+" · 模型轮 "+run.rounds()+"/"+b.maxModelTurns()+" · 工具调用 "+run.calls()+"/"+b.maxToolCalls()+"\n本次累计响应字节 "+run.responseBytes()+"/"+((long)b.maxResponseBytes()*b.maxModelTurns())+"（每轮上限 "+b.maxResponseBytes()+"）\n本会话当前已接受历史字节 "+view.acceptedHistoryBytes()+"/"+b.maxHistoryBytes());
+            var b=run.budget();
+            if(nativeText)budget.setText("原设置 revision "+run.configurationRevision()+" · 本次响应字节 "+run.responseBytes()+"/"+b.maxResponseBytes());
+            else budget.setText("原设置 revision "+run.configurationRevision()+" · 模型轮 "+run.rounds()+"/"+b.maxModelTurns()+" · 工具调用 "+run.calls()+"/"+b.maxToolCalls()+"\n本次累计响应字节 "+run.responseBytes()+"/"+((long)b.maxResponseBytes()*b.maxModelTurns())+"（每轮上限 "+b.maxResponseBytes()+"）\n本会话当前已接受历史字节 "+view.acceptedHistoryBytes()+"/"+b.maxHistoryBytes());
         }
     }
     private static final class RoundNodes {

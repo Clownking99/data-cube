@@ -49,7 +49,7 @@ public final class ConversationData {
         public AttemptView { requests=List.copyOf(requests); }
         @Override public String toString(){return "AgentAttemptView["+run.state()+"]";}
     }
-    public record ConversationView(UUID conversationId,long configurationRevision,boolean current,boolean closed,String draft,long draftVersion,
+    public record ConversationView(UUID conversationId,long configurationRevision,Protocol protocol,boolean current,boolean closed,String draft,long draftVersion,
                                    int acceptedHistoryBytes,long contentBytes,long evidenceBytes,List<AttemptView> attempts) {
         public ConversationView { attempts=List.copyOf(attempts); }
         @Override public String toString(){return "AgentConversationView[attempts="+attempts.size()+",closed="+closed+"]";}
