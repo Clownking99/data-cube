@@ -63,6 +63,14 @@ public final class ProtocolCodec {
         StrictJson.read(body,limits.requestBytes());
         return new EncodedRequest(endpoint(request.baseUri(),request.protocol()),body);
     }
+    public static EncodedRequest encodeClaude(Request request,int maxOutputTokens) {
+        if (request.protocol()!=Protocol.CLAUDE_MESSAGES_TEXT || request.stream() || request.isContinuation()
+                || !request.context().isEmpty() || !request.tools().isEmpty() || request.history().itemCount()!=0)
+            throw new ProtocolException(UNSUPPORTED);
+        if (request.history().bytes>request.limits().historyBytes()) throw new ProtocolException(LIMIT);
+        URI endpoint=endpoint(request.baseUri(),request.protocol());
+        return new EncodedRequest(endpoint,ClaudeMessagesTextProtocol.encode(request.model(),maxOutputTokens,request.input(),request.limits()));
+    }
     private static ObjectNode requestBody(Request request) {
         var body = StrictJson.MAPPER.createObjectNode().put("model",request.model()).put("store",false).put("stream",request.stream());
         var input = body.putArray(request.protocol().inputField());
@@ -134,13 +142,13 @@ public final class ProtocolCodec {
         private boolean ended, failed; private int eventCount;
         private Decoder(Protocol protocol, boolean stream, Limits limits) {
             if (protocol == null || limits == null) throw new ProtocolException(STATE); this.limits = limits; this.protocol = protocol;
-            if (protocol == Protocol.OLLAMA_TEXT && stream) throw new ProtocolException(UNSUPPORTED);
+            if ((protocol == Protocol.OLLAMA_TEXT || protocol == Protocol.CLAUDE_MESSAGES_TEXT) && stream)
+                throw new ProtocolException(UNSUPPORTED);
             java.util.function.Consumer<Event> emit = event -> { if (++eventCount > limits.events()) throw new ProtocolException(LIMIT); events.add(event); };
             adapter = switch (protocol) {
                 case RESPONSES -> new ResponsesProtocol(limits,emit);
                 case CHAT_COMPLETIONS -> new ChatProtocol(limits,emit);
-                case OLLAMA_TEXT -> null;
-                case CLAUDE_MESSAGES_TEXT -> throw new ProtocolException(UNSUPPORTED);
+                case OLLAMA_TEXT, CLAUDE_MESSAGES_TEXT -> null;
             };
             sse = stream ? new SseDecoder(limits.lineBytes(),limits.eventBytes(),limits.responseBytes(),(event,data) -> {
                 if (data.equals("[DONE]")) { if (!event.isEmpty() && !event.equals("message")) throw new ProtocolException(UNSUPPORTED); adapter.doneMarker(); }
@@ -164,11 +172,22 @@ public final class ProtocolCodec {
             try {
                 if (sse != null) { sse.finish(); return adapter.finish(); }
                 var value = StrictJson.read(json.toByteArray(),limits.responseBytes());
-                if (protocol != Protocol.OLLAMA_TEXT) return adapter.full(value);
-                var response = OllamaTextProtocol.decode(value);
-                return new Response(protocol,"",response.modelText(),"",response.outcome(),List.of(),JsonFields.usage(protocol,null),List.of());
+                return switch (protocol) {
+                    case RESPONSES, CHAT_COMPLETIONS -> adapter.full(value);
+                    case OLLAMA_TEXT -> {
+                        var response=OllamaTextProtocol.decode(value);
+                        yield textResponse(response.modelText(),response.outcome());
+                    }
+                    case CLAUDE_MESSAGES_TEXT -> {
+                        var response=ClaudeMessagesTextProtocol.decode(value);
+                        yield textResponse(response.modelText(),response.outcome());
+                    }
+                };
             }
             catch (RuntimeException failure) { failed = true; if (failure instanceof ProtocolException safe) throw safe; throw new ProtocolException(INCONSISTENT); }
+        }
+        private Response textResponse(String text,Outcome outcome) {
+            return new Response(protocol,"",text,"",outcome,List.of(),JsonFields.usage(protocol,null),List.of());
         }
         @Override public String toString() { return "AgentDecoder[bounded]"; }
     }

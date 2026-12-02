@@ -1,5 +1,7 @@
 package com.datacube.agent.protocol;
 
+import tools.jackson.databind.JsonNode;
+
 import static com.datacube.agent.protocol.ProtocolData.*;
 import static com.datacube.agent.protocol.ProtocolException.Code.*;
 
@@ -24,7 +26,11 @@ public final class ClaudeMessagesTextProtocol {
     /** Folds text blocks in wire order. Server identity and usage metadata are informational here. */
     public static TextResponse decode(byte[] bytes, Limits limits) {
         if (limits == null) throw new ProtocolException(STATE);
-        var body = JsonFields.object(StrictJson.read(bytes, limits.responseBytes()));
+        return decode(StrictJson.read(bytes, limits.responseBytes()));
+    }
+
+    static TextResponse decode(JsonNode value) {
+        var body = JsonFields.object(value);
         if (!JsonFields.string(body, "type").equals("message") || !JsonFields.string(body, "role").equals("assistant")
                 || body.has("error")) throw new ProtocolException(UNSUPPORTED);
 
@@ -32,8 +38,8 @@ public final class ClaudeMessagesTextProtocol {
         if (!stopReason.equals("end_turn") && !stopReason.equals("max_tokens")) throw new ProtocolException(UNSUPPORTED);
 
         var text = new StringBuilder();
-        for (var value : JsonFields.array(body.get("content"))) {
-            var block = JsonFields.object(value);
+        for (var contentBlock : JsonFields.array(body.get("content"))) {
+            var block = JsonFields.object(contentBlock);
             if (!JsonFields.string(block, "type").equals("text")) throw new ProtocolException(UNSUPPORTED);
             for (String field : block.propertyNames()) {
                 if (!field.equals("type") && !field.equals("text") && !field.equals("citations"))

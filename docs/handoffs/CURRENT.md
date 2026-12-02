@@ -2,6 +2,16 @@
 
 更新：2026-12-03（Asia/Shanghai）。此页是后续会话的首个入口；历史交接中的“当前/最新”均按各自日期理解。
 
+## 2026-12-03 A4 Claude 宿主单轮发送
+
+`AgentRuntime.start` 现可根据有效配置快照向本机数字回环地址发送一次 Claude 纯文本请求。目的端口、模型名、Bearer 凭据和 `max_tokens` 均来自该快照；宿主记录的请求体与服务端实收字节一致。完整回复进入完成态，达到输出上限时保留已返回的文本并标记未完成。桌面对话、续接和数据库范围入口仍由后续阶段验收。
+
+定向复验 685 项通过，零跳过。9 个 Claude 宿主用例覆盖完整及截断回复、端点及报文不符、显式代理、配置变更和取消。关卡测试在发送前变更配置或取消，两种情况下服务端都收到零次请求；在传输途中取消时，宿主的任务、客户端和执行器均已结束。[宿主用例](../../test/com/datacube/agent/runtime/ClaudeRuntimeAdmissionTest.java) · [上轮 f307c4f6 的 Verify](https://github.com/Clownking99/data-cube/actions/runs/46980226110)
+
+首轮编译发现解码方法的参数与循环变量重名，修正后重新冻结输入。隔离 clean 构建通过 6284 项主测试，3 项外部服务用例跳过，buildSrc 8 项全部通过。Windows 镜像通过宿主入口向独立回环服务发送两条不同文本，实收输出上限均为 47，报文分别与各自的请求证据完全一致。[首轮编译日志、最终 XML 汇总及镜像探针](../agent/evidence/a4-claude-host-send-2026-12-03.zip)
+
+下一项接入宿主的 Claude 文本会话。验证同一会话中每次显式发送仅携带当次输入；上次截断、取消或完成后，本次报文和本地记录仍可逐次对账。真实模型服务另验。
+
 ## 2026-12-03 Windows CI 配置窗口关闭用例修复
 
 Claude 配置提交 `94645202` 的首轮 Verify 中，仅 Windows 的 `successActuallyClosesConfigurationThenScopeWindowOnFx` 报 `FX_TIMEOUT`。该用例等到后台读取返回就开始关闭，而配置控件在另行排队的 JavaFX 回调中刷新。首轮日志只记录了超时。修复后的成功用例等待保存按钮在 FX 线程启用，再通过真实后台入口关闭两个窗口。该用例的成功等待上限为 5 秒，仍核对两个窗口的隐藏顺序、物理释放以及仅提交一次清理。生产代码与专门的堵塞超时测试沿用原有时限。[首轮 Verify 与 Windows 失败作业](https://github.com/Clownking99/data-cube/actions/runs/46974818350/job/143799217676)

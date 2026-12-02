@@ -10,6 +10,7 @@ import com.datacube.config.AppProxySelector;
 import java.time.Duration;
 import java.util.*;
 import java.util.concurrent.*;
+import java.util.function.Supplier;
 import static com.datacube.agent.runtime.RuntimeData.*;
 import static com.datacube.agent.runtime.ConversationData.*;
 import static com.datacube.agent.runtime.RuntimeFailure.Code.*;
@@ -52,13 +53,12 @@ public final class AgentRuntime implements AutoCloseable {
         if(input==null)throw new RuntimeFailure(ARGUMENTS);RunSnapshot snapshot;
         synchronized(this){if(closed)throw new RuntimeFailure(CLOSED);if(active!=null)throw new RuntimeFailure(BUSY);}
         try{snapshot=configuration.snapshot();}catch(RuntimeException invalid){throw new RuntimeFailure(CONFIG_CHANGED);}
-        if(snapshot.settings().model().protocol()==Protocol.CLAUDE_MESSAGES_TEXT)throw new RuntimeFailure(AUTHORIZATION);
-        if(snapshot.settings().model().protocol()==Protocol.OLLAMA_TEXT && (input.stream() || !input.context().isEmpty() || proxy!=null))
+        if(nativeText(snapshot.settings().model().protocol()) && (input.stream() || !input.context().isEmpty() || proxy!=null))
             throw new RuntimeFailure(AUTHORIZATION);
         return startBound(input,snapshot,History.empty(snapshot.settings().model().protocol()),null,tools);
     }
     private RunHandle startBound(Input input,RunSnapshot snapshot,History history,Conversation conversation,HostTools runTools){
-        var runProxy=snapshot.settings().model().protocol()==Protocol.OLLAMA_TEXT?null:AppProxySelector.forModelRun(proxy);
+        var runProxy=nativeText(snapshot.settings().model().protocol())?null:AppProxySelector.forModelRun(proxy);
         Run run=new Run(snapshot,input,history,conversation,runTools,runProxy);
         synchronized(this){if(closed)throw new RuntimeFailure(CLOSED);if(active!=null)throw new RuntimeFailure(BUSY);active=run;}
         if(conversation!=null&&currentConversation!=conversation){synchronized(this){if(active==run)active=null;}throw new RuntimeFailure(CONTINUATION);}
@@ -68,6 +68,9 @@ public final class AgentRuntime implements AutoCloseable {
             worker.execute(run::executeOwned);
         }catch(RuntimeException failed){run.stop(CONFIG_CHANGED,true);run.taskEnded=true;run.observe();}
         return new RunHandle(run);
+    }
+    private static boolean nativeText(Protocol protocol) {
+        return protocol==Protocol.OLLAMA_TEXT||protocol==Protocol.CLAUDE_MESSAGES_TEXT;
     }
     public Conversation openConversation(Binding binding,ScopeAuthority authority){return openConversation(binding,authority,ConversationLimits.defaults(),-1);}
     public Conversation openConversation(Binding binding,ScopeAuthority authority,ConversationLimits limits,long expectedRevision){
@@ -292,6 +295,16 @@ public final class AgentRuntime implements AutoCloseable {
         JdkModelTransport.Control control(int index,int round){return new JdkModelTransport.Control(){
             public void check(){Run.this.check();}public void received(int bytes){Run.this.received(bytes);}public void events(List<Event> incoming){Run.this.events(incoming,round);}
             public void transportAttempted(){advance(EvidenceStage.TRANSPORT_ATTEMPTED);if(conversation!=null)conversation.submitted(id);}public void responseObserved(){advance(EvidenceStage.RESPONSE_OBSERVED);}
+            public <T> T submit(Supplier<T> send){
+                if(snapshot.settings().model().protocol()!=Protocol.CLAUDE_MESSAGES_TEXT)return send.get();
+                // Save publishes under the configuration monitor and invokes invalidation listeners after releasing it.
+                // Hold both monitors through async submission only, ordering it before or after a save/cancel.
+                synchronized(configuration){synchronized(Run.this){
+                    if(terminal!=null)throw new RuntimeFailure(failure==null?CANCELLED:failure);
+                    if(AgentRuntime.this.closed)throw new RuntimeFailure(CLOSED);
+                    return send.get();
+                }}
+            }
             private void advance(EvidenceStage stage){synchronized(Run.this){requests.set(index,requests.get(index).advance(stage));}}
         };}
         Limits limits(){return new Limits(budget.maxRequestBytes(),budget.maxResponseBytes(),budget.maxHistoryBytes(),64,Math.min(262144,budget.maxResponseBytes()),budget.maxResponseBytes(),4096);}
@@ -334,12 +347,14 @@ public final class AgentRuntime implements AutoCloseable {
                 check();registration=configuration.onInvalidated(event->{if(!snapshot.isCurrent())stop(CONFIG_CHANGED,true);});check();
                 check();for(var context:input.context())HostTools.source(context.source(),input.binding(),profile);
                 var settings=snapshot.settings().model();
-                List<ToolDefinition> definitions=settings.protocol()==Protocol.OLLAMA_TEXT?List.of():hostTools.definitions(profile,input.binding());
+                boolean claude=settings.protocol()==Protocol.CLAUDE_MESSAGES_TEXT;
+                List<ToolDefinition> definitions=nativeText(settings.protocol())?List.of():hostTools.definitions(profile,input.binding());
                 Request request=new Request(settings.protocol(),settings.baseUri(),settings.modelName(),input.user(),input.context(),definitions,initialHistory,input.stream(),limits());
                 while(true){
                     synchronized(this){currentEvidenceIndex=-1;}
                     outbound();EncodedRequest encoded;int evidenceIndex;
-                    try{encoded=ProtocolCodec.encode(request);}catch(ProtocolException invalid){var code=invalid.code()==ProtocolException.Code.LIMIT?REQUEST_LIMIT:ARGUMENTS;notPrepared(code);throw new RuntimeFailure(code);}
+                    try{encoded=claude?ProtocolCodec.encodeClaude(request,settings.maxOutputTokens()):ProtocolCodec.encode(request);}
+                    catch(ProtocolException invalid){var code=invalid.code()==ProtocolException.Code.LIMIT?REQUEST_LIMIT:ARGUMENTS;notPrepared(code);throw new RuntimeFailure(code);}
                     try{evidenceIndex=prepared(request,encoded);}catch(RuntimeFailure limited){notPrepared(limited.code());throw limited;}
                     synchronized(this){if(terminal!=null)throw new RuntimeFailure(failure==null?CANCELLED:failure);if(rounds>=budget.maxModelTurns())throw new RuntimeFailure(ROUND_LIMIT);rounds++;requestTokens=Math.addExact(requestTokens,encoded.estimate().tokens());updateEstimate();state=State.REQUESTING;
                         requestDeadline=Math.min(deadline,System.nanoTime()+TimeUnit.MILLISECONDS.toNanos(settings.timeoutMs()));}
@@ -347,7 +362,7 @@ public final class AgentRuntime implements AutoCloseable {
                     Response response=transport.request(snapshot,request,encoded,requestDeadline,control(evidenceIndex,rounds));
                     check();synchronized(this){if(terminal!=null)throw new RuntimeFailure(failure==null?CANCELLED:failure);requestDeadline=0;model=response;models.add(new ModelRound(rounds,response));usages.add(response.usage());}
                     if(response.outcome()==Outcome.INCOMPLETE||response.outcome()==Outcome.FILTERED)throw new RuntimeFailure(INCOMPLETE);
-                    if(response.outcome()==Outcome.FAILED)throw new RuntimeFailure(PROTOCOL);
+                    if(response.outcome()==Outcome.FAILED||claude&&response.outcome()!=Outcome.COMPLETED)throw new RuntimeFailure(PROTOCOL);
                     synchronized(this){currentEvidenceIndex=-1;}
                     if(response.outcome()!=Outcome.TOOL_CALLS){
                         if(conversation!=null&&!conversation.textOnly&&response.outcome()==Outcome.COMPLETED&&facts.stream().allMatch(f->f.state()==ToolState.SUCCESS&&f.output().orElseThrow().source().completeness()==Completeness.COMPLETE)){
