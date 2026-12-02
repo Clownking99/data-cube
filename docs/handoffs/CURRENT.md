@@ -2,6 +2,16 @@
 
 更新：2026-12-03（Asia/Shanghai）。此页是后续会话的首个入口；历史交接中的“当前/最新”均按各自日期理解。
 
+## 2026-12-03 A4 Claude Messages 单轮纯文本离线协议
+
+编码器写入调用方给定的模型名、正整数 `max_tokens`、一条用户消息和 `stream: false`。这里的 `max_tokens` 只控制单次输出。解码器按顺序拼接文本块，保留空白和 Unicode 字符。收到 `end_turn` 且有可读文本时判定完成，`max_tokens` 结束时保留片段并标为未完成。空白回答也标为未完成。本片拒绝工具、思考、带非空引用的内容以及其他结束原因。[官方请求与响应格式](https://platform.claude.com/docs/en/api/messages/create) · [结束原因说明](https://platform.claude.com/docs/en/build-with-claude/handling-stop-reasons)
+
+离线协议回归 143 项通过，其中 Claude 合成用例 37 项，零跳过。用例覆盖多文本块、请求及响应 UTF-8 字节边界、畸形 JSON、重复字段、尾随文档和不支持的内容形态。上一片隔离资源修复 `9f20e1cf` 的四项主线检查已通过。[Claude 协议用例](../../test/com/datacube/agent/protocol/ClaudeMessagesTextProtocolTest.java) · [上一片 Verify](https://github.com/Clownking99/data-cube/actions/runs/46949894392)
+
+前两次 clean 全量各有一个既有的最近 SQL 文件用例失败。在工作树内的临时目录做单独诊断时，16 次原子替换返回 `AccessDeniedException`，磁盘和内存均保留了旧索引，未确定占用者。同一诊断在独占系统临时目录正常写入 6000 次，全部成功。使用该目录复验相同源码后，全量 6234 项通过、3 项真实服务用例跳过，buildSrc 8 项通过。Windows 镜像内的 Java 加载了打包的 Claude 编解码器，写出的请求经独立解析核对，完整和截断两组输入均得到预期结果。[三轮日志、失败 XML、文件系统诊断与镜像探针](../agent/evidence/a4-claude-messages-text-2026-12-03.zip)
+
+下一项用数字回环 HTTP 服务验证 `POST /v1/messages`，检查版本和认证头、显式输出上限、响应字节限制及取消后的收尾，再评估宿主和桌面配置接入。真实 Claude 服务兼容性另验。
+
 ## 2026-12-03 A4 隔离构建可在 clean 后重新生成品牌和版本资源
 
 品牌 PNG、版本文件和打包 ICO 的生成任务现在用同一条路径声明和写入各自的输出。常规构建继续使用 `packaging/DataCube.ico`，隔离构建使用自己的 `main/packaging/DataCube.ico`。隔离脚本复用项目生成任务，移除了原先重复定义的三个生成动作。
