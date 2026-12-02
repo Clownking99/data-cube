@@ -2,6 +2,16 @@
 
 更新：2026-12-03（Asia/Shanghai）。此页是后续会话的首个入口；历史交接中的“当前/最新”均按各自日期理解。
 
+## 2026-12-03 A4 Claude 配置与凭据绑定
+
+Claude 配置要求显式提供正整数 `model.maxOutputTokens`，与既有累计估算预算独立。目的地址限定为 `http://127.0.0.1[:port]/`，协议端点为 `/v1/messages`。配置要求 Bearer 认证，工具、元数据和预览均关闭。旧三协议沿用原有构造器和文件格式。
+
+更换协议到 Claude 或从 Claude 切出、更换模型连接 ID 或目标地址时，必须替换密钥。只改输出上限可保留密钥，旧运行快照随之失效。配置窗口以只读方式展示已存的 Claude 配置。通用运行、桌面对话及数据库范围入口均在本轮拒绝发起调用。独立复跑配置、协议、宿主与桌面定向测试，677 项通过，零跳过。[配置与绑定用例](../../test/com/datacube/agent/config/ClaudeConfigurationTest.java) · [上轮 c2e02d38 的 Verify](https://github.com/Clownking99/data-cube/actions/runs/46968259433)
+
+独立 clean 构建生成 Windows 镜像，主测试通过 6276 项，跳过 Redis 1 项和 SchemaDiff 2 项，buildSrc 8 项通过。用上轮镜像生成 Responses、Chat Completions、Ollama 三份合成配置，再用本轮镜像读取，原设置及两个持久凭据均可用。镜像探针另行核对了更换协议和目的地址时拒绝原密钥、仅改输出上限时原密钥仍可用。[验收日志、镜像探针和测试汇总](../agent/evidence/a4-claude-config-2026-12-03.zip)
+
+下一项将已验证的配置快照接入宿主单轮发送。在独立回环服务核对目标地址、合成凭据、输出上限、发送前配置变更及取消后的资源回收。真实 Claude 服务和桌面发送另行验收。
+
 ## 2026-12-03 A4 Claude Messages 单轮 HTTP 回环传输
 
 数字回环服务收到一次 `POST /v1/messages`，版本头为 `anthropic-version: 2026-10-21`，认证头使用合成 Bearer 凭据。请求体含显式输出上限和单条用户消息。测试入口只接受本机端口，不读取已存密钥。声明长度超限时，在接收正文前拒绝；无长度的分块回复超过上限一字节时也拒绝。跨 UTF-8 字符拆包能还原原文，截断回复保留文本并标记未完成。[官方 Messages 请求格式](https://platform.claude.com/docs/en/api/messages/create)

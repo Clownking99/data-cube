@@ -49,7 +49,8 @@ final class JdkModelTransport {
     Response request(RunSnapshot snapshot,Request request,EncodedRequest encoded,long deadline,Control control) {
         if(snapshot==null)throw new RuntimeFailure(AUTHORIZATION);
         var settings=snapshot.settings().model();
-        if(settings.protocol()!=request.protocol())throw new RuntimeFailure(AUTHORIZATION);
+        if(settings.protocol()!=request.protocol() || request.protocol()==Protocol.CLAUDE_MESSAGES_TEXT)
+            throw new RuntimeFailure(AUTHORIZATION);
         if(request.protocol()==Protocol.OLLAMA_TEXT && (settings.authentication()!=Authentication.NONE || !directOllama(encoded.endpoint())
                 || !ProtocolCodec.endpoint(settings.baseUri(),settings.protocol()).equals(encoded.endpoint())))throw new RuntimeFailure(AUTHORIZATION);
         boolean stream=request.stream();int limit=request.limits().responseBytes();

@@ -33,7 +33,7 @@ final class AgentModelConfigurationWindow {
     private final AgentModelSession session;
     private final Stage stage=new Stage();
     private final TextField display=text("agent-display-name"), base=text("agent-base-url"), model=text("agent-model-name"), timeout=text("agent-timeout");
-    private final ComboBox<Protocol> protocol=combo("agent-protocol",Protocol.values());
+    private final ComboBox<Protocol> protocol=combo("agent-protocol",Protocol.RESPONSES,Protocol.CHAT_COMPLETIONS,Protocol.OLLAMA_TEXT);
     private final ComboBox<Authentication> auth=combo("agent-auth",Authentication.values());
     private final ComboBox<KeyMode> mode=combo("agent-key-mode",KeyMode.SESSION);
     private final ComboBox<Intent> intent=combo("agent-key-intent",Intent.values());
@@ -170,7 +170,8 @@ final class AgentModelConfigurationWindow {
     private AgentProfile textProfile() { return new AgentProfile(profile.id(),Set.of(),false,false,profile.budget()); }
 
     private void save() {
-        if (busy || disposed || view==null || session.state()!=AgentModelSession.State.ACTIVE) return;
+        if (busy || disposed || view==null || claudeReadOnly() || protocol.getValue()==Protocol.CLAUDE_MESSAGES_TEXT
+                || session.state()!=AgentModelSession.State.ACTIVE) return;
         SecretChange change=null;
         try {
             boolean nativeText=nativeTextSelected();
@@ -202,8 +203,9 @@ final class AgentModelConfigurationWindow {
     private void refresh() {
         boolean paused=session.state()!=AgentModelSession.State.ACTIVE;
         boolean nativeText=nativeTextSelected();
-        fields.setDisable(busy || paused || view==null);
-        save.setDisable(busy || paused || view==null); reload.setDisable(busy || paused);
+        boolean readOnly=claudeReadOnly();
+        fields.setDisable(busy || paused || view==null || readOnly);
+        save.setDisable(busy || paused || view==null || readOnly); reload.setDisable(busy || paused);
         boolean clear=nativeText || auth.getValue()==Authentication.NONE || intent.getValue()==Intent.CLEAR;
         auth.setDisable(nativeText); profileControls.node().setDisable(nativeText);
         mode.setDisable(clear); intent.setDisable(nativeText || auth.getValue()==Authentication.NONE);
@@ -213,10 +215,15 @@ final class AgentModelConfigurationWindow {
         if (closeRequested && busy) state.setText("正在等待保存或加载的实际结果，完成后关闭…");
         else if (busy) state.setText("正在后台处理…");
         else if (paused) state.setText("应用正在退出，配置操作已暂停。");
-        else if (state.getText().startsWith("正在") || state.getText().startsWith("应用")) state.setText("");
+        else if (readOnly) state.setText("Claude 配置在此窗口只读。");
+        else if (state.getText().startsWith("正在") || state.getText().startsWith("应用") || state.getText().startsWith("Claude")) state.setText("");
     }
 
     private boolean nativeTextSelected() { return protocol.getValue()==Protocol.OLLAMA_TEXT; }
+
+    private boolean claudeReadOnly() {
+        return view!=null&&view.settings().filter(settings->settings.model().protocol()==Protocol.CLAUDE_MESSAGES_TEXT).isPresent();
+    }
 
     private void requestClose() { if (busy) { closeRequested=true; refresh(); } else dispose(); }
     void closeAfterApplicationSettlement() { dispose(); }

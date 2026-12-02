@@ -224,7 +224,8 @@ final class AgentConversationPane {
     private static String scopeKey(AgentModelSession.ScopeView scope){
         return scope==null?null:scope.id()+"|"+scope.valid()+"|"+scope.conversationId()+"|"+scope.objects().size()+"|"+scope.observedAt();
     }
-    private boolean ready(){return configuration!=null&&configuration.settings().isPresent()&&configuration.keyAvailable();}
+    private boolean ready(){return configuration!=null&&configuration.settings().isPresent()&&configuration.keyAvailable()&&!claudeUnavailable();}
+    private boolean claudeUnavailable(){return configuration!=null&&configuration.settings().filter(s->s.model().protocol()==Protocol.CLAUDE_MESSAGES_TEXT).isPresent();}
     private boolean textOnly(){return configuration!=null&&configuration.settings().filter(s->s.model().protocol()==Protocol.OLLAMA_TEXT).isPresent();}
     private boolean unsettled(){return view!=null&&view.attempts().stream().anyMatch(a -> a.run().settlement()!=Settlement.COMPLETE);}
     private void controls(){
@@ -240,12 +241,13 @@ final class AgentConversationPane {
         send.setDisable(!active||busy||invalidScope||!ready()||view==null||!view.current()||draft.getText().isBlank()||view.attempts().size()>=20);
         cancel.setDisable(!unsettled()||disposed);
         fresh.setDisable(!active||busy||invalidScope||!ready());settings.setDisable(!active||operation!=null);
-        scopeOpen.setDisable(!active||nativeText);draft.setDisable(!active||(operation!=null&&operationKind==Operation.OPEN));
+        scopeOpen.setDisable(!active||nativeText||claudeUnavailable());draft.setDisable(!active||(operation!=null&&operationKind==Operation.OPEN));
         if(view==null)status.setText(ready()?(operation==null?"请点击新对话开始。":"准备本地对话…"):"请先配置模型和密钥。不会自动连接服务。");
         else if(!view.current()&&!closing)status.setText("模型设置已变化。请新建对话；旧内容不会自动发送到新服务。");
         else if(view.attempts().isEmpty())status.setText(nativeText?"就绪 · 每次仅发送当前输入":"就绪 · 仅发送本页输入和本会话已接受的历史");
         else status.setText(state(view.attempts().getLast().run(),view.protocol()));
         if(invalidScope)status.setText("范围已失效，请重新授权。");
+        if(claudeUnavailable())status.setText("当前版本尚未开放 Claude 对话。");
         if(session.state()==AgentModelSession.State.SUSPENDED)status.setText("应用正在关闭，停止接收新消息；正在观察本次收尾。");
         if(closing)status.setText(unsettled()?"正在关闭本页，等待运行物理收尾…":"正在清理本页…");
     }

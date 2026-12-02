@@ -15,6 +15,14 @@ import static com.datacube.agent.config.AgentConfigurationException.Code.*;
 final class SecretEnvelope {
     static final int MAX_PROTECTED_BYTES = 32_768;
     private static final String PURPOSE = "datacube-agent-model-key/v1";
+    private static final String CLAUDE_PURPOSE = "datacube-agent-claude-messages-text-key/v1";
+
+    static String purpose(AgentSettings settings) {
+        return switch(settings.model().protocol()) {
+            case RESPONSES, CHAT_COMPLETIONS, OLLAMA_TEXT -> PURPOSE;
+            case CLAUDE_MESSAGES_TEXT -> CLAUDE_PURPOSE;
+        };
+    }
 
     static void validateKey(char[] key) {
         if (key == null || key.length == 0 || key.length > 4_096) throw new AgentConfigurationException(INVALID_CONFIGURATION);
@@ -34,7 +42,7 @@ final class SecretEnvelope {
             utf8 = StandardCharsets.UTF_8.newEncoder().encode(CharBuffer.wrap(key));
             var bytes = new ByteArrayOutputStream();
             var out = new DataOutputStream(bytes);
-            out.writeUTF(PURPOSE); out.writeUTF(settings.model().id());
+            out.writeUTF(purpose(settings)); out.writeUTF(settings.model().id());
             out.writeUTF(settings.model().baseUri().toASCIIString());
             out.writeInt(utf8.remaining()); out.write(utf8.array(), utf8.position(), utf8.remaining());
             out.flush(); return bytes.toByteArray();
@@ -51,7 +59,7 @@ final class SecretEnvelope {
         try {
             if (plain == null || plain.length > MAX_PROTECTED_BYTES) throw new AgentConfigurationException(PROTECTION_FAILED);
             var in = new DataInputStream(new ByteArrayInputStream(plain));
-            if (!PURPOSE.equals(in.readUTF()) || !settings.model().id().equals(in.readUTF())
+            if (!purpose(settings).equals(in.readUTF()) || !settings.model().id().equals(in.readUTF())
                     || !settings.model().baseUri().toASCIIString().equals(in.readUTF()))
                 throw new AgentConfigurationException(SECRET_BINDING_MISMATCH);
             int length = in.readInt();

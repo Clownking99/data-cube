@@ -52,6 +52,7 @@ public final class AgentRuntime implements AutoCloseable {
         if(input==null)throw new RuntimeFailure(ARGUMENTS);RunSnapshot snapshot;
         synchronized(this){if(closed)throw new RuntimeFailure(CLOSED);if(active!=null)throw new RuntimeFailure(BUSY);}
         try{snapshot=configuration.snapshot();}catch(RuntimeException invalid){throw new RuntimeFailure(CONFIG_CHANGED);}
+        if(snapshot.settings().model().protocol()==Protocol.CLAUDE_MESSAGES_TEXT)throw new RuntimeFailure(AUTHORIZATION);
         if(snapshot.settings().model().protocol()==Protocol.OLLAMA_TEXT && (input.stream() || !input.context().isEmpty() || proxy!=null))
             throw new RuntimeFailure(AUTHORIZATION);
         return startBound(input,snapshot,History.empty(snapshot.settings().model().protocol()),null,tools);
@@ -93,7 +94,8 @@ public final class AgentRuntime implements AutoCloseable {
     public Conversation openConversation(RunSnapshot snapshot,Binding binding,ScopeAuthority authority,ConversationLimits limits,
                                          HostTools scopedTools,List<Context> contexts){
         if(snapshot==null||binding==null||authority==null||limits==null||scopedTools==null||contexts==null)throw new RuntimeFailure(ARGUMENTS);
-        if(snapshot.settings().model().protocol()==Protocol.OLLAMA_TEXT)throw new RuntimeFailure(CONTINUATION);
+        var protocol=snapshot.settings().model().protocol();
+        if(protocol==Protocol.OLLAMA_TEXT||protocol==Protocol.CLAUDE_MESSAGES_TEXT)throw new RuntimeFailure(CONTINUATION);
         if(contexts.size()>64)throw new RuntimeFailure(REQUEST_LIMIT);
         var profile=snapshot.settings().profile();
         for(var context:contexts){if(context==null)throw new RuntimeFailure(ARGUMENTS);HostTools.source(context.source(),binding,profile);}

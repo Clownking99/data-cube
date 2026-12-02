@@ -111,7 +111,7 @@ class ProtocolCodecTest {
         String expected = switch (protocol) {
             case RESPONSES -> """
                     {"model":"fixture","store":false,"stream":true,"input":[{"role":"user","content":"one"}],"include":["reasoning.encrypted_content"],"tools":[{"type":"function","name":"lookup","description":"Lookup","parameters":{"type":"object"}}]}""";
-            case OLLAMA_TEXT -> throw new AssertionError(protocol);
+            case OLLAMA_TEXT, CLAUDE_MESSAGES_TEXT -> throw new AssertionError(protocol);
             case CHAT_COMPLETIONS -> """
                     {"model":"fixture","store":false,"stream":true,"messages":[{"role":"user","content":"one"}],"n":1,"stream_options":{"include_usage":true},"tools":[{"type":"function","function":{"name":"lookup","description":"Lookup","parameters":{"type":"object"}}}]}""";
         };

@@ -93,6 +93,33 @@ class AgentModelConfigurationWindowTest {
         }
     }
 
+    @Test void configuredClaudeIsReadOnlyAndExcludedFromTheProtocolSelector() throws Exception {
+        var protector=new Protector();
+        var desired=new AgentSettings(new ModelConnection("claude","Claude offline",Protocol.CLAUDE_MESSAGES_TEXT,
+                URI.create("http://127.0.0.1:14444/"),"synthetic:tag",Authentication.BEARER,30000,97),
+                new AgentProfile("text",Set.of(),false,false,settings(KeyMode.SESSION).profile().budget()),KeyMode.SESSION);
+        try(var h=new Harness(protector,false)) {
+            try(var service=new AgentConfigurationService(h.file,protector);var keep=SecretChange.keep()) {
+                service.save(service.view().revision(),desired,keep);
+            }
+            byte[] original=Files.readAllBytes(h.file);
+            h.open();long revision=h.service.get().view().revision();
+            h.fx(()->{
+                var protocol=h.node("agent-protocol",ComboBox.class);
+                assertEquals(java.util.List.of(Protocol.RESPONSES,Protocol.CHAT_COMPLETIONS,Protocol.OLLAMA_TEXT),protocol.getItems());
+                assertEquals(Protocol.CLAUDE_MESSAGES_TEXT,protocol.getValue());
+                assertTrue(protocol.isDisabled());
+                assertTrue(h.node("agent-save",Button.class).isDisabled());
+                assertTrue(h.node("agent-state",Label.class).getText().contains("只读"));
+                h.select("agent-protocol",Protocol.RESPONSES);
+                h.node("agent-save",Button.class).fire();
+            });
+            assertEquals(revision,h.service.get().view().revision());
+            assertEquals(desired,h.service.get().snapshot().settings());
+            assertArrayEquals(original,Files.readAllBytes(h.file));
+        }
+    }
+
     @Test void ollamaMigrationKeepsDraftsSeparateAndClearsPersistentKeyOnlyOnSave() throws Exception {
         var protector=new Protector();seed(protector,KeyMode.PERSISTENT);
         var old=settings(KeyMode.PERSISTENT);

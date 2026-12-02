@@ -18,6 +18,7 @@ import static com.datacube.agent.config.AgentSettings.*;
 /** Strict UTF-8 Properties v1; duplicate detection occurs after JDK escape/continuation parsing. */
 final class ConfigurationCodec {
     static final int MAX_FILE_BYTES = 65_536;
+    private static final String CLAUDE_OUTPUT_CAP = "model.maxOutputTokens";
     private static final Set<String> KEYS = Set.of("format.version", "model.id", "model.displayName",
             "model.protocol", "model.baseUri", "model.name", "model.authentication", "model.timeoutMs",
             "profile.id", "profile.tools", "profile.sendMetadata", "profile.sendPreview",
@@ -47,6 +48,7 @@ final class ConfigurationCodec {
             p.setProperty("model.protocol", m.protocol().name()); p.setProperty("model.baseUri", m.baseUri().toASCIIString());
             p.setProperty("model.name", m.modelName()); p.setProperty("model.authentication", m.authentication().name());
             p.setProperty("model.timeoutMs", Integer.toString(m.timeoutMs()));
+            if (m.protocol()==Protocol.CLAUDE_MESSAGES_TEXT) p.setProperty(CLAUDE_OUTPUT_CAP,Integer.toString(m.maxOutputTokens()));
             p.setProperty("profile.id", a.id());
             p.setProperty("profile.tools", a.tools().stream().sorted().map(Enum::name).collect(Collectors.joining(",")));
             p.setProperty("profile.sendMetadata", Boolean.toString(a.sendMetadata()));
@@ -72,11 +74,20 @@ final class ConfigurationCodec {
             var p = new UniqueProperties();
             p.load(new InputStreamReader(new ByteArrayInputStream(bytes), StandardCharsets.UTF_8.newDecoder()
                     .onMalformedInput(CodingErrorAction.REPORT).onUnmappableCharacter(CodingErrorAction.REPORT)));
-            if (!p.stringPropertyNames().equals(KEYS)) throw new AgentConfigurationException(CORRUPT_CONFIGURATION);
+            if (!p.stringPropertyNames().containsAll(KEYS)) throw new AgentConfigurationException(CORRUPT_CONFIGURATION);
             if (!"1".equals(p.getProperty("format.version"))) throw new AgentConfigurationException(UNSUPPORTED_VERSION);
+            var protocol=Protocol.valueOf(p.getProperty("model.protocol"));
+            boolean claude=protocol==Protocol.CLAUDE_MESSAGES_TEXT;
+            if (claude!=p.containsKey(CLAUDE_OUTPUT_CAP)) throw new AgentConfigurationException(CORRUPT_CONFIGURATION);
+            Integer maxOutputTokens=null;
+            if (claude) {
+                String rawCap=p.getProperty(CLAUDE_OUTPUT_CAP);
+                if (!rawCap.matches("[1-9][0-9]{0,9}")) throw new AgentConfigurationException(CORRUPT_CONFIGURATION);
+                maxOutputTokens=Integer.valueOf(rawCap);
+            }
             var model = new ModelConnection(p.getProperty("model.id"), p.getProperty("model.displayName"),
-                    Protocol.valueOf(p.getProperty("model.protocol")), URI.create(p.getProperty("model.baseUri")),
-                    p.getProperty("model.name"), Authentication.valueOf(p.getProperty("model.authentication")), number(p,"model.timeoutMs"));
+                    protocol, URI.create(p.getProperty("model.baseUri")), p.getProperty("model.name"),
+                    Authentication.valueOf(p.getProperty("model.authentication")), number(p,"model.timeoutMs"),maxOutputTokens);
             var tools = EnumSet.noneOf(SyntheticTool.class);
             String toolNames=p.getProperty("profile.tools");
             if (!toolNames.isEmpty()) {
@@ -121,7 +132,7 @@ final class ConfigurationCodec {
     private static final class UniqueProperties extends Properties {
         private static final long serialVersionUID = 1L;
         @Override public synchronized Object put(Object key, Object value) {
-            if (containsKey(key) || !KEYS.contains(key) || ((String)value).length() > MAX_FILE_BYTES)
+            if (containsKey(key) || (!KEYS.contains(key) && !CLAUDE_OUTPUT_CAP.equals(key)) || ((String)value).length() > MAX_FILE_BYTES)
                 throw new AgentConfigurationException(CORRUPT_CONFIGURATION);
             return super.put(key,value);
         }

@@ -180,7 +180,8 @@ public final class AgentConfigurationService implements AutoCloseable {
     }
 
     private static boolean sameKeyBinding(AgentSettings a, AgentSettings b) {
-        return b!=null && a.model().id().equals(b.model().id()) && a.model().baseUri().equals(b.model().baseUri());
+        return b!=null && SecretEnvelope.purpose(a).equals(SecretEnvelope.purpose(b))
+                && a.model().id().equals(b.model().id()) && a.model().baseUri().equals(b.model().baseUri());
     }
 
     private View currentView() {

@@ -39,7 +39,7 @@ final class JsonFields {
         return switch (protocol) {
             case RESPONSES -> usage(protocol,node,"input_tokens","output_tokens");
             case CHAT_COMPLETIONS -> usage(protocol,node,"prompt_tokens","completion_tokens");
-            case OLLAMA_TEXT -> throw new ProtocolException(UNSUPPORTED);
+            case OLLAMA_TEXT, CLAUDE_MESSAGES_TEXT -> throw new ProtocolException(UNSUPPORTED);
         };
     }
     private static Usage usage(Protocol protocol, JsonNode node, String inputField, String outputField) {

@@ -11,7 +11,8 @@ public record AgentSettings(ModelConnection model, AgentProfile profile, KeyMode
     public enum Protocol {
         RESPONSES("Responses", "/responses", "input"),
         CHAT_COMPLETIONS("Chat Completions", "/chat/completions", "messages"),
-        OLLAMA_TEXT("Ollama", "/api/chat", "messages");
+        OLLAMA_TEXT("Ollama", "/api/chat", "messages"),
+        CLAUDE_MESSAGES_TEXT("Claude Messages", "/v1/messages", "messages");
 
         private final String displayName;
         private final String endpointSuffix;
@@ -36,16 +37,26 @@ public record AgentSettings(ModelConnection model, AgentProfile profile, KeyMode
     public AgentSettings {
         if (model == null || profile == null || keyMode == null
                 || (model.authentication() == Authentication.NONE && keyMode != KeyMode.NONE)) invalid();
-        if (model.protocol() == Protocol.OLLAMA_TEXT && (!profile.tools().isEmpty() || profile.sendMetadata()
+        if ((model.protocol() == Protocol.OLLAMA_TEXT || model.protocol() == Protocol.CLAUDE_MESSAGES_TEXT)
+                && (!profile.tools().isEmpty() || profile.sendMetadata()
                 || profile.sendPreview())) invalid();
+        if (model.protocol() == Protocol.CLAUDE_MESSAGES_TEXT && keyMode == KeyMode.NONE) invalid();
     }
 
     public record ModelConnection(String id, String displayName, Protocol protocol,
                                   URI baseUri, String modelName, Authentication authentication,
-                                  int timeoutMs) {
+                                  int timeoutMs, Integer maxOutputTokens) {
+        public ModelConnection(String id, String displayName, Protocol protocol, URI baseUri, String modelName,
+                               Authentication authentication, int timeoutMs) {
+            this(id,displayName,protocol,baseUri,modelName,authentication,timeoutMs,null);
+        }
         public ModelConnection {
             identifier(id); text(displayName, 128); text(modelName, 128);
             if (protocol == null || authentication == null) invalid();
+            if (protocol == Protocol.CLAUDE_MESSAGES_TEXT) {
+                if (!isClaudeLoopbackOrigin(baseUri) || authentication != Authentication.BEARER
+                        || maxOutputTokens == null || maxOutputTokens <= 0) invalid();
+            } else if (maxOutputTokens != null) invalid();
             baseUri = normalizeBaseUri(baseUri);
             if (protocol == Protocol.OLLAMA_TEXT && (authentication != Authentication.NONE || !isOllamaLoopback(baseUri))) invalid();
             range(timeoutMs, 100, 120_000);
@@ -54,6 +65,13 @@ public record AgentSettings(ModelConnection model, AgentProfile profile, KeyMode
 
     public static boolean isOllamaLoopback(URI uri) {
         return uri != null && "http".equalsIgnoreCase(uri.getScheme()) && "127.0.0.1".equals(uri.getHost());
+    }
+
+    public static boolean isClaudeLoopbackOrigin(URI uri) {
+        return isOllamaLoopback(uri) && (uri.getRawPath().isEmpty() || uri.getRawPath().equals("/"))
+                && uri.getRawUserInfo()==null && uri.getRawQuery()==null && uri.getRawFragment()==null
+                && !uri.getRawAuthority().endsWith(":")
+                && (uri.getPort()==-1 || uri.getPort()>=1 && uri.getPort()<=65_535);
     }
 
     public record AgentProfile(String id, Set<SyntheticTool> tools, boolean sendMetadata,
