@@ -6,6 +6,7 @@ import com.datacube.agent.runtime.HostTools;
 import com.datacube.service.CatalogJdbcFixture;
 import com.datacube.spi.model.DbType;
 import javafx.application.Platform;
+import javafx.scene.control.Button;
 import org.junit.jupiter.api.BeforeAll;
 import org.junit.jupiter.api.Test;
 import org.junit.jupiter.api.io.TempDir;
@@ -198,14 +199,24 @@ class AgentModelFxCleanupTest {
         var service=new AgentConfigurationService(directory.resolve("synthetic-windows.properties"),new AgentModelConfigurationWindowTest.Protector());
         var session=new AgentModelSession(()->service,new HostTools(Map.of(),Set.of()),null,catalog,()->List.of(jdbc.config("synthetic")));
         var hook=new CopyOnWriteArrayList<AgentModelConfigurations.CleanupPart>();var hidden=new CopyOnWriteArrayList<String>();
-        var configs=configs(session,1000,FX,part->{assertTrue(Platform.isFxApplicationThread());hook.add(part);});
+        var ready=new CountDownLatch(1);
+        var configs=configs(session,5000,FX,part->{assertTrue(Platform.isFxApplicationThread());hook.add(part);});
         try{
-            FxUiTestSupport.call(()->{configs.open(null,s->{});configs.openScope(null,s->{});
+            var reading=FxUiTestSupport.call(()->{configs.open(null,s->{});
+                var save=(Button)configs.window().stage().getScene().lookup("#agent-save");
+                save.disabledProperty().addListener((observable,wasDisabled,disabled)->{if(!disabled)ready.countDown();});
+                if(!save.isDisabled())ready.countDown();
+                configs.openScope(null,s->{});
                 configs.window().stage().setOnHidden(e->{assertTrue(Platform.isFxApplicationThread());hidden.add("configuration");});
                 configs.scopeWindow().stage().setOnHidden(e->{assertTrue(Platform.isFxApplicationThread());hidden.add("scope");});
-                assertTrue(configs.window().stage().isShowing());assertTrue(configs.scopeWindow().stage().isShowing());return null;});
-            configs.window().operation().get(5,TimeUnit.SECONDS);configs.closeFromBackground();
+                assertTrue(configs.window().stage().isShowing());assertTrue(configs.scopeWindow().stage().isShowing());
+                return configs.window().operation();});
+            assertTrue(reading.get(5,TimeUnit.SECONDS).succeeded());
+            // Worker completion can precede the FX refresh posted by the configuration window.
+            assertTrue(ready.await(5,TimeUnit.SECONDS),"configuration controls were not refreshed on FX");
+            configs.closeFromBackground();
             assertTrue(configs.closeView().sessionSettled());assertTrue(configs.closeView().fxComplete());assertFalse(configs.closeView().fxPending());
+            assertEquals(1,configs.closeView().fxAttempts());
             assertEquals(List.of("configuration","scope"),hidden);assertEquals(List.of(AgentModelConfigurations.CleanupPart.CONFIGURATION,AgentModelConfigurations.CleanupPart.SCOPE),hook);
             FxUiTestSupport.call(()->{assertTrue(configs.window().isDisposed());assertTrue(configs.scopeWindow().isDisposed());assertFalse(configs.window().stage().isShowing());assertFalse(configs.scopeWindow().stage().isShowing());return null;});
             assertEquals(0,jdbc.opens.get());assertEquals(0,jdbc.executes.get());

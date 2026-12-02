@@ -2,6 +2,14 @@
 
 更新：2026-12-03（Asia/Shanghai）。此页是后续会话的首个入口；历史交接中的“当前/最新”均按各自日期理解。
 
+## 2026-12-03 Windows CI 配置窗口关闭用例修复
+
+Claude 配置提交 `94645202` 的首轮 Verify 中，仅 Windows 的 `successActuallyClosesConfigurationThenScopeWindowOnFx` 报 `FX_TIMEOUT`。该用例等到后台读取返回就开始关闭，而配置控件在另行排队的 JavaFX 回调中刷新。首轮日志只记录了超时。修复后的成功用例等待保存按钮在 FX 线程启用，再通过真实后台入口关闭两个窗口。该用例的成功等待上限为 5 秒，仍核对两个窗口的隐藏顺序、物理释放以及仅提交一次清理。生产代码与专门的堵塞超时测试沿用原有时限。[首轮 Verify 与 Windows 失败作业](https://github.com/Clownking99/data-cube/actions/runs/46974818350/job/143799217676)
+
+配置窗口和关闭用例在三次独立测试进程中各通过 33 项，均无跳过。修复后的隔离全量通过 6276 项，3 项真实服务测试跳过，buildSrc 8 项通过。Windows 镜像再次通过跨版本配置探针。[首轮失败日志与修复复验记录](../agent/evidence/a4-claude-config-fx-ci-2026-12-03.zip)
+
+下一项继续 Claude 宿主单轮回环发送。
+
 ## 2026-12-03 A4 Claude 配置与凭据绑定
 
 Claude 配置要求显式提供正整数 `model.maxOutputTokens`，与既有累计估算预算独立。目的地址限定为 `http://127.0.0.1[:port]/`，协议端点为 `/v1/messages`。配置要求 Bearer 认证，工具、元数据和预览均关闭。旧三协议沿用原有构造器和文件格式。
