@@ -15,10 +15,13 @@ public final class ProtocolCodec {
     private ProtocolCodec() {}
     public static URI endpoint(URI base, Protocol protocol) {
         if (protocol == null) throw new ProtocolException(STATE);
+        return appendEndpoint(base, protocol.endpointSuffix());
+    }
+    static URI appendEndpoint(URI base, String suffix) {
         try {
             String prefix = AgentSettings.normalizeBaseUri(base).toASCIIString();
             while (prefix.endsWith("/")) prefix = prefix.substring(0,prefix.length()-1);
-            return URI.create(prefix + protocol.endpointSuffix());
+            return URI.create(prefix + suffix);
         } catch (RuntimeException failure) { throw new ProtocolException(STATE); }
     }
     public static EncodedRequest encode(Request request) {
