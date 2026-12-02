@@ -2,6 +2,14 @@
 
 更新：2026-12-02（Asia/Shanghai）。此页是后续会话的首个入口；历史交接中的“当前/最新”均按各自日期理解。
 
+## 2026-12-02 A4 Ollama 文本传输通过回环 HTTP 验收
+
+在 `127.0.0.1` 的随机端口，合成 HTTP 服务收到了预期的 `POST /api/chat`、模型名、单条用户消息和 `stream: false`。请求采用直连且无认证头。分段响应在一个 UTF-8 字符中间截开，客户端收到前缀后才放行后半段。无 Content-Length 时，恰好达到预算的响应正常解码，再多一个字节返回 `RESPONSE_LIMIT`。响应中途取消后，客户端和执行器均已退出。
+
+独立复跑运行时和协议包 425 项全部通过，含本轮 13 项 HTTP 用例。共享传输保留既有协议的凭据和流式解码路径；缺运行快照的旧协议调用、自定义代理下的 Ollama 调用均在发出 HTTP 前拒绝。[本轮回环测试](../../test/com/datacube/agent/runtime/OllamaTextTransportTest.java) · [上一片主线提交 ba910df2 的 Verify](https://github.com/Clownking99/data-cube/actions/runs/46904622382)
+
+下一项是核对配置及运行入口的能力约束：梳理无凭据直连、单轮纯文本、流式开关与已启用工具的组合，在向用户展示 Ollama 选项前验证不支持的组合会在出站前被拒绝。真实 Ollama 服务兼容性另行验收。
+
 ## 2026-12-02 A4 Ollama 非流式纯文本编解码通过离线验收
 
 新增独立的 Ollama 文本编解码器。请求使用 `/api/chat`，保留配置的模型名，发送一条用户消息并显式设置 `stream: false`。受字节预算约束的完整响应保留原始正文；未结束、长度截断及空白正文均标为不完整。协议层拒绝畸形报文、重复字段、额外 JSON 文档，以及带工具调用、图片或思考内容的响应。[Ollama 原生接口](https://docs.ollama.com/api/chat)
