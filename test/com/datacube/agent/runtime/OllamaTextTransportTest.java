@@ -1,19 +1,26 @@
 package com.datacube.agent.runtime;
 
-import com.datacube.agent.config.AgentSettings.Protocol;
+import com.datacube.agent.config.AgentConfigurationException;
+import com.datacube.agent.config.AgentConfigurationService;
+import com.datacube.agent.config.AgentSettings;
+import com.datacube.agent.config.SecretChange;
 import com.datacube.agent.protocol.ProtocolCodec;
+import com.datacube.agent.protocol.ProtocolException;
 import com.datacube.agent.protocol.ProtocolData.Event;
 import com.datacube.agent.protocol.ProtocolData.History;
 import com.datacube.agent.protocol.ProtocolData.Limits;
 import com.datacube.agent.protocol.ProtocolData.Request;
+import com.datacube.agent.protocol.ProtocolData.Response;
 import com.datacube.agent.protocol.ProtocolData.UserInput;
 import java.io.IOException;
 import java.net.Proxy;
 import java.net.ProxySelector;
 import java.net.SocketAddress;
 import java.net.URI;
+import java.nio.file.Path;
 import java.util.List;
 import java.util.Map;
+import java.util.Set;
 import java.util.UUID;
 import java.util.concurrent.CountDownLatch;
 import java.util.concurrent.ExecutionException;
@@ -21,13 +28,16 @@ import java.util.concurrent.FutureTask;
 import java.util.concurrent.TimeUnit;
 import java.util.concurrent.atomic.AtomicInteger;
 import org.junit.jupiter.api.Test;
+import org.junit.jupiter.api.io.TempDir;
 import org.junit.jupiter.params.ParameterizedTest;
 import org.junit.jupiter.params.provider.CsvSource;
+import static com.datacube.agent.config.AgentSettings.*;
 import static com.datacube.agent.runtime.RuntimeFailure.Code.*;
 import static com.datacube.agent.runtime.RuntimeFixtures.bytes;
 import static org.junit.jupiter.api.Assertions.*;
 
 class OllamaTextTransportTest {
+    @TempDir Path directory;
     private static final String PREFIX = "{\"message\":{\"role\":\"assistant\",\"content\":\"";
     private static final String RESPONSE = PREFIX + "雪😀\"},\"done\":true,\"done_reason\":\"stop\"}";
     private static final String MODEL = "synthetic:latest";
@@ -43,7 +53,7 @@ class OllamaTextTransportTest {
         try (var server = LoopbackModels.open(false, (request, ordinal) -> reply)) {
             var transport = transport();
             try {
-                var result = transport.requestOllamaText(server.base().resolve("/"),MODEL,INPUT,limits(256,payload.length),deadline(),control);
+                var result = request(transport,server.base().resolve("/"),limits(256,payload.length),deadline(),control);
                 assertTrue(result.complete());
                 assertEquals("雪😀",result.modelText());
                 assertEquals(payload.length,control.received.get());
@@ -73,7 +83,7 @@ class OllamaTextTransportTest {
         try (var server = LoopbackModels.open(false, (request, ordinal) -> reply)) {
             var transport = transport();
             try {
-                var failure = assertThrows(RuntimeFailure.class, () -> transport.requestOllamaText(server.base(),MODEL,INPUT,limits(256,limit),deadline(),control));
+                var failure = assertThrows(RuntimeFailure.class, () -> request(transport,server.base(),limits(256,limit),deadline(),control));
                 assertEquals(RESPONSE_LIMIT,failure.code());
                 assertEquals(limit,control.received.get());
             } finally { settle(transport); }
@@ -87,8 +97,8 @@ class OllamaTextTransportTest {
         try (var server = LoopbackModels.open(true, (request, ordinal) -> reply)) {
             var transport = transport();
             try {
-                var failure = assertThrows(RuntimeFailure.class, () -> transport.requestOllamaText(
-                        server.base(),MODEL,INPUT,limits(256,reply.body().length - 1),deadline(),control));
+                var failure = assertThrows(RuntimeFailure.class, () -> request(transport,
+                        server.base(),limits(256,reply.body().length - 1),deadline(),control));
                 assertEquals(RESPONSE_LIMIT,failure.code());
                 assertEquals(0,control.received.get());
             } finally { settle(transport); }
@@ -102,11 +112,11 @@ class OllamaTextTransportTest {
         try (var server = LoopbackModels.open(false, (request, ordinal) -> LoopbackModels.Reply.json(ordinal == 1 ? incomplete : malformed))) {
             var transport = transport();
             try {
-                var result = transport.requestOllamaText(server.base(),MODEL,INPUT,Limits.defaults(),deadline(),new ObservedBody(1));
+                var result = request(transport,server.base(),Limits.defaults(),deadline(),new ObservedBody(1));
                 assertFalse(result.complete());
                 assertEquals("雪😀",result.modelText());
-                assertEquals(PROTOCOL,assertThrows(RuntimeFailure.class, () -> transport.requestOllamaText(
-                        server.base(),MODEL,INPUT,Limits.defaults(),deadline(),new ObservedBody(1))).code());
+                assertEquals(PROTOCOL,assertThrows(RuntimeFailure.class, () -> request(transport,
+                        server.base(),Limits.defaults(),deadline(),new ObservedBody(1))).code());
             } finally { settle(transport); }
         }
     }
@@ -119,7 +129,7 @@ class OllamaTextTransportTest {
             var transport = transport();
             var control = new ObservedBody(1);
             try {
-                var failure = assertThrows(RuntimeFailure.class, () -> transport.requestOllamaText(server.base(),MODEL,INPUT,Limits.defaults(),deadline(),control));
+                var failure = assertThrows(RuntimeFailure.class, () -> request(transport,server.base(),Limits.defaults(),deadline(),control));
                 assertEquals(expected,failure.code());
                 assertEquals(0,control.received.get());
                 assertEquals(1,server.requests().size());
@@ -132,10 +142,10 @@ class OllamaTextTransportTest {
         var transport = transport();
         var control = new ObservedBody(1);
         try {
-            assertEquals(REQUEST_LIMIT,assertThrows(RuntimeFailure.class, () -> transport.requestOllamaText(
-                    URI.create("http://127.0.0.1/"),MODEL,INPUT,limits(1,256),deadline(),control)).code());
-            assertEquals(AUTHORIZATION,assertThrows(RuntimeFailure.class, () -> transport.requestOllamaText(
-                    URI.create("http://localhost/"),MODEL,INPUT,Limits.defaults(),deadline(),control)).code());
+            assertEquals(ProtocolException.Code.LIMIT,assertThrows(ProtocolException.class, () -> request(transport,
+                    URI.create("http://127.0.0.1/"),limits(1,256),deadline(),control)).code());
+            assertEquals(AgentConfigurationException.Code.INVALID_CONFIGURATION,assertThrows(AgentConfigurationException.class, () -> request(transport,
+                    URI.create("http://localhost/"),Limits.defaults(),deadline(),control)).code());
             assertEquals(0,control.attempts.get());
         } finally { settle(transport); }
     }
@@ -171,8 +181,8 @@ class OllamaTextTransportTest {
             var transport = new JdkModelTransport(3000,UUID.randomUUID(),proxy);
             var control = new ObservedBody(1);
             try {
-                var failure = assertThrows(RuntimeFailure.class, () -> transport.requestOllamaText(
-                        server.base(),MODEL,INPUT,Limits.defaults(),deadline(),control));
+                var failure = assertThrows(RuntimeFailure.class, () -> request(transport,
+                        server.base(),Limits.defaults(),deadline(),control));
                 assertEquals(AUTHORIZATION,failure.code());
                 assertEquals(0,selections.get());
                 assertEquals(0,control.attempts.get());
@@ -189,7 +199,7 @@ class OllamaTextTransportTest {
                 () -> {}, () -> await(release), true);
         try (var server = LoopbackModels.open(false, (request, ordinal) -> reply)) {
             var transport = transport();
-            var call = new FutureTask<>(() -> transport.requestOllamaText(server.base(),MODEL,INPUT,Limits.defaults(),deadline(),control));
+            var call = new FutureTask<>(() -> request(transport,server.base(),Limits.defaults(),deadline(),control));
             try {
                 Thread.ofVirtual().start(call);
                 assertTrue(control.firstBytes.await(3,TimeUnit.SECONDS));
@@ -203,6 +213,18 @@ class OllamaTextTransportTest {
                 call.cancel(true);
                 settle(transport);
             }
+        }
+    }
+
+    private Response request(JdkModelTransport transport,URI base,Limits limits,long deadline,ObservedBody control) {
+        var model = new ModelConnection("ollama","Synthetic",Protocol.OLLAMA_TEXT,base,MODEL,Authentication.NONE,8000);
+        var profile = new AgentProfile("text",Set.of(),false,false,RuntimeHarness.DEFAULT);
+        try (var configuration=new AgentConfigurationService(directory.resolve(UUID.randomUUID()+".properties"),RuntimeHarness.PROTECTOR);
+             var change=SecretChange.keep()) {
+            configuration.save(configuration.view().revision(),new AgentSettings(model,profile,KeyMode.NONE),change);
+            var request=new Request(Protocol.OLLAMA_TEXT,model.baseUri(),MODEL,INPUT,List.of(),List.of(),
+                    History.empty(Protocol.OLLAMA_TEXT),false,limits);
+            return transport.request(configuration.snapshot(),request,ProtocolCodec.encode(request),deadline,control);
         }
     }
 

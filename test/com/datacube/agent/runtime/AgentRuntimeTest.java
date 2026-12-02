@@ -21,7 +21,7 @@ import static org.junit.jupiter.api.Assertions.*;
 
 class AgentRuntimeTest {
     @TempDir Path directory;
-    static Stream<Arguments> modes(){return Stream.of(Protocol.values()).flatMap(p->Stream.of(false,true).flatMap(stream->Stream.of(false,true).map(raw->Arguments.of(p,stream,raw))));}
+    static Stream<Arguments> modes(){return Stream.of(Protocol.RESPONSES,Protocol.CHAT_COMPLETIONS).flatMap(p->Stream.of(false,true).flatMap(stream->Stream.of(false,true).map(raw->Arguments.of(p,stream,raw))));}
     private static LoopbackModels.Reply reply(Protocol p,boolean stream,List<Call> calls,String text,boolean usage){return stream?LoopbackModels.Reply.sse(stream(p,calls,text,usage)):LoopbackModels.Reply.json(full(p,calls,text,usage));}
     @ParameterizedTest @MethodSource("modes")
     void realOutboundToolLoopRetainsFactsUsageAndMatchedContinuation(Protocol p,boolean stream,boolean raw)throws Exception{
@@ -45,7 +45,7 @@ class AgentRuntimeTest {
             assertThrows(UnsupportedOperationException.class,()->view.facts().clear());assertFalse(view.toString().contains(KEY));
         }
     }
-    static Stream<Arguments> invalidRounds(){return Stream.of(Protocol.values()).flatMap(p->Stream.of("unknown","arguments","scope","duplicate","calls").map(kind->Arguments.of(p,kind)));}
+    static Stream<Arguments> invalidRounds(){return Stream.of(Protocol.RESPONSES,Protocol.CHAT_COMPLETIONS).flatMap(p->Stream.of("unknown","arguments","scope","duplicate","calls").map(kind->Arguments.of(p,kind)));}
     @ParameterizedTest @MethodSource("invalidRounds")
     void wholeRoundPreflightPreventsFirstCallWhenSecondIsBad(Protocol p,String kind)throws Exception{
         var count=new AtomicInteger();var bad=switch(kind){case "unknown"->new Call("two","arbitrary_tool",args("query","x"));case "arguments"->new Call("two","search_catalog",args("query","x").replace("\"x\"","7"));case "scope"->new Call("two","search_catalog",args("query","x").replace("scope1","other"));case "duplicate"->search("one");default->search("two");};
@@ -55,11 +55,11 @@ class AgentRuntimeTest {
             assertEquals(Optional.of(switch(kind){case "unknown"->AUTHORIZATION;case "arguments"->ARGUMENTS;case "scope"->SOURCE;case "duplicate"->PROTOCOL;default->CALL_LIMIT;}),view.failure());
         }
     }
-    @ParameterizedTest @EnumSource(Protocol.class)
+    @ParameterizedTest @EnumSource(value=Protocol.class,names={"RESPONSES","CHAT_COMPLETIONS"})
     void replayAcrossRoundsIsRejectedWithoutSecondExecution(Protocol p)throws Exception{
         var count=new AtomicInteger();try(var model=LoopbackModels.open(false,(r,n)->reply(p,false,List.of(search("same")),"",false));var h=new RuntimeHarness(directory,model.base(),p,search(i->{count.incrementAndGet();return output();}))){failure(h.run(false),REPLAY);assertEquals(1,count.get());assertEquals(2,model.requests().size());}
     }
-    @ParameterizedTest @EnumSource(Protocol.class)
+    @ParameterizedTest @EnumSource(value=Protocol.class,names={"RESPONSES","CHAT_COMPLETIONS"})
     void clarificationStopsRemainingCallsAndRetainsExplicitFact(Protocol p)throws Exception{
         var count=new AtomicInteger();try(var model=LoopbackModels.open(false,(r,n)->reply(p,false,List.of(search("one"),search("two")),"",false));var h=new RuntimeHarness(directory,model.base(),p,search(i->{count.incrementAndGet();return new ToolOutput(source(Sensitivity.METADATA,Completeness.UNKNOWN),FactStatus.NEEDS_CLARIFICATION,json("{\"missing\":\"metric\"}"),List.of());}))){var view=h.run(false);assertEquals(State.NEEDS_CLARIFICATION,view.state());assertEquals(1,count.get());assertEquals(ToolState.NEEDS_CLARIFICATION,view.facts().getFirst().state());assertEquals(1,model.requests().size());}
     }
@@ -77,7 +77,7 @@ class AgentRuntimeTest {
             assertEquals(State.COMPLETED,h.run(false).state());assertEquals(2,count.get());failure(h.run(false),AUTHORIZATION);assertEquals(2,count.get());assertEquals(4,model.requests().size());
         }
     }
-    @ParameterizedTest @EnumSource(Protocol.class)
+    @ParameterizedTest @EnumSource(value=Protocol.class,names={"RESPONSES","CHAT_COMPLETIONS"})
     void completedRunCannotSupplyHistoryOrFactsToNewRun(Protocol p)throws Exception{
         var count=new AtomicInteger();try(var model=LoopbackModels.open(true,(r,n)->reply(p,false,n==1?List.of(search("one")):List.of(),"done",false));var h=new RuntimeHarness(directory,model.base(),p,search(i->{count.incrementAndGet();return output();}))){
             var first=h.run(false);var second=h.run(false);assertEquals(State.COMPLETED,first.state());assertEquals(State.COMPLETED,second.state());assertNotEquals(first.runId(),second.runId());assertEquals(1,first.facts().size());assertTrue(second.facts().isEmpty());assertEquals(1,count.get());
@@ -94,7 +94,7 @@ class AgentRuntimeTest {
             if(kind.equals("history")||kind.equals("envelope")||kind.equals("rows")||kind.equals("rowbytes")){assertEquals(ToolState.ERROR,view.facts().getFirst().state());assertTrue(view.facts().getFirst().output().isEmpty());}
         }
     }
-    @ParameterizedTest @EnumSource(Protocol.class)
+    @ParameterizedTest @EnumSource(value=Protocol.class,names={"RESPONSES","CHAT_COMPLETIONS"})
     void cumulativeRequestEstimateCannotReuseTheLimitForEachRound(Protocol protocol)throws Exception {
         // A successful control supplies actual wire lengths, independently of runtime's Estimate.
         java.util.List<byte[]> controlRequests;
@@ -109,7 +109,7 @@ class AgentRuntimeTest {
             var view=h.run(false);failure(view,TOKEN_LIMIT);assertEquals(1,model.requests().size());assertArrayEquals(controlRequests.getFirst(),model.requests().getFirst().body());assertEquals(1,executed.get());assertEquals(1,view.facts().size());assertEquals(ToolState.SUCCESS,view.facts().getFirst().state());assertEquals(2,view.rounds());assertEquals(first+second+response,view.estimate().tokens());assertEquals(bytes(firstResponse).length,view.responseBytes());assertTrue(view.estimate().tokens()>limit);
         }
     }
-    @ParameterizedTest @EnumSource(Protocol.class)
+    @ParameterizedTest @EnumSource(value=Protocol.class,names={"RESPONSES","CHAT_COMPLETIONS"})
     void cumulativeResponseEstimateRejectsBeforeAnyToolEvenWithinByteLimits(Protocol protocol)throws Exception {
         var budget=new Budget(200,16384,16384,16384,65536,8,4,5000,1024);var executed=new AtomicInteger();
         try(var model=LoopbackModels.open(true,(request,round)->reply(protocol,false,List.of(new Call("one","search_catalog",args("query","x".repeat(6000)))),"",false));var h=new RuntimeHarness(directory,model.base(),protocol,profile(budget),search(i->{executed.incrementAndGet();return output();}),1500,Duration.ofSeconds(1))){

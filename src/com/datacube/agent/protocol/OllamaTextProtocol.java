@@ -1,5 +1,6 @@
 package com.datacube.agent.protocol;
 
+import com.datacube.agent.config.AgentSettings.Protocol;
 import java.net.URI;
 import tools.jackson.databind.JsonNode;
 import static com.datacube.agent.protocol.ProtocolData.*;
@@ -18,13 +19,17 @@ public final class OllamaTextProtocol {
         body.putArray("messages").addObject().put("role", "user").put("content", input.text());
         byte[] bytes = StrictJson.write(body, limits.requestBytes());
         StrictJson.read(bytes, limits.requestBytes());
-        return new EncodedRequest(ProtocolCodec.appendEndpoint(baseUri, "/api/chat"), bytes);
+        return new EncodedRequest(ProtocolCodec.endpoint(baseUri, Protocol.OLLAMA_TEXT), bytes);
     }
 
     /** Decodes the assistant message and its terminal status; server model and timing fields are informational. */
     public static TextResponse decode(byte[] bytes, Limits limits) {
         if (limits == null) throw new ProtocolException(STATE);
-        var body = JsonFields.object(StrictJson.read(bytes, limits.responseBytes()));
+        return decode(StrictJson.read(bytes, limits.responseBytes()));
+    }
+
+    static TextResponse decode(JsonNode value) {
+        var body = JsonFields.object(value);
         if (body.has("error")) throw new ProtocolException(UNSUPPORTED);
         var done = body.get("done");
         if (done == null || !done.isBoolean()) throw new ProtocolException(JSON);

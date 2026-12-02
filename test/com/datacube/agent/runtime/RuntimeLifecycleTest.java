@@ -19,7 +19,7 @@ import static org.junit.jupiter.api.Assertions.*;
 
 class RuntimeLifecycleTest {
     @TempDir Path directory;
-    @ParameterizedTest @EnumSource(Protocol.class)
+    @ParameterizedTest @EnumSource(value=Protocol.class,names={"RESPONSES","CHAT_COMPLETIONS"})
     void currentSnapshotWithoutSessionKeyFailsAuthenticationBeforeHttp(Protocol protocol)throws Exception{
         try(var model=LoopbackModels.open(true,(r,n)->LoopbackModels.Reply.json(full(protocol,List.of(),"unexpected",false)));var h=new RuntimeHarness(directory,model.base(),protocol,search(i->output()))){
             h.configuration.reload();var snapshot=h.configuration.snapshot();assertTrue(snapshot.isCurrent());assertEquals(AgentConfigurationService.KeyStatus.INPUT_REQUIRED,h.configuration.view().keyStatus());
@@ -27,7 +27,7 @@ class RuntimeLifecycleTest {
             var view=h.run(false);failure(view,AUTHENTICATION);assertEquals(snapshot.revision(),view.configurationRevision());assertTrue(snapshot.isCurrent());assertEquals(0,view.calls());assertEquals(0,view.responseBytes());assertEquals(0,model.requests().size());assertTrue(view.model().isEmpty());
         }
     }
-    @ParameterizedTest @EnumSource(Protocol.class)
+    @ParameterizedTest @EnumSource(value=Protocol.class,names={"RESPONSES","CHAT_COMPLETIONS"})
     void authenticationNoneNeverDereferencesUnavailableKey(Protocol protocol)throws Exception{
         try(var model=LoopbackModels.open(false,(r,n)->LoopbackModels.Reply.json(full(protocol,List.of(),"done",false)));var h=new RuntimeHarness(directory,model.base(),protocol,search(i->output()))){
             var old=h.settings.model();var none=new AgentSettings(new ModelConnection(old.id(),old.displayName(),protocol,old.baseUri(),old.modelName(),Authentication.NONE,old.timeoutMs()),h.settings.profile(),KeyMode.NONE);

@@ -28,7 +28,7 @@ class ProtocolCodecTest {
     }
     static String textFixture(Protocol p,boolean stream) { return p==Protocol.RESPONSES?(stream?responseTextStream():RESPONSE_TEXT):(stream?chatTextStream():CHAT_TEXT); }
     static String toolsFixture(Protocol p,boolean stream) { return p==Protocol.RESPONSES?(stream?responseToolStream():RESPONSE_TOOLS):(stream?chatToolStream():CHAT_TOOLS); }
-    @ParameterizedTest @EnumSource(Protocol.class)
+    @ParameterizedTest @EnumSource(value=Protocol.class,names={"RESPONSES","CHAT_COMPLETIONS"})
     void fullAndStreamingTextPreserveIdentityUsageAndEveryByteSplit(Protocol protocol) {
         for(boolean stream:List.of(false,true)) {
             byte[] raw=bytes(textFixture(protocol,stream));
@@ -42,7 +42,7 @@ class ProtocolCodecTest {
             var d=ProtocolCodec.decoder(protocol,stream,Limits.defaults());for(int i=0;i<raw.length;i++)d.accept(raw,i,1);assertEquals("雪😀",d.finish().modelText());
         }
     }
-    @ParameterizedTest @EnumSource(Protocol.class)
+    @ParameterizedTest @EnumSource(value=Protocol.class,names={"RESPONSES","CHAT_COMPLETIONS"})
     void fullAndStreamMultipleCallsAreCompleteOrderedAndExactAtEveryByteSplit(Protocol protocol) {
         for(boolean stream:List.of(false,true)) {
             byte[] raw=bytes(toolsFixture(protocol,stream));
@@ -57,7 +57,7 @@ class ProtocolCodecTest {
             }
         }
     }
-    @ParameterizedTest @EnumSource(Protocol.class)
+    @ParameterizedTest @EnumSource(value=Protocol.class,names={"RESPONSES","CHAT_COMPLETIONS"})
     void toolContinuationReplaysOriginalNativeItemsAndResultsWithoutInventedUserTurn(Protocol protocol) {
         var limits=Limits.defaults();var request=request(protocol,limits);var response=decode(protocol,false,toolsFixture(protocol,false));
         var source=new Source("synthetic-scope","revision1",Instant.parse("2026-10-11T00:00:00Z"),Sensitivity.PUBLIC,Completeness.TRUNCATED);
@@ -83,7 +83,7 @@ class ProtocolCodecTest {
         var completed=decode(protocol,false,textFixture(protocol,false));var after=ProtocolCodec.historyAfter(next,completed,List.of());
         assertDoesNotThrow(()->ProtocolCodec.encode(new Request(protocol,request.baseUri(),request.model(),new UserInput("NEXT_USER"),List.of(),List.of(),after,true,limits)));
     }
-    @ParameterizedTest @EnumSource(Protocol.class)
+    @ParameterizedTest @EnumSource(value=Protocol.class,names={"RESPONSES","CHAT_COMPLETIONS"})
     void requestEncodingPreservesDataPrefixContextToolsAndExactBudgets(Protocol protocol) {
         var base=request(protocol,Limits.defaults());
         var source=new Source("scope","rev",Instant.EPOCH,Sensitivity.METADATA,Completeness.UNKNOWN);
@@ -103,7 +103,7 @@ class ProtocolCodecTest {
         assertEquals(LIMIT,assertThrows(ProtocolException.class,()->ProtocolCodec.encode(new Request(protocol,base.baseUri(),base.model(),base.input(),List.of(context),List.of(tool),base.history(),true,shortLimit))).code());
         assertEquals((n+3L)/4,encoded.estimate().tokens());assertFalse(encoded.toString().contains(base.model()));
     }
-    @ParameterizedTest @EnumSource(Protocol.class)
+    @ParameterizedTest @EnumSource(value=Protocol.class,names={"RESPONSES","CHAT_COMPLETIONS"})
     void existingStreamingRequestWireFormatRemainsByteExact(Protocol protocol) {
         var tool = new ToolDefinition("lookup","Lookup",StrictJson.parse(bytes("{\"type\":\"object\"}"),256));
         var request = new Request(protocol,URI.create("http://127.0.0.1/custom/"),"fixture",
@@ -111,6 +111,7 @@ class ProtocolCodecTest {
         String expected = switch (protocol) {
             case RESPONSES -> """
                     {"model":"fixture","store":false,"stream":true,"input":[{"role":"user","content":"one"}],"include":["reasoning.encrypted_content"],"tools":[{"type":"function","name":"lookup","description":"Lookup","parameters":{"type":"object"}}]}""";
+            case OLLAMA_TEXT -> throw new AssertionError(protocol);
             case CHAT_COMPLETIONS -> """
                     {"model":"fixture","store":false,"stream":true,"messages":[{"role":"user","content":"one"}],"n":1,"stream_options":{"include_usage":true},"tools":[{"type":"function","function":{"name":"lookup","description":"Lookup","parameters":{"type":"object"}}}]}""";
         };
@@ -122,7 +123,7 @@ class ProtocolCodecTest {
         assertEquals("https://synthetic.invalid/custom/responses/responses",ProtocolCodec.endpoint(URI.create("https://synthetic.invalid/custom/responses"),Protocol.RESPONSES).toString());
         assertThrows(ProtocolException.class,()->ProtocolCodec.endpoint(URI.create("https://synthetic.invalid/?key=SYNTHETIC_ONLY"),Protocol.RESPONSES));
     }
-    @ParameterizedTest @EnumSource(Protocol.class)
+    @ParameterizedTest @EnumSource(value=Protocol.class,names={"RESPONSES","CHAT_COMPLETIONS"})
     void protocolFramingAcceptsCrLfAndCrAtEveryByteSplit(Protocol protocol) {
         for(String separator:List.of("\r\n","\r")) {
             byte[] raw=bytes(textFixture(protocol,true).replace("\n",separator));
@@ -150,7 +151,7 @@ class ProtocolCodecTest {
         assertNotEquals(responseToolStream(),raw);String input=raw;
         assertThrows(ProtocolException.class,()->decode(Protocol.RESPONSES,true,input));
     }
-    @ParameterizedTest @EnumSource(Protocol.class)
+    @ParameterizedTest @EnumSource(value=Protocol.class,names={"RESPONSES","CHAT_COMPLETIONS"})
     void completeMalformedArgumentsAndDuplicateCallsNeverExposeAnyCall(Protocol protocol) {
         String original=toolsFixture(protocol,false);
         for(String changed:List.of(original.replace("\\\"雪\\\"}","}"),original.replace("\\\"q\\\":\\\"雪\\\"","\\\"q\\\":1,\\\"q\\\":2"),
@@ -175,7 +176,7 @@ class ProtocolCodecTest {
         assertTrue(new String(response.nativeContinuation().getFirst().utf8(4096),java.nio.charset.StandardCharsets.UTF_8).contains("opaque-continuation-雪"));
         String corrupt=raw.replace("\"text\":\"opaque summary\"","\"text\":\"changed\"");assertThrows(ProtocolException.class,()->decode(Protocol.RESPONSES,true,corrupt));
     }
-    @ParameterizedTest @EnumSource(Protocol.class)
+    @ParameterizedTest @EnumSource(value=Protocol.class,names={"RESPONSES","CHAT_COMPLETIONS"})
     void usageRemainsExactAndNativeAndHistoryAndEventBudgetsHaveExactBoundaries(Protocol protocol) {
         String input=textFixture(protocol,false).replace(":11",":9007199254740993");var response=decode(protocol,false,input);
         assertEquals(new BigInteger("9007199254740993"),response.usage().inputTokens().orElseThrow());assertTrue(response.usage().nativeUsage().isPresent());
@@ -185,7 +186,7 @@ class ProtocolCodecTest {
         var enough=new Limits(4096,4096,4096,64,4096,4096,eventCount);var d=ProtocolCodec.decoder(protocol,true,enough);d.accept(stream,0,stream.length);assertEquals(Outcome.COMPLETED,d.finish().outcome());
         if(eventCount>1){var shortLimit=new Limits(4096,4096,4096,64,4096,4096,eventCount-1);var bad=ProtocolCodec.decoder(protocol,true,shortLimit);assertEquals(LIMIT,assertThrows(ProtocolException.class,()->bad.accept(stream,0,stream.length)).code());}
     }
-    @ParameterizedTest @EnumSource(Protocol.class)
+    @ParameterizedTest @EnumSource(value=Protocol.class,names={"RESPONSES","CHAT_COMPLETIONS"})
     void oneInvalidCallPreventsAnyExecutableRoundAndDecoderRemainsFailed(Protocol protocol) {
         for(boolean stream:List.of(false,true)) {
             String original=toolsFixture(protocol,stream);
@@ -242,7 +243,7 @@ class ProtocolCodecTest {
         assertEquals(Outcome.INCOMPLETE,decode(Protocol.CHAT_COMPLETIONS,false,CHAT_TEXT.replace(",\"finish_reason\":\"stop\"","")).outcome());
         assertEquals(Outcome.FAILED,decode(Protocol.CHAT_COMPLETIONS,false,"{\"error\":{\"message\":\"SYNTHETIC_PROTOCOL_ONLY_912\"}}").outcome());
     }
-    @ParameterizedTest @EnumSource(Protocol.class)
+    @ParameterizedTest @EnumSource(value=Protocol.class,names={"RESPONSES","CHAT_COMPLETIONS"})
     void streamingRefusalFailureAndIncompleteRemainNonExecutable(Protocol protocol) {
         String refused=textFixture(protocol,true);
         if(protocol==Protocol.RESPONSES)refused=refused.replace("output_text","refusal").replace("\"text\":","\"refusal\":");
@@ -263,7 +264,7 @@ class ProtocolCodecTest {
             String missing=responseTextStream().substring(0,responseTextStream().lastIndexOf("data:"));assertThrows(ProtocolException.class,()->decode(protocol,true,missing));
         }
     }
-    @ParameterizedTest @EnumSource(Protocol.class)
+    @ParameterizedTest @EnumSource(value=Protocol.class,names={"RESPONSES","CHAT_COMPLETIONS"})
     void responseBytesCallCountHistoryAndDiagnosticsAreBounded(Protocol protocol) {
         byte[] raw=bytes(toolsFixture(protocol,false));var tiny=new Limits(4096,raw.length-1,4096,64,Math.min(256,raw.length-1),raw.length-1,4096);
         var d=ProtocolCodec.decoder(protocol,false,tiny);assertEquals(LIMIT,assertThrows(ProtocolException.class,()->d.accept(raw,0,raw.length)).code());

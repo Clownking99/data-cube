@@ -24,7 +24,7 @@ import static org.junit.jupiter.api.Assertions.*;
 
 class PreviewRuntimeTest {
     @TempDir Path directory;
-    static Stream<Arguments> protocols(){return Arrays.stream(Protocol.values()).flatMap(p->Stream.of(false,true).map(stream->Arguments.of(p,stream)));}
+    static Stream<Arguments> protocols(){return java.util.stream.Stream.of(Protocol.RESPONSES,Protocol.CHAT_COMPLETIONS).flatMap(p->Stream.of(false,true).map(stream->Arguments.of(p,stream)));}
     static Stream<Arguments> providers(){return Stream.of(DbType.ORACLE,DbType.POSTGRESQL).flatMap(db->protocols().map(a->Arguments.of(db,a.get()[0],a.get()[1])));}
     static LoopbackModels.Reply reply(Protocol p,boolean stream,List<RuntimeFixtures.Call> calls){return stream?LoopbackModels.Reply.sse(RuntimeFixtures.stream(p,calls,"synthetic preview answer",true)):LoopbackModels.Reply.json(RuntimeFixtures.full(p,calls,"synthetic preview answer",true));}
     static RuntimeFixtures.Call call(Binding binding,String id,String tool,String field,String value){return new RuntimeFixtures.Call(id,tool,"{\"scope\":"+RuntimeFixtures.quoted(binding.scope())+",\"revision\":"+RuntimeFixtures.quoted(binding.revision())+",\""+field+"\":"+RuntimeFixtures.quoted(value)+"}");}
@@ -57,7 +57,7 @@ class PreviewRuntimeTest {
             }
         }
     }
-    @ParameterizedTest @EnumSource(Protocol.class)
+    @ParameterizedTest @EnumSource(value=Protocol.class,names={"RESPONSES","CHAT_COMPLETIONS"})
     void r15PriorRunHandleAndOldGrantCannotBeReusedAndNeverCauseAnotherQuery(Protocol protocol)throws Exception {
         var f=new PreviewJdbcFixture(DbType.POSTGRESQL);try(var service=new AgentCatalogService(f.catalog.manager)) {
             var p=prepare(service);p.grant().installPreviewPlans(snapshot(plan(p,"p")));var input=p.grant().input(new UserInput("synthetic"),false);var oldTools=service.tools(p.grant());var ref=new java.util.concurrent.atomic.AtomicReference<String>();
@@ -66,7 +66,7 @@ class PreviewRuntimeTest {
             }
         }
     }
-    @ParameterizedTest @EnumSource(Protocol.class)
+    @ParameterizedTest @EnumSource(value=Protocol.class,names={"RESPONSES","CHAT_COMPLETIONS"})
     void aLaterHttpFailureDiscardsTheAlreadyAcceptedRunResult(Protocol protocol)throws Exception {
         var f=new PreviewJdbcFixture(DbType.POSTGRESQL);try(var service=new AgentCatalogService(f.catalog.manager)) {
             var p=prepare(service);p.grant().installPreviewPlans(snapshot(plan(p,"p")));var input=p.grant().input(new UserInput("synthetic"),false);
@@ -75,7 +75,7 @@ class PreviewRuntimeTest {
             }
         }
     }
-    @ParameterizedTest @EnumSource(Protocol.class)
+    @ParameterizedTest @EnumSource(value=Protocol.class,names={"RESPONSES","CHAT_COMPLETIONS"})
     void driverSecretsAndModelBindingMutationNeverReachASecondHttpOrBusinessRead(Protocol protocol)throws Exception {
         for(String failure:List.of("driver","binding")){var f=new PreviewJdbcFixture(DbType.POSTGRESQL);try(var service=new AgentCatalogService(f.catalog.manager)) {
             var p=prepare(service);p.grant().installPreviewPlans(snapshot(plan(p,"p")));var input=p.grant().input(new UserInput("synthetic"),false);if(failure.equals("driver"))f.failure="preflight-execute";

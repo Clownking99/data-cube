@@ -15,18 +15,21 @@ public final class ProtocolCodec {
     private ProtocolCodec() {}
     public static URI endpoint(URI base, Protocol protocol) {
         if (protocol == null) throw new ProtocolException(STATE);
-        return appendEndpoint(base, protocol.endpointSuffix());
-    }
-    static URI appendEndpoint(URI base, String suffix) {
         try {
             String prefix = AgentSettings.normalizeBaseUri(base).toASCIIString();
             while (prefix.endsWith("/")) prefix = prefix.substring(0,prefix.length()-1);
-            return URI.create(prefix + suffix);
+            return URI.create(prefix + protocol.endpointSuffix());
         } catch (RuntimeException failure) { throw new ProtocolException(STATE); }
     }
     public static EncodedRequest encode(Request request) {
         var limits = request.limits();
         if (request.history().bytes > limits.historyBytes()) throw new ProtocolException(LIMIT);
+        if (request.protocol() == Protocol.OLLAMA_TEXT) {
+            if (request.stream() || request.isContinuation() || !request.context().isEmpty() || !request.tools().isEmpty()
+                    || request.history().itemCount() != 0 || !AgentSettings.isOllamaLoopback(request.baseUri()))
+                throw new ProtocolException(UNSUPPORTED);
+            return OllamaTextProtocol.encode(request.baseUri(), request.model(), request.input(), limits);
+        }
         var root = switch (request.protocol()) {
             case RESPONSES -> {
                 var body = requestBody(request);
@@ -38,6 +41,7 @@ public final class ProtocolCodec {
                 if (request.stream()) body.putObject("stream_options").put("include_usage",true);
                 yield body;
             }
+            case OLLAMA_TEXT -> throw new ProtocolException(STATE);
         };
         if (!request.tools().isEmpty()) {
             var tools = root.putArray("tools"); var names = new HashSet<String>();
@@ -47,6 +51,7 @@ public final class ProtocolCodec {
                 var definition = switch (request.protocol()) {
                     case RESPONSES -> entry;
                     case CHAT_COMPLETIONS -> entry.putObject("function");
+                    case OLLAMA_TEXT -> throw new ProtocolException(UNSUPPORTED);
                 };
                 definition.put("name",tool.name()).put("description",tool.description()).set("parameters",tool.parameters().node());
             }
@@ -87,6 +92,7 @@ public final class ProtocolCodec {
     }
     /** Append a whole matched round; never trim away calls/results to make a budget fit. */
     public static History historyAfter(Request request, Response response, List<ToolResult> results) {
+        if (request.protocol() == Protocol.OLLAMA_TEXT) throw new ProtocolException(UNSUPPORTED);
         if (response.protocol() != request.protocol() || !response.complete()) throw new ProtocolException(STATE);
         var expected = new HashSet<String>(); response.executableCalls().forEach(call -> expected.add(call.callId()));
         var actual = new HashSet<String>();
@@ -102,6 +108,7 @@ public final class ProtocolCodec {
             var resultItem = switch (request.protocol()) {
                 case RESPONSES -> item.put("type","function_call_output").put("call_id",call.callId()).put("output",payload);
                 case CHAT_COMPLETIONS -> item.put("role","tool").put("tool_call_id",call.callId()).put("content",payload);
+                case OLLAMA_TEXT -> throw new ProtocolException(UNSUPPORTED);
             };
             bytes = addSent(items,new StrictJson.Value(resultItem),bytes,request.limits().historyBytes());
         }
@@ -117,15 +124,18 @@ public final class ProtocolCodec {
     /** Single-owner incremental decoder. Events are drafts; executable calls exist only in finish(). */
     public static final class Decoder {
         private final Adapter adapter; private final SseDecoder sse; private final Limits limits;
+        private final Protocol protocol;
         private final ByteArrayOutputStream json = new ByteArrayOutputStream();
         private final ArrayList<Event> events = new ArrayList<>();
         private boolean ended, failed; private int eventCount;
         private Decoder(Protocol protocol, boolean stream, Limits limits) {
-            if (protocol == null || limits == null) throw new ProtocolException(STATE); this.limits = limits;
+            if (protocol == null || limits == null) throw new ProtocolException(STATE); this.limits = limits; this.protocol = protocol;
+            if (protocol == Protocol.OLLAMA_TEXT && stream) throw new ProtocolException(UNSUPPORTED);
             java.util.function.Consumer<Event> emit = event -> { if (++eventCount > limits.events()) throw new ProtocolException(LIMIT); events.add(event); };
             adapter = switch (protocol) {
                 case RESPONSES -> new ResponsesProtocol(limits,emit);
                 case CHAT_COMPLETIONS -> new ChatProtocol(limits,emit);
+                case OLLAMA_TEXT -> null;
             };
             sse = stream ? new SseDecoder(limits.lineBytes(),limits.eventBytes(),limits.responseBytes(),(event,data) -> {
                 if (data.equals("[DONE]")) { if (!event.isEmpty() && !event.equals("message")) throw new ProtocolException(UNSUPPORTED); adapter.doneMarker(); }
@@ -146,7 +156,13 @@ public final class ProtocolCodec {
         }
         public Response finish() {
             if (ended || failed) throw new ProtocolException(STATE); ended = true;
-            try { if (sse == null) return adapter.full(StrictJson.read(json.toByteArray(),limits.responseBytes())); sse.finish(); return adapter.finish(); }
+            try {
+                if (sse != null) { sse.finish(); return adapter.finish(); }
+                var value = StrictJson.read(json.toByteArray(),limits.responseBytes());
+                if (protocol != Protocol.OLLAMA_TEXT) return adapter.full(value);
+                var response = OllamaTextProtocol.decode(value);
+                return new Response(protocol,"",response.modelText(),"",response.outcome(),List.of(),JsonFields.usage(protocol,null),List.of());
+            }
             catch (RuntimeException failure) { failed = true; if (failure instanceof ProtocolException safe) throw safe; throw new ProtocolException(INCONSISTENT); }
         }
         @Override public String toString() { return "AgentDecoder[bounded]"; }

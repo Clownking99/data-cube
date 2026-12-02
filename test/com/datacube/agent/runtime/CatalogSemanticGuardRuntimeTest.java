@@ -19,7 +19,7 @@ import static org.junit.jupiter.api.Assertions.*;
 
 class CatalogSemanticGuardRuntimeTest {
     @TempDir Path directory;
-    static java.util.stream.Stream<Arguments> routes(){return Arrays.stream(com.datacube.agent.config.AgentSettings.Protocol.values()).flatMap(protocol->java.util.stream.Stream.of("fake-authority","old-tools","model-confirmation").map(route->Arguments.of(protocol,route)));}
+    static java.util.stream.Stream<Arguments> routes(){return java.util.stream.Stream.of(com.datacube.agent.config.AgentSettings.Protocol.RESPONSES,com.datacube.agent.config.AgentSettings.Protocol.CHAT_COMPLETIONS).flatMap(protocol->java.util.stream.Stream.of("fake-authority","old-tools","model-confirmation").map(route->Arguments.of(protocol,route)));}
     @ParameterizedTest @MethodSource("routes")
     void semanticToolCannotUseForgedAuthorityOldToolsOrModelConfirmation(com.datacube.agent.config.AgentSettings.Protocol protocol,String route)throws Exception {
         var f=jdbc(DbType.POSTGRESQL);
@@ -33,7 +33,7 @@ class CatalogSemanticGuardRuntimeTest {
             }
         }
     }
-    @ParameterizedTest @EnumSource(com.datacube.agent.config.AgentSettings.Protocol.class)
+    @ParameterizedTest @EnumSource(value=com.datacube.agent.config.AgentSettings.Protocol.class,names={"RESPONSES","CHAT_COMPLETIONS"})
     void smallGrantEnvelopeCannotBeBypassedUsingInitialContext(com.datacube.agent.config.AgentSettings.Protocol protocol)throws Exception {
         var f=jdbc(DbType.POSTGRESQL);
         try(var service=new AgentCatalogService(f.manager)) {
@@ -43,7 +43,7 @@ class CatalogSemanticGuardRuntimeTest {
             }
         }
     }
-    @ParameterizedTest @EnumSource(com.datacube.agent.config.AgentSettings.Protocol.class)
+    @ParameterizedTest @EnumSource(value=com.datacube.agent.config.AgentSettings.Protocol.class,names={"RESPONSES","CHAT_COMPLETIONS"})
     void successfulSemanticFactThenProviderChangeCannotReachNextHttp(com.datacube.agent.config.AgentSettings.Protocol protocol)throws Exception {
         var f=jdbc(DbType.POSTGRESQL);var ready=new CountDownLatch(1);var handle=new AtomicReference<AgentRuntime.RunHandle>();var changed=new AtomicBoolean();
         try(var service=new AgentCatalogService(f.manager)) {
@@ -54,7 +54,7 @@ class CatalogSemanticGuardRuntimeTest {
             }finally{f.beforeResolve=()->{};ready.countDown();}
         }
     }
-    @ParameterizedTest @EnumSource(com.datacube.agent.config.AgentSettings.Protocol.class)
+    @ParameterizedTest @EnumSource(value=com.datacube.agent.config.AgentSettings.Protocol.class,names={"RESPONSES","CHAT_COMPLETIONS"})
     void semanticRowsCannotDropRequiredRelationshipToFitRemainingRuntimeBudget(com.datacube.agent.config.AgentSettings.Protocol protocol)throws Exception {
         var f=jdbc(DbType.POSTGRESQL);
         try(var service=new AgentCatalogService(f.manager)) {

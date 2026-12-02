@@ -31,7 +31,7 @@ class AgentProposalProductTest {
     @TempDir Path directory;
     static final String KEY="SYNTHETIC_A32_PRIVATE_KEY",VALUE="0.75";
     static final Budget NEW_BUDGET=new Budget(20,8192,16384,16384,65536,8,4,10000,12288);
-    static Stream<Arguments> modes(){return Arrays.stream(Protocol.values()).flatMap(p->Stream.of(false,true).map(s->Arguments.of(p,s)));}
+    static Stream<Arguments> modes(){return java.util.stream.Stream.of(Protocol.RESPONSES,Protocol.CHAT_COMPLETIONS).flatMap(p->Stream.of(false,true).map(s->Arguments.of(p,s)));}
     final class Harness implements AutoCloseable {
         final PreviewJdbcFixture jdbc=new PreviewJdbcFixture(DbType.POSTGRESQL);
         final AgentCatalogService catalog=new AgentCatalogService(jdbc.catalog.manager);

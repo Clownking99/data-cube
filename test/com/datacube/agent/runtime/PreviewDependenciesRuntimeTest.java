@@ -21,7 +21,7 @@ import static org.junit.jupiter.api.Assertions.*;
 
 class PreviewDependenciesRuntimeTest {
     @TempDir Path directory;
-    static Stream<Arguments> cases(){return Arrays.stream(Protocol.values()).flatMap(p->Stream.of(false,true).flatMap(stream->Stream.of("R11","R12").map(scenario->Arguments.of(p,stream,scenario))));}
+    static Stream<Arguments> cases(){return java.util.stream.Stream.of(Protocol.RESPONSES,Protocol.CHAT_COMPLETIONS).flatMap(p->Stream.of(false,true).flatMap(stream->Stream.of("R11","R12").map(scenario->Arguments.of(p,stream,scenario))));}
     static PreviewTestFixtures.Prepared declared(AgentCatalogService service,boolean metric,boolean relation) {
         var g=service.authorize("catalog","s",new AgentCatalogService.Permissions(true,true,true,true),new AgentCatalogService.Limits(200,1048576,1048576,30000));var names=g.search("object",200);var ids=names.rows().subList(0,2).stream().map(row->field(row,"object_id").string()).toList();var description=g.describe(ids);var columns=new ArrayList<String>();var raw=field(description.rows().getFirst(),"columns");for(int i=0;i<raw.size();i++)columns.add(field(raw.at(i),"column_id").string());
         var source=columns.stream().map(id->new ColumnRef(ids.getFirst(),id)).toList();var targetRow=field(description.rows().getLast(),"columns");var target=new ArrayList<ColumnRef>();for(int i=0;i<targetRow.size();i++)target.add(new ColumnRef(ids.getLast(),field(targetRow.at(i),"column_id").string()));

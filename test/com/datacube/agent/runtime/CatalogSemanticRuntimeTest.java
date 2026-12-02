@@ -21,8 +21,8 @@ import static org.junit.jupiter.api.Assertions.*;
 
 class CatalogSemanticRuntimeTest {
     @TempDir Path directory;
-    static java.util.stream.Stream<Arguments> protocols(){return Arrays.stream(Protocol.values()).flatMap(p->java.util.stream.Stream.of(Arguments.of(p,false),Arguments.of(p,true)));}
-    static java.util.stream.Stream<Arguments> scenarios(){return Arrays.stream(Protocol.values()).flatMap(p->java.util.stream.Stream.of(false,true).flatMap(stream->java.util.stream.Stream.of("R11","R12").map(caseId->Arguments.of(p,stream,caseId))));}
+    static java.util.stream.Stream<Arguments> protocols(){return java.util.stream.Stream.of(Protocol.RESPONSES,Protocol.CHAT_COMPLETIONS).flatMap(p->java.util.stream.Stream.of(Arguments.of(p,false),Arguments.of(p,true)));}
+    static java.util.stream.Stream<Arguments> scenarios(){return java.util.stream.Stream.of(Protocol.RESPONSES,Protocol.CHAT_COMPLETIONS).flatMap(p->java.util.stream.Stream.of(false,true).flatMap(stream->java.util.stream.Stream.of("R11","R12").map(caseId->Arguments.of(p,stream,caseId))));}
     static String args(Binding binding,String field){return "{\"scope\":"+RuntimeFixtures.quoted(binding.scope())+",\"revision\":"+RuntimeFixtures.quoted(binding.revision())+","+field+"}";}
     static RuntimeFixtures.Call metricCall(Binding binding){return new RuntimeFixtures.Call("metric-call","get_metric_definition",args(binding,"\"metric\":\"net-sales\""));}
     static LoopbackModels.Reply reply(Protocol p,boolean stream,List<RuntimeFixtures.Call> calls){return stream?LoopbackModels.Reply.sse(RuntimeFixtures.stream(p,calls,"synthetic-answer",true)):LoopbackModels.Reply.json(RuntimeFixtures.full(p,calls,"synthetic-answer",true));}
@@ -67,7 +67,7 @@ class CatalogSemanticRuntimeTest {
             }
         }
     }
-    @ParameterizedTest @EnumSource(Protocol.class)
+    @ParameterizedTest @EnumSource(value=Protocol.class,names={"RESPONSES","CHAT_COMPLETIONS"})
     void metadataSendingDisabledRejectsSemanticInitialContextBeforeAnyHttp(Protocol protocol)throws Exception {
         var f=jdbc(DbType.POSTGRESQL);
         try(var service=new AgentCatalogService(f.manager)){var p=prepare(service);p.grant().installSemantics(snapshot(p,true,Status.HOST_CONFIRMED));var input=p.grant().input(new UserInput("synthetic"),false);int opens=f.opens.get(),executes=f.executes.get();
@@ -77,7 +77,7 @@ class CatalogSemanticRuntimeTest {
             }
         }
     }
-    @ParameterizedTest @EnumSource(Protocol.class)
+    @ParameterizedTest @EnumSource(value=Protocol.class,names={"RESPONSES","CHAT_COMPLETIONS"})
     void realProtocolRequestBudgetRejectsWholeContextWithoutHttp(Protocol protocol)throws Exception {
         var f=jdbc(DbType.POSTGRESQL);
         try(var service=new AgentCatalogService(f.manager)){var p=prepare(service);p.grant().installSemantics(snapshot(p,true,Status.HOST_CONFIRMED));var input=p.grant().input(new UserInput("synthetic"),false);
@@ -87,7 +87,7 @@ class CatalogSemanticRuntimeTest {
             }
         }
     }
-    @ParameterizedTest @EnumSource(Protocol.class)
+    @ParameterizedTest @EnumSource(value=Protocol.class,names={"RESPONSES","CHAT_COMPLETIONS"})
     void truncatedFieldFactsStillDoNotEnterConversationHistory(Protocol protocol)throws Exception {
         var f=jdbc(DbType.POSTGRESQL);
         try(var service=new AgentCatalogService(f.manager)){var p=prepare(service);p.grant().installSemantics(snapshot(p,true,Status.HOST_CONFIRMED));var input=p.grant().input(new UserInput("synthetic"),false);

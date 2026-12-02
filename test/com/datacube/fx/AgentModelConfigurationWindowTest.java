@@ -93,6 +93,36 @@ class AgentModelConfigurationWindowTest {
         }
     }
 
+    @Test void nativeOllamaConfigIsDisplayedReadOnlyAndNeverOfferedInSelector() throws Exception {
+        var protector=new Protector();
+        var old=settings(KeyMode.SESSION);
+        var desired=new AgentSettings(new ModelConnection("ollama","Ollama local",Protocol.OLLAMA_TEXT,
+                URI.create("http://127.0.0.1:11434/"),"synthetic:tag",Authentication.NONE,30000),
+                new AgentProfile("text",Set.of(),false,false,old.profile().budget()),KeyMode.NONE);
+        try (var h=new Harness(protector,false)) {
+            try (var service=new AgentConfigurationService(h.file,protector);var change=SecretChange.keep()) {
+                service.save(service.view().revision(),desired,change);
+            }
+            var bytes=Files.readAllBytes(h.file);
+            h.open();
+            var revision=h.service.get().view().revision();
+            h.fx(()->{
+                var protocol=h.node("agent-protocol",ComboBox.class);
+                assertEquals(java.util.List.of(Protocol.RESPONSES,Protocol.CHAT_COMPLETIONS),protocol.getItems());
+                assertEquals(Protocol.OLLAMA_TEXT,protocol.getValue());
+                assertTrue(protocol.isDisabled());
+                assertEquals("synthetic:tag",h.node("agent-model-name",TextField.class).getText());
+                assertTrue(h.node("agent-save",Button.class).isDisabled());
+                h.select("agent-protocol",Protocol.RESPONSES);
+                h.node("agent-save",Button.class).fire();
+            });
+            assertEquals(revision,h.service.get().view().revision());
+            assertEquals(desired,h.service.get().snapshot().settings());
+            assertArrayEquals(bytes,Files.readAllBytes(h.file));
+            assertEquals(0,protector.calls.get());
+        }
+    }
+
     @Test void unconfiguredSaveReopenRetainsSessionWithoutKeyRefillAndDefaultsRevokePermissions() throws Exception {
         try (var h=new Harness(new Protector(),false)) {
             assertEquals(0,h.loads.get()); assertFalse(Files.exists(h.file)); h.open();

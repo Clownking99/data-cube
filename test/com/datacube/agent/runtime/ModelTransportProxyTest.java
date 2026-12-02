@@ -88,7 +88,7 @@ class ModelTransportProxyTest {
         }
     }
 
-    @ParameterizedTest @EnumSource(Protocol.class)
+    @ParameterizedTest @EnumSource(value=Protocol.class,names={"RESPONSES","CHAT_COMPLETIONS"})
     void injectedSelectorIsConsultedAndLoopbackStaysDirect(Protocol protocol) throws Exception {
         var consulted = new CopyOnWriteArrayList<URI>();
         var decided = new CopyOnWriteArrayList<List<Proxy>>();

@@ -128,7 +128,7 @@ class McpProductPathTest {
         }
     }
 
-    @ParameterizedTest @EnumSource(Protocol.class)
+    @ParameterizedTest @EnumSource(value=Protocol.class,names={"RESPONSES","CHAT_COMPLETIONS"})
     void consentWithdrawalOnActualPaneBlocksScopedSendBeforeAnyModelOrGateway(Protocol protocol)throws Exception {
         for(String consent:List.of("agent-scope-read","agent-scope-send")) {
             try(var model=new AgentConversationPaneTest.Model((request,round)->AgentConversationPaneTest.answer(protocol,true,"must not leave"));
@@ -148,7 +148,7 @@ class McpProductPathTest {
         }
     }
 
-    @ParameterizedTest @EnumSource(Protocol.class)
+    @ParameterizedTest @EnumSource(value=Protocol.class,names={"RESPONSES","CHAT_COMPLETIONS"})
     void actualPaneSessionCatalogAndRealChildProduceOneAuthoritativeToolFact(Protocol protocol) throws Exception {
         var fixture=fixture();
         try(var model=new AgentConversationPaneTest.Model((request,round) -> round==1

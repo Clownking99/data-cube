@@ -30,7 +30,7 @@ class PreviewPublicationRuntimeTest {
             }finally{release.countDown();}
         }
     }
-    @ParameterizedTest @EnumSource(Protocol.class)
+    @ParameterizedTest @EnumSource(value=Protocol.class,names={"RESPONSES","CHAT_COMPLETIONS"})
     void conversationContentRejectionAfterTheJdbcResultReleasesProvisionalCapacity(Protocol protocol)throws Exception {
         var f=new PreviewJdbcFixture(DbType.POSTGRESQL);try(var service=new AgentCatalogService(f.catalog.manager)) {
             var p=prepare(service);p.grant().installPreviewPlans(snapshot(plan(p,"p")));var input=p.grant().input(new UserInput("synthetic"),false);
@@ -40,7 +40,7 @@ class PreviewPublicationRuntimeTest {
             }
         }
     }
-    @ParameterizedTest @EnumSource(Protocol.class)
+    @ParameterizedTest @EnumSource(value=Protocol.class,names={"RESPONSES","CHAT_COMPLETIONS"})
     void completeProtocolHistoryFailureAfterAcceptanceRevokesTheSuccessfulToolReference(Protocol protocol)throws Exception {
         var f=new PreviewJdbcFixture(DbType.POSTGRESQL);try(var service=new AgentCatalogService(f.catalog.manager)) {
             var p=prepare(service);p.grant().installPreviewPlans(snapshot(plan(p,"p")));var input=p.grant().input(new UserInput("synthetic"),false);var budget=new Budget(200,16384,16384,16384,4000,8,4,5000,32768);
@@ -49,7 +49,7 @@ class PreviewPublicationRuntimeTest {
             }
         }
     }
-    @ParameterizedTest @EnumSource(Protocol.class)
+    @ParameterizedTest @EnumSource(value=Protocol.class,names={"RESPONSES","CHAT_COMPLETIONS"})
     void profileEnvelopeTooSmallForProvenanceRefusesBeforeJdbcAndDiscardsItsReservation(Protocol protocol)throws Exception {
         var f=new PreviewJdbcFixture(DbType.POSTGRESQL);try(var service=new AgentCatalogService(f.catalog.manager)) {
             var p=prepare(service);p.grant().installPreviewPlans(snapshot(plan(p,"p")));var input=p.grant().input(new UserInput("synthetic"),false);var budget=new Budget(200,16384,16384,1000,65536,8,4,5000,32768);int opens=f.catalog.opens.get();
@@ -58,7 +58,7 @@ class PreviewPublicationRuntimeTest {
             }
         }
     }
-    @ParameterizedTest @EnumSource(Protocol.class)
+    @ParameterizedTest @EnumSource(value=Protocol.class,names={"RESPONSES","CHAT_COMPLETIONS"})
     void explicitRuntimeCancellationDuringNextHttpImmediatelyRevokesAnAcceptedReference(Protocol protocol)throws Exception {
         var f=new PreviewJdbcFixture(DbType.POSTGRESQL);var offered=new CountDownLatch(1);var release=new CountDownLatch(1);
         try(var service=new AgentCatalogService(f.catalog.manager)) {
@@ -68,7 +68,7 @@ class PreviewPublicationRuntimeTest {
             }finally{release.countDown();}
         }
     }
-    @ParameterizedTest @EnumSource(Protocol.class)
+    @ParameterizedTest @EnumSource(value=Protocol.class,names={"RESPONSES","CHAT_COMPLETIONS"})
     void sendingPreviewOffCannotExecuteEvenAHostApprovedPlan(Protocol protocol)throws Exception {
         var f=new PreviewJdbcFixture(DbType.POSTGRESQL);try(var service=new AgentCatalogService(f.catalog.manager)) {
             var p=prepare(service);p.grant().installPreviewPlans(snapshot(plan(p,"p")));var input=p.grant().input(new UserInput("synthetic"),false);var profile=new AgentProfile("synthetic",Set.of(SyntheticTool.values()),true,false,RuntimeHarness.DEFAULT);int opens=f.catalog.opens.get();

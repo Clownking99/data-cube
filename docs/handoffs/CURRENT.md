@@ -1,6 +1,14 @@
 # DataCube 当前状态
 
-更新：2026-12-02（Asia/Shanghai）。此页是后续会话的首个入口；历史交接中的“当前/最新”均按各自日期理解。
+更新：2026-12-03（Asia/Shanghai）。此页是后续会话的首个入口；历史交接中的“当前/最新”均按各自日期理解。
+
+## 2026-12-03 A4 Ollama 配置与宿主单轮运行通过合成验收
+
+`OLLAMA_TEXT` 配置可以保存并重新读取。宿主用它向数字回环 HTTP 服务直发一次纯文本请求，无认证头。轮次预算为 4 的样例仍只发一次，保留原预算和请求证据。配置拒绝凭据、工具、元数据与预览许可；运行入口拒绝流式输入、附带上下文、会话续接和自定义代理。产品范围入口拒绝前未获取 JDBC 连接。旧的回环传输测试现经过正式的运行快照请求入口。[宿主用例](../../test/com/datacube/agent/runtime/OllamaTextRuntimeTest.java) · [配置用例](../../test/com/datacube/agent/config/OllamaConfigurationTest.java)
+
+桌面配置窗口可只读展示外部已保存的原生配置，现有协议下拉仍提供 Responses 和 Chat Completions。实际 JavaFX 控件验证了保存操作无法覆盖原文件。首次默认环境跳过 143 项显示相关测试；启用仓库采用的图形测试设置后，Agent、协议、宿主与相关 JavaFX 套件实际运行 1352 项，全部通过，零跳过。传输基线 `de825e17` 的四项主线检查也已通过。[上一片 Verify](https://github.com/Clownking99/data-cube/actions/runs/46917695474)
+
+下一项将单轮文本运行接入桌面模型会话，验证发送、取消、结束后再次发送以及界面关闭时的资源回收，再开放配置窗口创建原生配置。真实 Ollama 模型兼容性仍待独立验收。
 
 ## 2026-12-02 A4 Ollama 文本传输通过回环 HTTP 验收
 

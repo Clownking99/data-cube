@@ -10,7 +10,8 @@ import static com.datacube.agent.config.AgentConfigurationException.Code.INVALID
 public record AgentSettings(ModelConnection model, AgentProfile profile, KeyMode keyMode) {
     public enum Protocol {
         RESPONSES("Responses", "/responses", "input"),
-        CHAT_COMPLETIONS("Chat Completions", "/chat/completions", "messages");
+        CHAT_COMPLETIONS("Chat Completions", "/chat/completions", "messages"),
+        OLLAMA_TEXT("Ollama", "/api/chat", "messages");
 
         private final String displayName;
         private final String endpointSuffix;
@@ -35,6 +36,8 @@ public record AgentSettings(ModelConnection model, AgentProfile profile, KeyMode
     public AgentSettings {
         if (model == null || profile == null || keyMode == null
                 || (model.authentication() == Authentication.NONE && keyMode != KeyMode.NONE)) invalid();
+        if (model.protocol() == Protocol.OLLAMA_TEXT && (!profile.tools().isEmpty() || profile.sendMetadata()
+                || profile.sendPreview())) invalid();
     }
 
     public record ModelConnection(String id, String displayName, Protocol protocol,
@@ -44,8 +47,13 @@ public record AgentSettings(ModelConnection model, AgentProfile profile, KeyMode
             identifier(id); text(displayName, 128); text(modelName, 128);
             if (protocol == null || authentication == null) invalid();
             baseUri = normalizeBaseUri(baseUri);
+            if (protocol == Protocol.OLLAMA_TEXT && (authentication != Authentication.NONE || !isOllamaLoopback(baseUri))) invalid();
             range(timeoutMs, 100, 120_000);
         }
+    }
+
+    public static boolean isOllamaLoopback(URI uri) {
+        return uri != null && "http".equalsIgnoreCase(uri.getScheme()) && "127.0.0.1".equals(uri.getHost());
     }
 
     public record AgentProfile(String id, Set<SyntheticTool> tools, boolean sendMetadata,

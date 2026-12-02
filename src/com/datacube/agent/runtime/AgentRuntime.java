@@ -52,10 +52,13 @@ public final class AgentRuntime implements AutoCloseable {
         if(input==null)throw new RuntimeFailure(ARGUMENTS);RunSnapshot snapshot;
         synchronized(this){if(closed)throw new RuntimeFailure(CLOSED);if(active!=null)throw new RuntimeFailure(BUSY);}
         try{snapshot=configuration.snapshot();}catch(RuntimeException invalid){throw new RuntimeFailure(CONFIG_CHANGED);}
+        if(snapshot.settings().model().protocol()==Protocol.OLLAMA_TEXT && (input.stream() || !input.context().isEmpty() || proxy!=null))
+            throw new RuntimeFailure(AUTHORIZATION);
         return startBound(input,snapshot,History.empty(snapshot.settings().model().protocol()),null,tools);
     }
     private RunHandle startBound(Input input,RunSnapshot snapshot,History history,Conversation conversation,HostTools runTools){
-        Run run=new Run(snapshot,input,history,conversation,runTools,AppProxySelector.forModelRun(proxy));
+        var runProxy=snapshot.settings().model().protocol()==Protocol.OLLAMA_TEXT?null:AppProxySelector.forModelRun(proxy);
+        Run run=new Run(snapshot,input,history,conversation,runTools,runProxy);
         synchronized(this){if(closed)throw new RuntimeFailure(CLOSED);if(active!=null)throw new RuntimeFailure(BUSY);active=run;}
         if(conversation!=null&&currentConversation!=conversation){synchronized(this){if(active==run)active=null;}throw new RuntimeFailure(CONTINUATION);}
         try{
@@ -81,6 +84,7 @@ public final class AgentRuntime implements AutoCloseable {
     public Conversation openConversation(RunSnapshot snapshot,Binding binding,ScopeAuthority authority,ConversationLimits limits,
                                          HostTools scopedTools,List<Context> contexts){
         if(snapshot==null||binding==null||authority==null||limits==null||scopedTools==null||contexts==null)throw new RuntimeFailure(ARGUMENTS);
+        if(snapshot.settings().model().protocol()==Protocol.OLLAMA_TEXT)throw new RuntimeFailure(CONTINUATION);
         if(contexts.size()>64)throw new RuntimeFailure(REQUEST_LIMIT);
         var profile=snapshot.settings().profile();
         for(var context:contexts){if(context==null)throw new RuntimeFailure(ARGUMENTS);HostTools.source(context.source(),binding,profile);}
@@ -303,7 +307,8 @@ public final class AgentRuntime implements AutoCloseable {
             try{
                 check();registration=configuration.onInvalidated(event->{if(!snapshot.isCurrent())stop(CONFIG_CHANGED,true);});check();
                 check();for(var context:input.context())HostTools.source(context.source(),input.binding(),profile);
-                var definitions=hostTools.definitions(profile,input.binding());var settings=snapshot.settings().model();
+                var settings=snapshot.settings().model();
+                List<ToolDefinition> definitions=settings.protocol()==Protocol.OLLAMA_TEXT?List.of():hostTools.definitions(profile,input.binding());
                 Request request=new Request(settings.protocol(),settings.baseUri(),settings.modelName(),input.user(),input.context(),definitions,initialHistory,input.stream(),limits());
                 while(true){
                     synchronized(this){currentEvidenceIndex=-1;}

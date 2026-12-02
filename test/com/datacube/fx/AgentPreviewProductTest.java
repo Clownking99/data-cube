@@ -33,8 +33,8 @@ class AgentPreviewProductTest {
     static final String KEY="SYNTHETIC_P2_PRIVATE_KEY",BINDING="999999.99";
     static final Budget NEW_BUDGET=new Budget(20,8192,16384,16384,65536,8,4,10000,12288),LOW_BUDGET=new Budget(20,8192,16384,16384,65536,8,4,10000,512);
     static final Budget EXISTING_BUDGET=new Budget(200,1048576,1048576,1048576,4194304,32,8,30000,32768);
-    static Stream<Arguments> modes(){return Arrays.stream(Protocol.values()).flatMap(protocol->Stream.of(false,true).flatMap(stream->Stream.of(0,3,4).map(rows->Arguments.of(protocol,stream,rows))));}
-    static Stream<Arguments> firstModes(){return Arrays.stream(Protocol.values()).flatMap(p->Stream.of(false,true).map(stream->Arguments.of(p,stream)));}
+    static Stream<Arguments> modes(){return java.util.stream.Stream.of(Protocol.RESPONSES,Protocol.CHAT_COMPLETIONS).flatMap(protocol->Stream.of(false,true).flatMap(stream->Stream.of(0,3,4).map(rows->Arguments.of(protocol,stream,rows))));}
+    static Stream<Arguments> firstModes(){return java.util.stream.Stream.of(Protocol.RESPONSES,Protocol.CHAT_COMPLETIONS).flatMap(p->Stream.of(false,true).map(stream->Arguments.of(p,stream)));}
     static Stream<Arguments> cancellations(){return Stream.of("business-execute","business-next","rollback","connection-close").flatMap(phase->Stream.of(false,true).map(revoke->Arguments.of(phase,revoke)));}
     final class Harness implements AutoCloseable {
         final PreviewJdbcFixture jdbc=new PreviewJdbcFixture(DbType.POSTGRESQL);

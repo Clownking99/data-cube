@@ -51,7 +51,7 @@ class ConversationTest {
             assertTrue(evidence.parts().stream().anyMatch(x->x.kind()==ContentKind.OPAQUE_CONTINUATION));assertTrue(new String(evidence.body(),java.nio.charset.StandardCharsets.UTF_8).contains("opaque-cipher"));assertEquals("answer",c.view().attempts().getFirst().run().model().orElseThrow().modelText());assertEquals(List.of("first","second"),users(evidence.body(),Protocol.RESPONSES));
         }
     }
-    static Stream<Arguments> failures(){return Stream.of(Protocol.values()).flatMap(p->Stream.of("http","incomplete","cancel").map(kind->Arguments.of(p,kind)));}
+    static Stream<Arguments> failures(){return Stream.of(Protocol.RESPONSES,Protocol.CHAT_COMPLETIONS).flatMap(p->Stream.of("http","incomplete","cancel").map(kind->Arguments.of(p,kind)));}
     @ParameterizedTest @MethodSource("failures")
     void failedCancelledAndIncompleteAttemptsKeepOnlyLastSuccessfulPrefix(Protocol p,String kind)throws Exception{
         var entered=new CountDownLatch(1);var release=new CountDownLatch(1);

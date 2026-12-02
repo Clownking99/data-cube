@@ -98,7 +98,7 @@ class AgentConversationPaneTest {
             assertEquals(1,h.configure.get());assertTrue(h.session.conversationView().isEmpty());
         }
     }
-    @ParameterizedTest @EnumSource(Protocol.class)
+    @ParameterizedTest @EnumSource(value=Protocol.class,names={"RESPONSES","CHAT_COMPLETIONS"})
     void actualSendCtrlEnterContinuesHistoryAndViewerMatchesWire(Protocol protocol)throws Exception{
         try(var model=new Model((r,n) -> answer(protocol,true,n==1?"first answer":"second answer"));var h=new Harness(settings(model.uri(),protocol,false))){
             h.send("first user");h.settled(1);
@@ -108,7 +108,7 @@ class AgentConversationPaneTest {
             assertTrue(h.session.conversationView().orElseThrow().attempts().stream().allMatch(a -> a.historyAccepted()));
         }
     }
-    @ParameterizedTest @EnumSource(Protocol.class)
+    @ParameterizedTest @EnumSource(value=Protocol.class,names={"RESPONSES","CHAT_COMPLETIONS"})
     void toolLoopKeepsModelRoundsAndHostFactsSeparate(Protocol protocol)throws Exception{
         var tools=new HostTools(Map.of(SyntheticTool.SEARCH_CATALOG,(HostTools.Tool)i -> output(i,FactStatus.SUCCESS)),Set.of());
         try(var model=new Model((r,n) -> n==1?tool(protocol,r,true):answer(protocol,true,"after-tool"));var h=new Harness(settings(model.uri(),protocol,true),tools,null)){
@@ -124,7 +124,7 @@ class AgentConversationPaneTest {
             h.fx(() -> {assertTrue(h.visible().contains(expected));assertFalse(h.visible().contains("每轮上限 4096"));});
         }
     }
-    @ParameterizedTest @EnumSource(Protocol.class)
+    @ParameterizedTest @EnumSource(value=Protocol.class,names={"RESPONSES","CHAT_COMPLETIONS"})
     void nonStreamingSwitchUsesJsonAndReportedUsageStaysSeparateFromEstimate(Protocol protocol)throws Exception{
         try(var model=new Model((r,n) -> new Reply(SceneReplies.answer(protocol,false,false,"","","json answer",true),false));var h=new Harness(settings(model.uri(),protocol,false))){
             h.fx(() -> {var choice=h.node("agent-chat-stream",CheckBox.class);assertTrue(choice.isSelected());choice.fire();assertFalse(choice.isSelected());});

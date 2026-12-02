@@ -76,6 +76,30 @@ class AgentModelScopeTest {
     }
     private static final AgentCatalogService.Limits LIMITS=new AgentCatalogService.Limits(200,1048576,1048576,30000);
 
+    @Test void nativeOllamaRejectsScopeAndPreviewBeforeJdbcAcquisition() throws Exception {
+        var endpoint=URI.create("http://127.0.0.1:1/");
+        var existing=settings(endpoint,false,false);
+        var service=new AgentConfigurationService(directory.resolve("ollama.properties"),new AgentModelConfigurationWindowTest.Protector());
+        var nativeText=new AgentSettings(new ModelConnection("ollama","Synthetic",Protocol.OLLAMA_TEXT,endpoint,
+                "synthetic:tag",Authentication.NONE,4000),existing.profile(),KeyMode.NONE);
+        try(var keep=SecretChange.keep()){service.save(service.view().revision(),nativeText,keep);}
+        var session=session(service,2000);
+        try {
+            var consent=session.updateScopeConsent(true,true,true,true);
+            assertEquals(AgentModelSession.ScopeFailure.AUTHORIZATION,
+                    session.beginScope("catalog","s",LIMITS,consent).get(10,TimeUnit.SECONDS).error());
+            assertEquals(AgentModelSession.ScopeFailure.AUTHORIZATION,
+                    session.beginPreviewScope("catalog","s",LIMITS,consent).get(10,TimeUnit.SECONDS).error());
+            assertEquals(RuntimeFailure.Code.CONTINUATION,
+                    session.openConversation(service.view().revision()).get(10,TimeUnit.SECONDS).error());
+            assertEquals(0,fixture.opens.get());
+            assertEquals(0,fixture.prepares.get());
+            assertEquals(0,fixture.executes.get());
+            assertTrue(session.scopeView().isEmpty());
+            assertTrue(session.conversationView().isEmpty());
+        } finally { session.closeAndAwait(); }
+    }
+
     @Test void scopeConnectionsExposeOnlyRelationalDisplayFields() {
         var configs=List.of(
                 new ConnConfig("pg","PG Display",DbType.POSTGRESQL,"private-host",5432,"private-db","private-user","private-pass",Map.of("private-key","private-value")),

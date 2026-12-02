@@ -1,11 +1,12 @@
 package com.datacube.agent.runtime;
 
 import com.datacube.agent.config.AgentConfigurationService.RunSnapshot;
+import com.datacube.agent.config.AgentSettings;
 import com.datacube.agent.config.AgentSettings.Authentication;
+import com.datacube.agent.config.AgentSettings.Protocol;
 import com.datacube.agent.protocol.*;
 import com.datacube.agent.protocol.ProtocolException;
 import com.datacube.agent.protocol.ProtocolData.*;
-import java.io.ByteArrayOutputStream;
 import java.io.IOException;
 import java.net.*;
 import java.net.http.*;
@@ -19,10 +20,6 @@ import static com.datacube.agent.runtime.RuntimeFailure.Code.*;
 /** One run owns this client and bounded executor. No stream is handed to unowned readers. */
 final class JdkModelTransport {
     interface Control { void check(); void received(int bytes); void events(List<Event> events);void transportAttempted();void responseObserved(); }
-    private interface BodyDecoder<T> {
-        void accept(byte[] bytes, int length);
-        T finish();
-    }
     private static final ProxySelector DIRECT=new ProxySelector() {
         @Override public List<Proxy> select(URI uri) { return List.of(Proxy.NO_PROXY); }
         @Override public void connectFailed(URI uri,SocketAddress address,IOException failure) { }
@@ -31,7 +28,7 @@ final class JdkModelTransport {
     private final HttpClient client;
     private final AtomicInteger callbacks=new AtomicInteger();
     private volatile CompletableFuture<?> pending;
-    private volatile Body<?> body;
+    private volatile Body body;
     private volatile RuntimeFailure abortReason;
     JdkModelTransport(int timeoutMs,UUID runId) { this(timeoutMs,runId,DIRECT); }
     JdkModelTransport(int timeoutMs,UUID runId,ProxySelector proxy) {
@@ -44,36 +41,18 @@ final class JdkModelTransport {
     }
     Response request(RunSnapshot snapshot,Request request,EncodedRequest encoded,long deadline,Control control) {
         if(snapshot==null)throw new RuntimeFailure(AUTHORIZATION);
-        var decoder=ProtocolCodec.decoder(request.protocol(),request.stream(),request.limits());
-        return exchange(snapshot,encoded,request.stream(),request.limits().responseBytes(),deadline,control,new BodyDecoder<Response>() {
-            @Override public void accept(byte[] bytes,int length){control.events(decoder.accept(bytes,0,length));}
-            @Override public Response finish(){return decoder.finish();}
-        });
-    }
-
-    /** Exercises native text transport through a numeric IPv4 loopback endpoint. */
-    OllamaTextProtocol.TextResponse requestOllamaText(URI base,String model,UserInput input,Limits limits,long deadline,Control control) {
-        control.check();
-        if(base==null || !"http".equalsIgnoreCase(base.getScheme()) || !"127.0.0.1".equals(base.getHost())
-                || client.proxy().orElse(null)!=DIRECT)throw new RuntimeFailure(AUTHORIZATION);
-        EncodedRequest encoded;
-        try{encoded=OllamaTextProtocol.encode(base,model,input,limits);}
-        catch(ProtocolException failure){throw new RuntimeFailure(failure.code()==ProtocolException.Code.LIMIT?REQUEST_LIMIT:PROTOCOL);}
-
-        return exchange(null,encoded,false,limits.responseBytes(),deadline,control,new BodyDecoder<OllamaTextProtocol.TextResponse>() {
-            private final ByteArrayOutputStream bytes=new ByteArrayOutputStream();
-            @Override public void accept(byte[] chunk,int length){bytes.write(chunk,0,length);}
-            @Override public OllamaTextProtocol.TextResponse finish(){return OllamaTextProtocol.decode(bytes.toByteArray(),limits);}
-        });
-    }
-
-    private <T> T exchange(RunSnapshot snapshot,EncodedRequest encoded,boolean stream,int limit,long deadline,Control control,BodyDecoder<T> decoder) {
+        var settings=snapshot.settings().model();
+        if(settings.protocol()!=request.protocol())throw new RuntimeFailure(AUTHORIZATION);
+        if(request.protocol()==Protocol.OLLAMA_TEXT && (settings.authentication()!=Authentication.NONE || !directOllama(encoded.endpoint())
+                || !ProtocolCodec.endpoint(settings.baseUri(),settings.protocol()).equals(encoded.endpoint())))throw new RuntimeFailure(AUTHORIZATION);
+        boolean stream=request.stream();int limit=request.limits().responseBytes();
+        var decoder=ProtocolCodec.decoder(request.protocol(),stream,request.limits());
         control.check();checkAbort();char[] key=null;
         try {
             var builder=HttpRequest.newBuilder(encoded.endpoint()).timeout(Duration.ofNanos(Math.max(1,deadline-System.nanoTime())))
                     .header("Content-Type","application/json").header("Accept",stream?"text/event-stream":"application/json")
                     .header("Accept-Encoding","identity").POST(HttpRequest.BodyPublishers.ofByteArray(encoded.body()));
-            if(snapshot!=null && snapshot.settings().model().authentication()==Authentication.BEARER) {
+            if(snapshot.settings().model().authentication()==Authentication.BEARER) {
                 key=snapshot.copyKey();
                 try{
                     if(key.length==0 || key.length>8192)throw new RuntimeFailure(AUTHENTICATION);
@@ -83,9 +62,9 @@ final class JdkModelTransport {
             }
             control.check();var message=builder.build();
             control.transportAttempted();
-            CompletableFuture<HttpResponse<T>> future=client.sendAsync(message,info->{
+            CompletableFuture<HttpResponse<Response>> future=client.sendAsync(message,info->{
                 callbacks.incrementAndGet();try{
-                    control.responseObserved();control.check();var subscriber=new Body<>(decoder,control,limit);body=subscriber;
+                    control.responseObserved();control.check();var subscriber=new Body(decoder,control,limit);body=subscriber;
                     var stopped=abortReason;if(stopped!=null)subscriber.abort(stopped);
                     try{headers(info,stream,limit);}catch(RuntimeFailure safe){subscriber.abort(safe);}
                     return subscriber;
@@ -103,6 +82,8 @@ final class JdkModelTransport {
         catch(RuntimeException failure){throw new RuntimeFailure(NETWORK);}
         finally{if(key!=null)Arrays.fill(key,'\0');pending=null;body=null;}
     }
+
+    private boolean directOllama(URI uri) { return AgentSettings.isOllamaLoopback(uri) && client.proxy().orElse(null)==DIRECT; }
     private static void headers(HttpResponse.ResponseInfo info,boolean stream,int limit) {
         int status=info.statusCode();if(status<200 || status>=300)throw new RuntimeFailure(status==401||status==403?AUTHENTICATION:status==429?RATE_LIMIT:status>=500?SERVER:status>=300&&status<400?REDIRECT:HTTP_STATUS);
         var headers=info.headers();var encodings=headers.allValues("Content-Encoding");
@@ -113,17 +94,18 @@ final class JdkModelTransport {
         var lengths=headers.allValues("Content-Length");if(lengths.size()>1)throw new RuntimeFailure(RESPONSE_LIMIT);
         if(!lengths.isEmpty())try{long n=Long.parseLong(lengths.getFirst());if(n<0 || n>limit)throw new RuntimeFailure(RESPONSE_LIMIT);}catch(NumberFormatException invalid){throw new RuntimeFailure(RESPONSE_LIMIT);}
     }
-    private final class Body<T> implements HttpResponse.BodySubscriber<T> {
-        private final CompletableFuture<T> result=new CompletableFuture<>();private final BodyDecoder<T> decoder;
+    private final class Body implements HttpResponse.BodySubscriber<Response> {
+        private final CompletableFuture<Response> result=new CompletableFuture<>();private final ProtocolCodec.Decoder decoder;
         private final Control control;private final int limit;private int bytes;private volatile Flow.Subscription subscription;
-        Body(BodyDecoder<T> decoder,Control control,int limit){this.control=control;this.limit=limit;this.decoder=decoder;}
-        @Override public CompletionStage<T> getBody(){return result;}
+        Body(ProtocolCodec.Decoder decoder,Control control,int limit){this.control=control;this.limit=limit;this.decoder=decoder;}
+        @Override public CompletionStage<Response> getBody(){return result;}
         @Override public void onSubscribe(Flow.Subscription value){subscription=value;if(result.isDone())value.cancel();else value.request(1);}
         @Override public void onNext(List<ByteBuffer> buffers){
             callbacks.incrementAndGet();try{
                 if(result.isDone())return;control.check();byte[] chunk=new byte[8192];
                 for(var buffer:buffers){int length=buffer.remaining();if(length>limit-bytes)throw new RuntimeFailure(RESPONSE_LIMIT);control.received(length);bytes+=length;
-                    while(buffer.hasRemaining()){control.check();int n=Math.min(chunk.length,buffer.remaining());buffer.get(chunk,0,n);decoder.accept(chunk,n);}}
+                    while(buffer.hasRemaining()){control.check();int n=Math.min(chunk.length,buffer.remaining());buffer.get(chunk,0,n);
+                        var events=decoder.accept(chunk,0,n);if(!events.isEmpty())control.events(events);}}
                 var value=subscription;if(value!=null&&!result.isDone())value.request(1);
             }catch(RuntimeFailure safe){abort(safe);}catch(ProtocolException invalid){abort(new RuntimeFailure(invalid.code()==ProtocolException.Code.LIMIT?RESPONSE_LIMIT:PROTOCOL));}
             catch(RuntimeException failure){abort(new RuntimeFailure(NETWORK));}finally{callbacks.decrementAndGet();}

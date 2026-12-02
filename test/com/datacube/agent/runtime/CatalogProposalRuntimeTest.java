@@ -25,7 +25,7 @@ import static org.junit.jupiter.api.Assertions.*;
 /** Scoped conversation loopback: proposal wire/history/clarification and publication timing, synthetic only. */
 class CatalogProposalRuntimeTest {
     @TempDir Path directory;
-    static java.util.stream.Stream<Arguments> modes(){return Arrays.stream(Protocol.values()).flatMap(p->java.util.stream.Stream.of(false,true).map(s->Arguments.of(p,s)));}
+    static java.util.stream.Stream<Arguments> modes(){return java.util.stream.Stream.of(Protocol.RESPONSES,Protocol.CHAT_COMPLETIONS).flatMap(p->java.util.stream.Stream.of(false,true).map(s->Arguments.of(p,s)));}
     static AgentProfile profile(boolean metric){var tools=EnumSet.of(SyntheticTool.SEARCH_CATALOG,SyntheticTool.DESCRIBE_OBJECTS,SyntheticTool.PROPOSE_PREVIEW);if(metric)tools.add(SyntheticTool.GET_METRIC_DEFINITION);return new AgentProfile("synthetic",tools,true,true,RuntimeHarness.DEFAULT);}
     static LoopbackModels.Reply reply(Protocol p,boolean stream,List<RuntimeFixtures.Call> calls,String text){return stream?LoopbackModels.Reply.sse(RuntimeFixtures.stream(p,calls,text,true)):LoopbackModels.Reply.json(RuntimeFixtures.full(p,calls,text,true));}
     static String condition(String columnId,String operator,String value){return "{\"column_id\":"+RuntimeFixtures.quoted(columnId)+",\"operator\":"+RuntimeFixtures.quoted(operator)+(value==null?"":",\"value\":"+RuntimeFixtures.quoted(value))+"}";}
