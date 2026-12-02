@@ -13,6 +13,7 @@ import java.time.Duration;
 import java.util.*;
 import java.util.concurrent.*;
 import java.util.concurrent.atomic.AtomicReference;
+import java.util.function.Supplier;
 import org.junit.jupiter.api.Test;
 import org.junit.jupiter.api.io.TempDir;
 import org.junit.jupiter.params.ParameterizedTest;
@@ -106,14 +107,35 @@ class AgentCatalogRuntimeTest {
     }
     @ParameterizedTest @ValueSource(strings={"provider","release","revoke"})
     void invalidationDuringActualToolReadCannotReachContinuation(String event)throws Exception {
-        var f=new CatalogJdbcFixture(DbType.ORACLE);var entered=new CountDownLatch(1);var release=new CountDownLatch(1);
+        var f=new CatalogJdbcFixture(DbType.ORACLE);
+        var modelReached=new CountDownLatch(1);var entered=new CountDownLatch(1);var release=new CountDownLatch(1);
+        // Allow cold HTTP/driver startup in this fixture. Invalidation is synchronized at ResultSet.next().
+        var defaults=RuntimeHarness.DEFAULT;
+        var budget=new Budget(defaults.maxRows(),defaults.maxRowBytes(),defaults.maxRequestBytes(),defaults.maxResponseBytes(),
+                defaults.maxHistoryBytes(),defaults.maxToolCalls(),defaults.maxModelTurns(),30000,defaults.maxEstimatedTokens());
         f.beforeNext=()->{entered.countDown();RuntimeHarness.uninterruptible(release);};
         try(var service=new AgentCatalogService(f.manager)) {
             var grant=service.authorize("catalog","s",ALLOW,LIMITS);var input=grant.input(new UserInput("synthetic"),false);
-            try(var model=LoopbackModels.open(false,(request,n)->LoopbackModels.Reply.json(RuntimeFixtures.full(Protocol.RESPONSES,List.of(search(input.binding(),"catalog")),"",false)));
-                var harness=new RuntimeHarness(directory,model.base(),Protocol.RESPONSES,service.tools(grant))) {
+            try(var model=LoopbackModels.open(false,(request,n)->{
+                    modelReached.countDown();
+                    return LoopbackModels.Reply.json(RuntimeFixtures.full(Protocol.RESPONSES,List.of(search(input.binding(),"catalog")),"",false));
+                });var harness=new RuntimeHarness(directory,model.base(),Protocol.RESPONSES,RuntimeHarness.profile(budget),
+                        service.tools(grant),10000,Duration.ofSeconds(1))) {
                 var handle=harness.runtime.start(input);
-                try{assertTrue(entered.await(5,TimeUnit.SECONDS));switch(event){case "provider"->f.provider=f.newProvider();case "release"->f.manager.release("catalog");default->grant.close();}assertFalse(grant.current());assertEquals(Settlement.UNKNOWN,service.view().settlement());}
+                Supplier<String> progress=()->{
+                    var view=handle.view();
+                    return event+" runtime="+view+" failure="+view.failure()+" rounds="+view.rounds()+" calls="+view.calls()
+                            +" responseBytes="+view.responseBytes()+" modelRequests="+model.requests().size()
+                            +" opens="+f.opens.get()+" executes="+f.executes.get()+" nextCalls="+f.nextCalls.get();
+                };
+                try{
+                    assertTrue(modelReached.await(10,TimeUnit.SECONDS),()->"Expected initial model request. "+progress.get());
+                    assertTrue(entered.await(15,TimeUnit.SECONDS),()->"Expected catalog ResultSet.next() after the model request. "+progress.get());
+                    assertEquals(1,f.nextCalls.get());
+                    switch(event){case "provider"->f.provider=f.newProvider();case "release"->f.manager.release("catalog");default->grant.close();}
+                    assertFalse(grant.current());
+                    assertEquals(Settlement.UNKNOWN,service.view().settlement());
+                }
                 finally{release.countDown();}
                 var view=RuntimeHarness.complete(handle);assertTrue(view.failure().isPresent());assertEquals(1,model.requests().size());assertEquals(0,grant.retainedObjects());assertTrue(f.owners.getFirst().closed);assertEquals(0,service.view().livingHelpers());
             }

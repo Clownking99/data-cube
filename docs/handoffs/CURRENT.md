@@ -8,6 +8,8 @@
 
 独立复跑运行时和协议包 425 项全部通过，含本轮 13 项 HTTP 用例。共享传输保留既有协议的凭据和流式解码路径；缺运行快照的旧协议调用、自定义代理下的 Ollama 调用均在发出 HTTP 前拒绝。[本轮回环测试](../../test/com/datacube/agent/runtime/OllamaTextTransportTest.java) · [上一片主线提交 ba910df2 的 Verify](https://github.com/Clownking99/data-cube/actions/runs/46904622382)
 
+首轮主线 CI 中，Windows 的目录失效测试在等待进入模拟 JDBC 读取时超时，当时的日志无法区分请求未抵达与读取未开始。修复后，该用例分别等待回环模型收到请求和首次进入 `ResultSet.next()`，随后才切换 provider、释放连接或撤销授权，并检查在途状态和 HTTP 请求数。调整的时间预算仅用于这一合成用例。[提交 cffbe0d2 的首轮 CI](https://github.com/Clownking99/data-cube/actions/runs/46912402802)
+
 下一项是核对配置及运行入口的能力约束：梳理无凭据直连、单轮纯文本、流式开关与已启用工具的组合，在向用户展示 Ollama 选项前验证不支持的组合会在出站前被拒绝。真实 Ollama 服务兼容性另行验收。
 
 ## 2026-12-02 A4 Ollama 非流式纯文本编解码通过离线验收
