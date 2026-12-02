@@ -306,7 +306,9 @@ public final class PgDumpRunner {
             operation.cancel(); LockSupport.unpark(supervisor);
         }
         void startWorker(String name, Runnable action) {
-            Thread thread = Thread.ofVirtual().name("DataCube-pgdump-" + name).unstarted(() -> {
+            // Native pipe reads and closes can block together. Keep the bounded workers
+            // off the virtual-thread carriers needed to supervise and cancel the job.
+            Thread thread = Thread.ofPlatform().daemon().name("DataCube-pgdump-" + name).unstarted(() -> {
                 try { action.run(); }
                 catch (Error error) { fatal.compareAndSet(null, error); stop(Reason.CONTROL); }
                 catch (RuntimeException failure) { stop(Reason.CONTROL); }
@@ -386,7 +388,7 @@ public final class PgDumpRunner {
             void enqueue() {
                 for (ProcessHandle handle : descendants.values()) if (handle.isAlive() && submitted.add(handle)) pending.add(handle);
                 if (thread == null && !pending.isEmpty()) {
-                    thread = Thread.ofVirtual().name("DataCube-pgdump-handles-" + force).unstarted(this::run);
+                    thread = Thread.ofPlatform().daemon().name("DataCube-pgdump-handles-" + force).unstarted(this::run);
                     workers.add(thread); thread.start();
                 }
                 if (thread != null) LockSupport.unpark(thread);

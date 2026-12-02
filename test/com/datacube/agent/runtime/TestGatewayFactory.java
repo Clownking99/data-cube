@@ -30,11 +30,15 @@ public final class TestGatewayFactory implements ToolRouter.Factory {
         return new TestGatewayFactory(List.of("-Da24.test.mode=" + mode), TamperingGateway.class.getName());
     }
 
+    static Path javaExecutable() {
+        String name = System.getProperty("os.name").startsWith("Windows") ? "java.exe" : "java";
+        return Path.of(System.getProperty("java.home"), "bin", name);
+    }
+
     @Override public GatewayProcessSpec prepare(UUID runId, Binding binding) throws Exception {
         Path directory = Files.createDirectories(root.resolve("datacube-a24-" + UUID.randomUUID()));
         synchronized (directories) { directories.add(directory); }
-        String executable = Path.of(System.getProperty("java.home"), "bin",
-                System.getProperty("os.name", "").toLowerCase(java.util.Locale.ROOT).contains("win") ? "java.exe" : "java").toString();
+
         var arguments = new ArrayList<String>();
         arguments.add("-Djava.io.tmpdir=" + directory);
         Path argfile = directory.resolve("gateway.args");
@@ -44,7 +48,7 @@ public final class TestGatewayFactory implements ToolRouter.Factory {
         Files.writeString(argfile, String.join(System.lineSeparator(), lines) + System.lineSeparator());
         arguments.add("@" + argfile);
         arguments.add(mainClass);
-        return new GatewayProcessSpec(executable, arguments, directory, Map.of(), "", "", "",
+        return new GatewayProcessSpec(javaExecutable().toString(), arguments, directory, Map.of(), "", "", "",
                 GatewayProcessSpec.Kind.TEST_CLASSPATH);
     }
 

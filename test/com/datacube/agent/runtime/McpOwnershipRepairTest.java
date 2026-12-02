@@ -26,7 +26,7 @@ class McpOwnershipRepairTest {
                 case "stderr-flood" -> {for(int i=0;i<1000;i++){System.err.println("x".repeat(1000));System.err.flush();}Thread.sleep(60000);return;}
                 case "stdout-frame" -> {byte[] chunk=new byte[8192];Arrays.fill(chunk,(byte)'x');for(int i=0;i<=RetainedStdioClientTransport.STDOUT_FRAME_BYTES/chunk.length;i++)System.out.write(chunk);System.out.flush();Thread.sleep(60000);return;}
                 case "descendant" -> {
-                    var cmd=List.of(Path.of(System.getProperty("java.home"),"bin","java.exe").toString(),"-Drepair.mode=hold","-cp",System.getProperty("java.class.path"),Helper.class.getName());
+                    var cmd=List.of(TestGatewayFactory.javaExecutable().toString(),"-Drepair.mode=hold","-cp",System.getProperty("java.class.path"),Helper.class.getName());
                     new ProcessBuilder(cmd).inheritIO().start();System.err.println("DESCENDANT_STARTED");Thread.sleep(60000);return;
                 }
                 default -> {}
@@ -149,8 +149,10 @@ class McpOwnershipRepairTest {
             try{
                 until(()->f.child()!=null);var process=f.child();assertTrue(process.pid()>0);
                 if(mode.equals("descendant")){
-                    until(()->process.descendants().anyMatch(h->h.info().command().map(c->c.endsWith("java.exe")).orElse(false)));
-                    descendants.addAll(process.descendants().filter(h->h.info().command().map(c->c.endsWith("java.exe")).orElse(false)).toList());
+                    Path javaName = TestGatewayFactory.javaExecutable().getFileName();
+                    until(() -> process.descendants().filter(h -> h.info().command()
+                            .map(c -> Path.of(c).getFileName().equals(javaName)).orElse(false))
+                            .findFirst().map(descendants::add).orElse(false));
                 }else if(!mode.equals("hold")&&!mode.equals("bad-ready"))until(()->f.router.ownedTransport().failed());
                 else if(mode.equals("bad-ready"))until(()->!startup.isAlive());
                 f.router.abort();startup.interrupt();startup.join(5000);assertFalse(startup.isAlive());
@@ -166,7 +168,7 @@ class McpOwnershipRepairTest {
     }
     @Test void actualStdinEofEndsChildWithZeroOsExitAndAllOwnedTasks()throws Exception {
         var directory=Files.createTempDirectory(Path.of(System.getProperty("java.io.tmpdir")),"datacube-a24-");
-        var command=io.modelcontextprotocol.client.transport.ServerParameters.builder(Path.of(System.getProperty("java.home"),"bin","java.exe").toString())
+        var command=io.modelcontextprotocol.client.transport.ServerParameters.builder(TestGatewayFactory.javaExecutable().toString())
                 .args(List.of("-Drepair.mode=eof","-cp",System.getProperty("java.class.path"),Helper.class.getName())).env(Map.of()).build();
         var transport=new RetainedStdioClientTransport(command,new io.modelcontextprotocol.json.jackson3.JacksonMcpJsonMapperSupplier().get(),directory,Map.of(),()->{});
         try{
@@ -180,7 +182,7 @@ class McpOwnershipRepairTest {
 
     @Test void cancellationBeforeProcessStartStillOwnsAndKillsLateChild()throws Exception {
         var directory=Files.createTempDirectory(Path.of(System.getProperty("java.io.tmpdir")),"datacube-a24-");
-        var command=io.modelcontextprotocol.client.transport.ServerParameters.builder(Path.of(System.getProperty("java.home"),"bin","java.exe").toString())
+        var command=io.modelcontextprotocol.client.transport.ServerParameters.builder(TestGatewayFactory.javaExecutable().toString())
                 .args(List.of("-Drepair.mode=hold","-cp",System.getProperty("java.class.path"),Helper.class.getName())).env(Map.of()).build();
         var transport=new RetainedStdioClientTransport(command,new io.modelcontextprotocol.json.jackson3.JacksonMcpJsonMapperSupplier().get(),directory,Map.of(),()->{});
         var entered=new CountDownLatch(1);var release=new CountDownLatch(1);var complete=new CountDownLatch(1);
