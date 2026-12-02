@@ -20,6 +20,7 @@ public final class AgentRuntime implements AutoCloseable {
     private final AgentConfigurationService configuration;private final HostTools tools;private final long settleNanos;
     private final ToolRouter.Factory routerFactory;private final ExecutorService worker;private final ScheduledExecutorService clock;
     private final ProxySelector proxy;
+    private final Runnable beforeClaudeSubmit;
     private volatile boolean closed;private Run active;private volatile Conversation currentConversation;
     public AgentRuntime(AgentConfigurationService configuration,HostTools tools) { this(configuration,tools,Duration.ofSeconds(2)); }
     public AgentRuntime(AgentConfigurationService configuration,HostTools tools,Duration settlementTimeout) {
@@ -44,10 +45,14 @@ public final class AgentRuntime implements AutoCloseable {
         this(configuration,tools,settlementTimeout,routerFactory,worker,clock,null);
     }
     AgentRuntime(AgentConfigurationService configuration,HostTools tools,Duration settlementTimeout,ToolRouter.Factory routerFactory,ExecutorService worker,ScheduledExecutorService clock,ProxySelector proxy) {
+        this(configuration,tools,settlementTimeout,routerFactory,worker,clock,proxy,()->{});
+    }
+    AgentRuntime(AgentConfigurationService configuration,HostTools tools,Duration settlementTimeout,ToolRouter.Factory routerFactory,
+                 ExecutorService worker,ScheduledExecutorService clock,ProxySelector proxy,Runnable beforeClaudeSubmit) {
         if(configuration==null || tools==null || routerFactory==null)throw new RuntimeFailure(ARGUMENTS);
         long nanos=RuntimeData.nanos(settlementTimeout);if(nanos<TimeUnit.MILLISECONDS.toNanos(20)||nanos>TimeUnit.SECONDS.toNanos(5))throw new RuntimeFailure(ARGUMENTS);
         this.configuration=configuration;this.tools=tools;this.routerFactory=routerFactory;settleNanos=nanos;
-        this.worker=worker;this.clock=clock;this.proxy=proxy;
+        this.worker=worker;this.clock=clock;this.proxy=proxy;this.beforeClaudeSubmit=Objects.requireNonNull(beforeClaudeSubmit);
     }
     public RunHandle start(Input input) {
         if(input==null)throw new RuntimeFailure(ARGUMENTS);RunSnapshot snapshot;
@@ -87,8 +92,10 @@ public final class AgentRuntime implements AutoCloseable {
     /** A text session retains local attempts and evidence, with an independent direct request per send. */
     public Conversation openTextSession(RunSnapshot snapshot,ConversationLimits limits){
         if(snapshot==null||limits==null)throw new RuntimeFailure(ARGUMENTS);
-        if(snapshot.settings().model().protocol()!=Protocol.OLLAMA_TEXT)throw new RuntimeFailure(CONTINUATION);
-        var binding=new Binding("ollama-text",UUID.randomUUID().toString());
+        var protocol=snapshot.settings().model().protocol();
+        if(!nativeText(protocol))throw new RuntimeFailure(CONTINUATION);
+        if(protocol==Protocol.CLAUDE_MESSAGES_TEXT&&proxy!=null)throw new RuntimeFailure(AUTHORIZATION);
+        var binding=new Binding(protocol==Protocol.CLAUDE_MESSAGES_TEXT?"claude-text":"ollama-text",UUID.randomUUID().toString());
         var authority=new ScopeAuthority(binding);
         try{return publishConversation(snapshot,binding,authority,limits,new HostTools(Map.of(),Set.of()),List.of());}
         catch(RuntimeException failure){authority.close();throw failure;}
@@ -130,7 +137,7 @@ public final class AgentRuntime implements AutoCloseable {
         }
         private Conversation(RunSnapshot snapshot,Binding binding,ScopeAuthority authority,ConversationLimits limits,HostTools scopedTools,List<Context> contexts){
             this.snapshot=snapshot;this.binding=binding;this.authority=authority;this.limits=limits;this.scopedTools=scopedTools;this.contexts=contexts;scopeLease=authority.lease(binding);
-            var protocol=snapshot.settings().model().protocol();textOnly=protocol==Protocol.OLLAMA_TEXT;
+            var protocol=snapshot.settings().model().protocol();textOnly=nativeText(protocol);
             history=History.empty(protocol);if(!textOnly)token=new Continuation(this);
         }
         private boolean current(){return !closed&&!AgentRuntime.this.closed&&currentConversation==this&&snapshot.isCurrent()&&authority.isCurrent(scopeLease);}
@@ -293,15 +300,23 @@ public final class AgentRuntime implements AutoCloseable {
             var settings=snapshot.settings().model();synchronized(this){currentEvidenceIndex=requests.size();requests.add(new RequestEvidence(id,rounds+1,snapshot.revision(),settings.protocol(),settings.modelName(),new byte[0],List.of(),EvidenceStage.NOT_PREPARED,code));}
         }
         JdkModelTransport.Control control(int index,int round){return new JdkModelTransport.Control(){
+            private final boolean claude=snapshot.settings().model().protocol()==Protocol.CLAUDE_MESSAGES_TEXT;
             public void check(){Run.this.check();}public void received(int bytes){Run.this.received(bytes);}public void events(List<Event> incoming){Run.this.events(incoming,round);}
-            public void transportAttempted(){advance(EvidenceStage.TRANSPORT_ATTEMPTED);if(conversation!=null)conversation.submitted(id);}public void responseObserved(){advance(EvidenceStage.RESPONSE_OBSERVED);}
+            public void transportAttempted(){advance(EvidenceStage.TRANSPORT_ATTEMPTED);if(!claude&&conversation!=null)conversation.submitted(id);}
+            public void transportSubmitted(){if(claude&&conversation!=null)conversation.submitted(id);}
+            public void responseObserved(){advance(EvidenceStage.RESPONSE_OBSERVED);}
             public <T> T submit(Supplier<T> send){
-                if(snapshot.settings().model().protocol()!=Protocol.CLAUDE_MESSAGES_TEXT)return send.get();
+                if(!claude)return send.get();
+                beforeClaudeSubmit.run();
                 // Save publishes under the configuration monitor and invokes invalidation listeners after releasing it.
                 // Hold both monitors through async submission only, ordering it before or after a save/cancel.
                 synchronized(configuration){synchronized(Run.this){
                     if(terminal!=null)throw new RuntimeFailure(failure==null?CANCELLED:failure);
                     if(AgentRuntime.this.closed)throw new RuntimeFailure(CLOSED);
+                    if(conversation!=null){
+                        if(conversation.closed)throw new RuntimeFailure(CLOSED);
+                        if(currentConversation!=conversation)throw new RuntimeFailure(CONTINUATION);
+                    }
                     return send.get();
                 }}
             }

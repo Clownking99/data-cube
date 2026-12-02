@@ -85,7 +85,10 @@ class ClaudeRuntimeAdmissionTest {
             var context=new Context(RuntimeHarness.source(Sensitivity.PUBLIC,Completeness.COMPLETE),RuntimeHarness.json("{}"));
             assertEquals(AUTHORIZATION,assertThrows(RuntimeFailure.class,()->fixture.runtime.start(fixture.input(false,List.of(context)))).code());
             assertEquals(CONTINUATION,assertThrows(RuntimeFailure.class,()->fixture.runtime.openConversation(RuntimeHarness.BINDING,fixture.authority)).code());
-            assertEquals(CONTINUATION,assertThrows(RuntimeFailure.class,()->fixture.runtime.openTextSession(snapshot,limits)).code());
+            try(var text=fixture.runtime.openTextSession(snapshot,limits)) {
+                assertEquals(CONTINUATION,assertThrows(RuntimeFailure.class,text::continuation).code());
+                assertEquals(AUTHORIZATION,assertThrows(RuntimeFailure.class,()->text.send(USER,true)).code());
+            }
             assertEquals(CONTINUATION,assertThrows(RuntimeFailure.class,()->fixture.runtime.openConversation(snapshot,RuntimeHarness.BINDING,fixture.authority,limits)).code());
             assertEquals(base.resolve("/v1/messages"),ProtocolCodec.endpoint(base,CLAUDE));
             var request=request(base,MODEL,USER);
@@ -187,6 +190,133 @@ class ClaudeRuntimeAdmissionTest {
         }
     }
 
+    @Test void textSessionSendsEachDraftIndependentlyThroughCompletionTruncationAndCancellation() throws Exception {
+        var firstChunk=new CountDownLatch(1);var release=new CountDownLatch(1);
+        try(var model=LoopbackModels.open(false,(request,n)->switch(n){
+                    case 2->LoopbackModels.Reply.json(REPLY.replace("end_turn","max_tokens"));
+                    case 3->new LoopbackModels.Reply(200,"application/json",bytes(REPLY),Map.of(),8,
+                            ()->{},()->{firstChunk.countDown();RuntimeHarness.uninterruptible(release);},true);
+                    default->LoopbackModels.Reply.json(REPLY);
+                });var fixture=new Fixture(model.base().resolve("/"),null);
+                var conversation=fixture.runtime.openTextSession(fixture.config.snapshot(),ConversationLimits.defaults())) {
+            try{
+                var prompts=List.of("first prompt", "second 雪", "cancel this", "fresh after cancel");
+                var first=RuntimeHarness.complete(sendDraft(conversation,prompts.get(0)),Duration.ofSeconds(10));
+                assertEquals(State.COMPLETED,first.state());
+                assertEquals("",conversation.view().draft());
+
+                var truncated=RuntimeHarness.complete(sendDraft(conversation,prompts.get(1)),Duration.ofSeconds(10));
+                assertEquals(Optional.of(INCOMPLETE),truncated.failure());
+                assertEquals("风雪😀",truncated.model().orElseThrow().modelText());
+                assertEquals(Outcome.INCOMPLETE,truncated.model().orElseThrow().outcome());
+
+                var inFlight=sendDraft(conversation,prompts.get(2));
+                assertTrue(firstChunk.await(5,TimeUnit.SECONDS));
+                inFlight.cancel();
+                var cancelled=RuntimeHarness.complete(inFlight,Duration.ofSeconds(10));
+                assertEquals(State.CANCELLED,cancelled.state());assertEquals(Optional.of(CANCELLED),cancelled.failure());
+                release.countDown();
+
+                var recovered=RuntimeHarness.complete(sendDraft(conversation,prompts.get(3)),Duration.ofSeconds(10));
+                assertEquals(State.COMPLETED,recovered.state());
+                var page=conversation.view();
+                assertEquals("",page.draft());assertEquals(0,page.acceptedHistoryBytes());
+                assertEquals(4,page.attempts().size());assertEquals(4,model.requests().size());assertEquals(0,fixture.toolEffects.get());
+                assertTrue(conversation.pollRoundEvents(64).isEmpty());
+                for(int i=0;i<prompts.size();i++) {
+                    var wire=model.requests().get(i);var attempt=page.attempts().get(i);
+                    assertEquals(prompts.get(i),attempt.user().text());
+                    assertFalse(attempt.historyAccepted());assertEquals(1,attempt.run().rounds());assertEquals(0,attempt.run().calls());
+                    assertEquals(Settlement.COMPLETE,attempt.run().settlement());
+                    assertTrue(attempt.run().clientTerminated());assertTrue(attempt.run().executorTerminated());
+                    assertEquals(1,attempt.requests().size());
+                    assertEquals("POST",wire.method());assertEquals("/v1/messages",wire.path());
+                    assertEquals("Bearer "+RuntimeHarness.KEY,wire.headers().get("authorization"));
+                    assertEquals("2026-10-21",wire.headers().get("anthropic-version"));
+                    byte[] expected=ProtocolCodec.encodeClaude(request(fixture.base,MODEL,new UserInput(prompts.get(i))),OUTPUT_CAP).body();
+                    assertArrayEquals(expected,wire.body());
+                    assertArrayEquals(wire.body(),attempt.requests().getFirst().body());
+                }
+                assertEquals(model.requests().stream().mapToLong(wire->wire.body().length).sum(),page.evidenceBytes());
+            }finally{release.countDown();}
+        }
+    }
+
+    @Test void submissionDoesNotRequireConversationMonitorAndCannotClearNewerDraft() throws Exception {
+        var onWire=new CountDownLatch(1);var entered=new CountDownLatch(1);var release=new CountDownLatch(1);
+        try(var model=LoopbackModels.open(false,(request,n)->{onWire.countDown();return LoopbackModels.Reply.json(REPLY);});
+            var fixture=new Fixture(model.base().resolve("/"),null,()->{entered.countDown();RuntimeHarness.uninterruptible(release);});
+            var conversation=fixture.runtime.openTextSession(fixture.config.snapshot(),ConversationLimits.defaults())) {
+            try{
+                var handle=sendDraft(conversation,"first admission");
+                assertTrue(entered.await(5,TimeUnit.SECONDS));
+                long newerVersion;
+                synchronized(conversation) {
+                    release.countDown();
+                    // Evidence is prepared. The reversed locks would now block HTTP on this monitor.
+                    assertTrue(onWire.await(5,TimeUnit.SECONDS),"HTTP submission must progress while a conversation reader owns its monitor");
+                    conversation.draft("later input 雪");
+                    var page=conversation.view();
+                    newerVersion=page.draftVersion();
+                    assertEquals(handle.runId(),page.attempts().getFirst().run().runId());
+                }
+                assertEquals(State.COMPLETED,RuntimeHarness.complete(handle,Duration.ofSeconds(10)).state());
+                assertEquals(newerVersion,conversation.view().draftVersion());
+                assertEquals("later input 雪",conversation.view().draft());
+                assertEquals(1,model.requests().size());
+            }finally{release.countDown();}
+        }
+    }
+
+    @ParameterizedTest @ValueSource(strings={"configuration","cancel","close"})
+    void textSessionRevocationAtSubmitStopsHttpAndDoesNotConsumeAnUnsentDraft(String reason) throws Exception {
+        var entered=new CountDownLatch(1);var release=new CountDownLatch(1);
+        try(var model=LoopbackModels.open(false,(request,n)->LoopbackModels.Reply.json(REPLY));
+            var fixture=new Fixture(model.base().resolve("/"),null,()->{entered.countDown();RuntimeHarness.uninterruptible(release);});
+            var conversation=fixture.runtime.openTextSession(fixture.config.snapshot(),ConversationLimits.defaults())) {
+            try{
+                var stale=fixture.config.snapshot();
+                var handle=sendDraft(conversation,"unsent draft");
+                assertTrue(entered.await(5,TimeUnit.SECONDS));
+                long version=conversation.view().draftVersion();
+                switch(reason){
+                    case "configuration"->fixture.editCap();
+                    case "cancel"->handle.requestCancel();
+                    case "close"->conversation.close();
+                    default->throw new AssertionError(reason);
+                }
+                release.countDown();
+                var stopped=RuntimeHarness.complete(handle,Duration.ofSeconds(10));
+                assertEquals(Optional.of(reason.equals("configuration")?CONFIG_CHANGED:CANCELLED),stopped.failure());
+                if(!reason.equals("close"))assertEquals("unsent draft",conversation.view().draft());
+                assertEquals(version,conversation.view().draftVersion());
+                assertEquals(EvidenceStage.PREPARED,handle.requests().getFirst().stage());assertTrue(model.requests().isEmpty());
+                if(reason.equals("configuration"))assertEquals(CONFIG_CHANGED,assertThrows(RuntimeFailure.class,
+                        ()->fixture.runtime.openTextSession(stale,ConversationLimits.defaults())).code());
+            }finally{release.countDown();}
+        }
+    }
+
+    @Test void textSessionEnforcesUtf8DraftAndAttemptLimitsWithoutExtraRequest() throws Exception {
+        try(var model=LoopbackModels.open(false,(request,n)->LoopbackModels.Reply.json(REPLY));
+            var fixture=new Fixture(model.base().resolve("/"),null);
+            var conversation=fixture.runtime.openTextSession(fixture.config.snapshot(),new ConversationLimits(1,7,4096,4,16384))) {
+            conversation.draft("雪😀");
+            assertEquals(REQUEST_LIMIT,assertThrows(RuntimeFailure.class,()->conversation.draft("雪😀x")).code());
+            assertEquals("雪😀",conversation.view().draft());
+            var handle=conversation.sendDraft(conversation.view().draftVersion(),false);
+            assertEquals(State.COMPLETED,RuntimeHarness.complete(handle,Duration.ofSeconds(10)).state());
+            assertEquals(CONVERSATION_LIMIT,assertThrows(RuntimeFailure.class,
+                    ()->conversation.send(new UserInput("again"),false)).code());
+            assertEquals(1,conversation.view().attempts().size());assertEquals(1,model.requests().size());
+        }
+    }
+
+    private static AgentRuntime.RunHandle sendDraft(AgentRuntime.Conversation conversation,String prompt) {
+        conversation.draft(prompt);
+        return conversation.sendDraft(conversation.view().draftVersion(),false);
+    }
+
     private static long deadline(){return System.nanoTime()+TimeUnit.SECONDS.toNanos(10);}
     private static void settle(JdkModelTransport transport) {
         transport.settle(deadline());assertTrue(transport.clientTerminated());assertTrue(transport.executorTerminated());
@@ -211,6 +341,9 @@ class ClaudeRuntimeAdmissionTest {
         final URI base;
 
         Fixture(URI base,ExecutorService worker) {
+            this(base,worker,null);
+        }
+        Fixture(URI base,ExecutorService worker,Runnable beforeSubmit) {
             this.base=base;
             config=new AgentConfigurationService(directory.resolve(UUID.randomUUID()+".properties"),RuntimeHarness.PROTECTOR);
             try(var replacement=SecretChange.replace(RuntimeHarness.KEY.toCharArray())) {
@@ -221,7 +354,9 @@ class ClaudeRuntimeAdmissionTest {
                 @Override public GatewayProcessSpec prepare(UUID runId,Binding binding){toolEffects.incrementAndGet();return GatewayProcessSpec.none();}
                 @Override public ToolRouter open(ToolRouter.OpenRequest request){toolEffects.incrementAndGet();throw new AssertionError("Unexpected gateway");}
             };
-            runtime=worker==null ? new AgentRuntime(config,tools,Duration.ofSeconds(1),gateway)
+            if(beforeSubmit!=null)runtime=new AgentRuntime(config,tools,Duration.ofSeconds(1),gateway,
+                    Executors.newSingleThreadExecutor(),Executors.newSingleThreadScheduledExecutor(),null,beforeSubmit);
+            else runtime=worker==null ? new AgentRuntime(config,tools,Duration.ofSeconds(1),gateway)
                     : new AgentRuntime(config,tools,Duration.ofSeconds(1),gateway,worker,Executors.newSingleThreadScheduledExecutor());
         }
         Input input(boolean stream,List<Context> context){return new Input(USER,context,RuntimeHarness.BINDING,authority,stream);}

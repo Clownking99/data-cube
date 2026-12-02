@@ -23,6 +23,7 @@ final class JdkModelTransport {
     interface Control {
         void check(); void received(int bytes); void events(List<Event> events);void transportAttempted();void responseObserved();
         default <T> T submit(Supplier<T> send){return send.get();}
+        default void transportSubmitted() {}
     }
     private static final String CLAUDE_VERSION="2026-10-21";
     private static final ProxySelector DIRECT=new ProxySelector() {
@@ -115,7 +116,9 @@ final class JdkModelTransport {
                     }finally{callbacks.decrementAndGet();}
                 });
             });
-            pending=future;control.check();checkAbort();
+            pending=future;
+            // Draft publication may take the conversation monitor, so run it after the submission fence.
+            control.transportSubmitted();control.check();checkAbort();
             return future.get(remaining(deadline),TimeUnit.NANOSECONDS).body();
         }catch(RuntimeFailure safe){abort(safe);throw safe;}
         catch(TimeoutException failure){abort(new RuntimeFailure(TIMEOUT));throw new RuntimeFailure(TIMEOUT);}
