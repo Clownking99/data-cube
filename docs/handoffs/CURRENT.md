@@ -2,6 +2,16 @@
 
 更新：2026-12-03（Asia/Shanghai）。此页是后续会话的首个入口；历史交接中的“当前/最新”均按各自日期理解。
 
+## 2026-12-03 A4 Claude Messages 单轮 HTTP 回环传输
+
+数字回环服务收到一次 `POST /v1/messages`，版本头为 `anthropic-version: 2026-10-21`，认证头使用合成 Bearer 凭据。请求体含显式输出上限和单条用户消息。测试入口只接受本机端口，不读取已存密钥。声明长度超限时，在接收正文前拒绝；无长度的分块回复超过上限一字节时也拒绝。跨 UTF-8 字符拆包能还原原文，截断回复保留文本并标记未完成。[官方 Messages 请求格式](https://platform.claude.com/docs/en/api/messages/create)
+
+审查发现共享 HTTP 路径会在检查剩余时间前标记发送尝试。现在提交前会复核截止时间和取消状态，预先过期或取消时，发送尝试和服务端请求数均为零。收到 302、307、308 时，第二个回环服务均未收到请求；接收途中取消后，客户端和执行器都已退出。宿主、协议定向 481 项全部通过，其中 15 项覆盖本轮 Claude 传输，零跳过。[传输用例](../../test/com/datacube/agent/runtime/ClaudeMessagesTransportTest.java) · [上轮 9095f6f8 的 Verify](https://github.com/Clownking99/data-cube/actions/runs/46961687733)
+
+隔离构建完成 `jpackageImage`。主测试共 6252 项，6249 项通过，3 项外部服务用例跳过（Redis 1 项、SchemaDiff 2 项）。buildSrc 8 项全部通过。使用打包镜像中的 Java 与独立回环服务再次核对，服务端收到一次请求，输出上限为 23，镜像端把达到上限的双文本块回复标记为未完成，并正常关闭客户端与执行器。[验收日志、测试汇总与镜像探针](../agent/evidence/a4-claude-http-loopback-2026-12-03.zip)
+
+下一项把协议专用输出上限和目的地址纳入运行配置，验证旧配置兼容、凭据绑定和宿主调用，再开放桌面入口。真实 Claude 服务兼容性另验。
+
 ## 2026-12-03 A4 Claude Messages 单轮纯文本离线协议
 
 编码器写入调用方给定的模型名、正整数 `max_tokens`、一条用户消息和 `stream: false`。这里的 `max_tokens` 只控制单次输出。解码器按顺序拼接文本块，保留空白和 Unicode 字符。收到 `end_turn` 且有可读文本时判定完成，`max_tokens` 结束时保留片段并标为未完成。空白回答也标为未完成。本片拒绝工具、思考、带非空引用的内容以及其他结束原因。[官方请求与响应格式](https://platform.claude.com/docs/en/api/messages/create) · [结束原因说明](https://platform.claude.com/docs/en/build-with-claude/handling-stop-reasons)
