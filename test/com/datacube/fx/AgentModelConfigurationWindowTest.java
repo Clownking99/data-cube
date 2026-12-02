@@ -93,30 +93,205 @@ class AgentModelConfigurationWindowTest {
         }
     }
 
-    @Test void configuredClaudeIsReadOnlyAndExcludedFromTheProtocolSelector() throws Exception {
+    @Test void createsClaudeWithExplicitSessionOutputCapAndReloadDoesNotSend() throws Exception {
         var protector=new Protector();
-        var desired=new AgentSettings(new ModelConnection("claude","Claude offline",Protocol.CLAUDE_MESSAGES_TEXT,
-                URI.create("http://127.0.0.1:14444/"),"synthetic:tag",Authentication.BEARER,30000,97),
-                new AgentProfile("text",Set.of(),false,false,settings(KeyMode.SESSION).profile().budget()),KeyMode.SESSION);
-        try(var h=new Harness(protector,false)) {
-            try(var service=new AgentConfigurationService(h.file,protector);var keep=SecretChange.keep()) {
-                service.save(service.view().revision(),desired,keep);
-            }
-            byte[] original=Files.readAllBytes(h.file);
-            h.open();long revision=h.service.get().view().revision();
+        try(var model=new AgentConversationPaneTest.Model((body,n)->new AgentConversationPaneTest.Reply("{}",false));
+            var h=new Harness(protector,false)) {
+            h.open();assertFalse(Files.exists(h.file));
             h.fx(()->{
-                var protocol=h.node("agent-protocol",ComboBox.class);
-                assertEquals(java.util.List.of(Protocol.RESPONSES,Protocol.CHAT_COMPLETIONS,Protocol.OLLAMA_TEXT),protocol.getItems());
-                assertEquals(Protocol.CLAUDE_MESSAGES_TEXT,protocol.getValue());
-                assertTrue(protocol.isDisabled());
-                assertTrue(h.node("agent-save",Button.class).isDisabled());
-                assertTrue(h.node("agent-state",Label.class).getText().contains("只读"));
-                h.select("agent-protocol",Protocol.RESPONSES);
-                h.node("agent-save",Button.class).fire();
+                var selector=h.node("agent-protocol",ComboBox.class);
+                assertTrue(selector.getItems().contains(Protocol.CLAUDE_MESSAGES_TEXT));
+                assertFalse(h.node("agent-max-output-tokens",TextField.class).isVisible());
+                h.select("agent-protocol",Protocol.CLAUDE_MESSAGES_TEXT);
+                var cap=h.node("agent-max-output-tokens",TextField.class);
+                assertTrue(cap.isVisible());assertEquals("",cap.getText());
+                assertTrue(cap.getParent().getChildrenUnmodifiable().stream().anyMatch(node->node instanceof Label label&&label.getLabelFor()==cap));
+                assertEquals("http://127.0.0.1/",h.node("agent-base-url",TextField.class).getText());
+                assertEquals(Authentication.BEARER,h.node("agent-auth",ComboBox.class).getValue());
+                assertTrue(h.node("agent-auth",ComboBox.class).isDisabled());
+                assertTrue(h.node("agent-key-action",Label.class).getText().contains("尚未开放 Claude 桌面对话"));
+                assertEquals(java.util.List.of(AgentModelConfigurationWindow.Intent.KEEP,AgentModelConfigurationWindow.Intent.REPLACE),
+                        h.node("agent-key-intent",ComboBox.class).getItems());
+                assertTrue(h.node("agent-profile-tool-SEARCH_CATALOG",CheckBox.class).isDisabled());
+                assertTrue(h.node("agent-profile-send-metadata",CheckBox.class).isDisabled());
+                assertTrue(h.node("agent-profile-send-preview",CheckBox.class).isDisabled());
+                h.node("agent-display-name",TextField.class).setText("Synthetic Claude");
+                h.node("agent-base-url",TextField.class).setText(model.uri().resolve("/").toString());
+                h.node("agent-model-name",TextField.class).setText("synthetic:tag");
+                cap.setText("97");
+                h.node("agent-key",PasswordField.class).setText(KEY);
             });
-            assertEquals(revision,h.service.get().view().revision());
-            assertEquals(desired,h.service.get().snapshot().settings());
-            assertArrayEquals(original,Files.readAllBytes(h.file));
+            h.save();
+            var saved=h.service.get().snapshot().settings();
+            assertEquals(Protocol.CLAUDE_MESSAGES_TEXT,saved.model().protocol());assertEquals(97,saved.model().maxOutputTokens());
+            assertEquals(Authentication.BEARER,saved.model().authentication());assertEquals(KeyMode.SESSION,saved.keyMode());
+            assertEquals(12288,saved.profile().budget().maxEstimatedTokens());
+            assertTrue(saved.profile().tools().isEmpty());assertFalse(saved.profile().sendMetadata());assertFalse(saved.profile().sendPreview());
+            assertStoredKey(h,KEY);
+            h.fx(()->{h.window.confirmReloadWith(()->true);h.node("agent-reload",Button.class).fire();});h.settle();
+            h.fx(()->{
+                assertEquals("97",h.node("agent-max-output-tokens",TextField.class).getText());
+                assertEquals("",h.node("agent-key",PasswordField.class).getText());
+                assertEquals(AgentModelConfigurationWindow.Intent.REPLACE,h.node("agent-key-intent",ComboBox.class).getValue());
+            });
+            assertEquals(saved,h.service.get().snapshot().settings());
+            assertEquals(AgentConfigurationService.KeyStatus.INPUT_REQUIRED,h.service.get().view().keyStatus());
+            assertTrue(model.requests.isEmpty());assertEquals(0,protector.calls.get());
+        }
+    }
+
+    @Test void claudeCapAndOriginErrorsDoNotWriteAndCanBeCorrectedWithTheRightKey() throws Exception {
+        var protector=new Protector();
+        var original=claudeSettings(KeyMode.PERSISTENT);
+        try(var h=new Harness(protector,true)) {
+            seedClaude(h,original);h.open();
+            byte[] saved=Files.readAllBytes(h.file);long revision=h.service.get().view().revision();
+            for(String invalid:java.util.List.of("","0","2147483648")) {
+                h.fx(()->h.node("agent-max-output-tokens",TextField.class).setText(invalid));h.save();
+                h.fx(()->assertTrue(h.node("agent-error",Label.class).getText().contains("输出 token 上限")));
+                assertEquals(revision,h.service.get().view().revision());assertArrayEquals(saved,Files.readAllBytes(h.file));
+            }
+            h.fx(()->h.node("agent-max-output-tokens",TextField.class).setText("2147483647"));
+            for(String invalid:java.util.List.of("https://synthetic.invalid/","http://127.0.0.1:14444/v1/messages","http://localhost:14444/")) {
+                h.fx(()->h.node("agent-base-url",TextField.class).setText(invalid));h.save();
+                h.fx(()->assertTrue(h.node("agent-error",Label.class).getText().contains("Claude 地址")));
+                assertEquals(revision,h.service.get().view().revision());assertArrayEquals(saved,Files.readAllBytes(h.file));
+            }
+            h.fx(()->{
+                h.node("agent-base-url",TextField.class).setText(original.model().baseUri().toString());
+                assertEquals(AgentModelConfigurationWindow.Intent.KEEP,h.node("agent-key-intent",ComboBox.class).getValue());
+            });h.save();
+            var kept=h.service.get().snapshot().settings();
+            assertEquals(Integer.MAX_VALUE,kept.model().maxOutputTokens());assertEquals(original.profile().budget(),kept.profile().budget());
+            assertStoredKey(h,KEY);
+
+            String replacement="SYNTHETIC-CLAUDE-REPLACEMENT";
+            h.fx(()->{
+                h.node("agent-max-output-tokens",TextField.class).setText("101");
+                h.select("agent-key-intent",AgentModelConfigurationWindow.Intent.REPLACE);
+                h.node("agent-key",PasswordField.class).setText(replacement);
+            });h.save();
+            assertEquals(101,h.service.get().snapshot().settings().model().maxOutputTokens());assertStoredKey(h,replacement);
+
+            saved=Files.readAllBytes(h.file);revision=h.service.get().view().revision();
+            h.fx(()->h.node("agent-base-url",TextField.class).setText("http://127.0.0.1:14445/"));h.save();
+            h.fx(()->assertTrue(h.node("agent-error",Label.class).getText().contains("替换为新输入")));
+            assertEquals(revision,h.service.get().view().revision());assertArrayEquals(saved,Files.readAllBytes(h.file));
+            h.fx(()->{
+                h.select("agent-key-intent",AgentModelConfigurationWindow.Intent.REPLACE);
+                h.node("agent-key",PasswordField.class).setText(replacement);
+                h.node("agent-base-url",TextField.class).setText("http://127.0.0.1:14446/");
+                assertEquals("",h.node("agent-key",PasswordField.class).getText());
+                h.node("agent-key",PasswordField.class).setText(KEY);
+            });h.save();
+            h.fx(()->{h.window.confirmReloadWith(()->true);h.node("agent-reload",Button.class).fire();});h.settle();
+            h.fx(()->{
+                assertEquals("101",h.node("agent-max-output-tokens",TextField.class).getText());
+                assertEquals("http://127.0.0.1:14446/",h.node("agent-base-url",TextField.class).getText());
+                assertEquals("",h.node("agent-key",PasswordField.class).getText());
+                assertEquals(KeyMode.PERSISTENT,h.node("agent-key-mode",ComboBox.class).getValue());
+            });
+            assertStoredKey(h,KEY);
+        }
+    }
+
+    private static AgentSettings claudeSettings(KeyMode mode) {
+        return new AgentSettings(new ModelConnection("claude","Claude offline",Protocol.CLAUDE_MESSAGES_TEXT,
+                URI.create("http://127.0.0.1:14444/"),"synthetic:tag",Authentication.BEARER,30000,97),
+                new AgentProfile("text",Set.of(),false,false,settings(mode).profile().budget()),mode);
+    }
+
+    private static void seedClaude(Harness h,AgentSettings desired) {
+        try(var service=new AgentConfigurationService(h.file,h.protector);var replace=SecretChange.replace(KEY.toCharArray())) {
+            service.save(service.view().revision(),desired,replace);
+        }
+    }
+
+    private static void assertStoredKey(Harness h,String expected) {
+        char[] copy=h.service.get().snapshot().copyKey();
+        try{assertArrayEquals(expected.toCharArray(),copy);}finally{Arrays.fill(copy,'\0');}
+    }
+
+    @Test void claudeOllamaAndLegacyDraftSwitchesCannotTransferKeysOrWriteUntilSaved() throws Exception {
+        var protector=new Protector();var original=claudeSettings(KeyMode.PERSISTENT);
+        String address=original.model().baseUri().toString();
+        try(var h=new Harness(protector,true)) {
+            seedClaude(h,original);h.open();
+            byte[] disk=Files.readAllBytes(h.file);long revision=h.service.get().view().revision();
+            h.fx(()->{
+                h.node("agent-max-output-tokens",TextField.class).setText("343");
+                h.select("agent-key-intent",AgentModelConfigurationWindow.Intent.REPLACE);
+                h.node("agent-key",PasswordField.class).setText("SYNTHETIC-UNSAVED-CLAUDE");
+                h.select("agent-protocol",Protocol.OLLAMA_TEXT);
+                assertEquals("http://127.0.0.1:11434/",h.node("agent-base-url",TextField.class).getText());
+                assertEquals(Authentication.NONE,h.node("agent-auth",ComboBox.class).getValue());
+                assertEquals("",h.node("agent-key",PasswordField.class).getText());
+                h.node("agent-base-url",TextField.class).setText("http://127.0.0.1:11555/local/");
+                h.select("agent-protocol",Protocol.RESPONSES);
+                assertEquals("",h.node("agent-base-url",TextField.class).getText());
+                assertEquals(AgentModelConfigurationWindow.Intent.REPLACE,h.node("agent-key-intent",ComboBox.class).getValue());
+                h.node("agent-base-url",TextField.class).setText(address);
+                h.node("agent-model-name",TextField.class).setText("legacy-draft");
+                h.node("agent-profile-tool-SEARCH_CATALOG",CheckBox.class).setSelected(true);
+                h.select("agent-protocol",Protocol.CHAT_COMPLETIONS);
+                assertEquals("legacy-draft",h.node("agent-model-name",TextField.class).getText());
+                assertTrue(h.node("agent-profile-tool-SEARCH_CATALOG",CheckBox.class).isSelected());
+                h.select("agent-protocol",Protocol.CLAUDE_MESSAGES_TEXT);
+                assertEquals(address,h.node("agent-base-url",TextField.class).getText());
+                assertEquals("343",h.node("agent-max-output-tokens",TextField.class).getText());
+                assertEquals(KeyMode.PERSISTENT,h.node("agent-key-mode",ComboBox.class).getValue());
+                assertEquals("",h.node("agent-key",PasswordField.class).getText());
+                assertFalse(h.node("agent-profile-tool-SEARCH_CATALOG",CheckBox.class).isSelected());
+                h.select("agent-protocol",Protocol.OLLAMA_TEXT);
+                assertEquals("http://127.0.0.1:11555/local/",h.node("agent-base-url",TextField.class).getText());
+                h.select("agent-protocol",Protocol.RESPONSES);
+                assertEquals(address,h.node("agent-base-url",TextField.class).getText());
+                assertEquals("legacy-draft",h.node("agent-model-name",TextField.class).getText());
+                assertTrue(h.node("agent-profile-tool-SEARCH_CATALOG",CheckBox.class).isSelected());
+                h.node("agent-close",Button.class).fire();
+            });
+            h.window.disposal().get(5,TimeUnit.SECONDS);
+            assertEquals(revision,h.service.get().view().revision());assertArrayEquals(disk,Files.readAllBytes(h.file));
+            assertStoredKey(h,KEY);
+            h.open();
+            h.fx(()->{
+                assertEquals("97",h.node("agent-max-output-tokens",TextField.class).getText());
+                h.select("agent-protocol",Protocol.RESPONSES);
+                h.node("agent-base-url",TextField.class).setText(address);
+                h.node("agent-model-name",TextField.class).setText("legacy-model");
+                h.select("agent-key-intent",AgentModelConfigurationWindow.Intent.KEEP);
+            });h.save();
+            h.fx(()->assertTrue(h.node("agent-error",Label.class).getText().contains("替换或清除")));
+            assertEquals(revision,h.service.get().view().revision());assertArrayEquals(disk,Files.readAllBytes(h.file));
+            String legacyKey="SYNTHETIC-LEGACY-REPLACEMENT";
+            h.fx(()->{
+                h.select("agent-key-intent",AgentModelConfigurationWindow.Intent.REPLACE);
+                h.node("agent-key",PasswordField.class).setText(legacyKey);
+            });h.save();
+            assertEquals(Protocol.RESPONSES,h.service.get().snapshot().settings().model().protocol());
+            assertNull(h.service.get().snapshot().settings().model().maxOutputTokens());
+            assertStoredKey(h,legacyKey);
+
+            disk=Files.readAllBytes(h.file);revision=h.service.get().view().revision();
+            h.fx(()->{
+                h.select("agent-protocol",Protocol.CLAUDE_MESSAGES_TEXT);
+                assertEquals("",h.node("agent-max-output-tokens",TextField.class).getText());
+                h.node("agent-base-url",TextField.class).setText(address);
+                h.node("agent-model-name",TextField.class).setText("claude-model");
+                h.node("agent-max-output-tokens",TextField.class).setText("222");
+                h.select("agent-key-intent",AgentModelConfigurationWindow.Intent.KEEP);
+            });h.save();
+            h.fx(()->assertTrue(h.node("agent-error",Label.class).getText().contains("对应的新密钥")));
+            assertEquals(revision,h.service.get().view().revision());assertArrayEquals(disk,Files.readAllBytes(h.file));
+            assertStoredKey(h,legacyKey);
+            h.fx(()->{
+                h.select("agent-key-intent",AgentModelConfigurationWindow.Intent.REPLACE);
+                h.node("agent-key",PasswordField.class).setText(KEY);
+            });h.save();
+            assertEquals(Protocol.CLAUDE_MESSAGES_TEXT,h.service.get().snapshot().settings().model().protocol());
+            assertEquals(222,h.service.get().snapshot().settings().model().maxOutputTokens());
+            assertEquals(original.profile().budget(),h.service.get().snapshot().settings().profile().budget());
+            assertStoredKey(h,KEY);
         }
     }
 
