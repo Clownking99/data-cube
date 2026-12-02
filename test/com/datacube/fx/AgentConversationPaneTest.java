@@ -13,7 +13,9 @@ import javafx.scene.input.*;
 import javafx.scene.layout.StackPane;
 import org.junit.jupiter.api.Test;
 import org.junit.jupiter.params.ParameterizedTest;
+import org.junit.jupiter.params.provider.Arguments;
 import org.junit.jupiter.params.provider.EnumSource;
+import org.junit.jupiter.params.provider.MethodSource;
 import org.junit.jupiter.params.provider.ValueSource;
 import org.junit.jupiter.api.io.TempDir;
 import tools.jackson.databind.json.JsonMapper;
@@ -26,6 +28,7 @@ import java.util.*;
 import java.util.concurrent.*;
 import java.util.concurrent.atomic.*;
 import java.util.function.*;
+import java.util.stream.Stream;
 
 import static com.datacube.agent.config.AgentSettings.*;
 import static com.datacube.agent.runtime.RuntimeData.*;
@@ -208,6 +211,55 @@ class AgentConversationPaneTest {
                 var messages=JSON.readTree(model.requests.getLast()).get("messages");
                 assertEquals(1,messages.size());assertEquals("after cancellation",messages.get(0).get("content").asString());
             }finally{release.countDown();}
+        }
+    }
+
+    private static final String NATIVE_ERROR_BODY="合成错误报文不应显示";
+    static Stream<Arguments> nativeFailures(){
+        String partial="首轮合成截断片段雪";
+        return Stream.of(
+                Arguments.of(RuntimeFailure.Code.SERVER,new Reply(nativeAnswer(NATIVE_ERROR_BODY),false,503,()->{}),
+                        "模型服务返回服务器错误",null),
+                Arguments.of(RuntimeFailure.Code.INCOMPLETE,new Reply(nativeAnswer(partial).replace("\"stop\"","\"length\""),false),
+                        "模型没有返回完整回答",partial),
+                Arguments.of(RuntimeFailure.Code.PROTOCOL,new Reply(nativeAnswer(NATIVE_ERROR_BODY)+"{}",false),
+                        "模型响应格式无效或不受支持",null));
+    }
+
+    @ParameterizedTest(name="{0}") @MethodSource("nativeFailures")
+    void nativeOllamaFailureSettlesAndRequiresExplicitIndependentSend(RuntimeFailure.Code expectedCode,Reply firstReply,
+                                                                     String status,String partial)throws Exception {
+        try(var model=new Model((request,n)->n==1?firstReply:new Reply(nativeAnswer("第二次合成完整回复😀"),false));
+            var h=new Harness(nativeSettings(model.uri()))){
+            h.send("首轮合成输入");h.settled(1);
+            h.eventually(()->h.label("agent-chat-status").getText().contains(status));
+            var first=h.session.conversationView().orElseThrow().attempts().getFirst();
+            assertEquals(State.FAILED,first.run().state());
+            assertEquals(Optional.of(expectedCode),first.run().failure());
+            assertTrue(first.run().taskEnded());assertTrue(first.run().clientTerminated());assertTrue(first.run().executorTerminated());
+            assertFalse(first.historyAccepted());assertEquals(0,h.session.conversationView().orElseThrow().acceptedHistoryBytes());
+            assertEquals(1,model.requests.size(),"failure must not automatically retry");
+            if(partial!=null){
+                var response=first.run().model().orElseThrow();
+                assertEquals(Outcome.INCOMPLETE,response.outcome());assertEquals(partial,response.modelText());
+                h.eventually(()->h.visible().contains(partial)&&h.visible().contains("截断/未完成"));
+            }else assertTrue(first.run().model().isEmpty());
+            h.fx(()->assertFalse(h.visible().contains(NATIVE_ERROR_BODY)));
+
+            h.send("用户显式新输入");h.settled(2);
+            h.eventually(()->h.visible().contains("第二次合成完整回复😀")&&h.label("agent-chat-status").getText().equals("完整回答"));
+            var attempts=h.session.conversationView().orElseThrow().attempts();
+            assertEquals(State.COMPLETED,attempts.getLast().run().state());
+            assertFalse(attempts.getLast().historyAccepted());assertEquals(0,h.session.conversationView().orElseThrow().acceptedHistoryBytes());
+            assertEquals(2,model.requests.size());
+            var wire=new Model.Wire("POST","/synthetic/api/chat",false);
+            assertEquals(List.of(wire,wire),model.wire);
+            for(int i=0;i<2;i++){
+                String prompt=i==0?"首轮合成输入":"用户显式新输入";
+                assertEquals(JSON.readTree("{\"model\":\"synthetic-scene\",\"stream\":false,\"messages\":[{\"role\":\"user\",\"content\":\""+prompt+"\"}]}"),JSON.readTree(model.requests.get(i)));
+                assertEquals(1,attempts.get(i).requests().size());
+                assertArrayEquals(model.requests.get(i),attempts.get(i).requests().getFirst().body());
+            }
         }
     }
 

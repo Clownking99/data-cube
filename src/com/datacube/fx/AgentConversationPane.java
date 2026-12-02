@@ -244,7 +244,7 @@ final class AgentConversationPane {
         if(view==null)status.setText(ready()?(operation==null?"请点击新对话开始。":"准备本地对话…"):"请先配置模型和密钥。不会自动连接服务。");
         else if(!view.current()&&!closing)status.setText("模型设置已变化。请新建对话；旧内容不会自动发送到新服务。");
         else if(view.attempts().isEmpty())status.setText(nativeText?"就绪 · 每次仅发送当前输入":"就绪 · 仅发送本页输入和本会话已接受的历史");
-        else status.setText(state(view.attempts().getLast().run()));
+        else status.setText(state(view.attempts().getLast().run(),view.protocol()));
         if(invalidScope)status.setText("范围已失效，请重新授权。");
         if(session.state()==AgentModelSession.State.SUSPENDED)status.setText("应用正在关闭，停止接收新消息；正在观察本次收尾。");
         if(closing)status.setText(unsettled()?"正在关闭本页，等待运行物理收尾…":"正在清理本页…");
@@ -288,7 +288,7 @@ final class AgentConversationPane {
         }
         RoundNodes round(int number){return models.computeIfAbsent(number,n -> {var result=new RoundNodes(n);rounds.getChildren().add(result.box);return result;});}
         void update(AttemptView attempt){
-            var run=attempt.run();summary.setText(state(run));
+            var run=attempt.run();summary.setText(state(run,view.protocol()));
             for(var model:run.models()){
                 var r=round(model.round());if(!r.complete){r.complete=true;streamBytes-=r.bytes;r.bytes=0;r.text.setLength(0);r.args.setLength(0);
                     var response=model.response();r.answer.setText(response.modelText()+(response.refusal().isEmpty()?"":"\n模型拒答："+response.refusal()));
@@ -345,7 +345,15 @@ final class AgentConversationPane {
         if(run.facts().stream().anyMatch(f -> f.output().isPresent()&&f.output().orElseThrow().source().completeness()!=Completeness.COMPLETE))return "模型已回答，工具结果不完整；本次不纳入历史";
         return run.model().map(m -> outcome(m.outcome())).orElse("完成");
     }
-    private static String state(View run){return switch(run.state()){case REQUESTING->"请求中";case TOOL_RUNNING->"工具执行中";case NEEDS_CLARIFICATION->"等待补充";case COMPLETED->completed(run);case FAILED->"失败";case CANCELLING->"取消中";case CANCELLED->"已取消";case SETTLEMENT_UNKNOWN->"收尾未确认，等待物理完成；暂不能发送或新建对话";}+run.failure().map(c -> " · "+message(c)).orElse("");}
+    private static String state(View run,Protocol protocol){return switch(run.state()){case REQUESTING->"请求中";case TOOL_RUNNING->"工具执行中";case NEEDS_CLARIFICATION->"等待补充";case COMPLETED->completed(run);case FAILED->"失败";case CANCELLING->"取消中";case CANCELLED->"已取消";case SETTLEMENT_UNKNOWN->"收尾未确认，等待物理完成；暂不能发送或新建对话";}+run.failure().map(c -> " · "+runMessage(c,protocol)).orElse("");}
+    private static String runMessage(RuntimeFailure.Code code,Protocol protocol){
+        if(protocol!=Protocol.OLLAMA_TEXT)return message(code);
+        return switch(code){
+        case SERVER->"模型服务返回服务器错误。";
+        case INCOMPLETE->"模型没有返回完整回答。";
+        case PROTOCOL->"模型响应格式无效或不受支持。";
+        default->message(code);};
+    }
     private static String message(RuntimeFailure.Code code){return switch(code){case BUSY->"仍有工作未收尾，请稍后重试。";case CONFIG_CHANGED,SCOPE_CHANGED,CONTINUATION->"设置或会话已变化，请新建对话；草稿已保留。";case CLOSED->"当前暂停接收消息，草稿已保留。";case CONVERSATION_LIMIT,EVIDENCE_LIMIT,HISTORY_LIMIT,EVENT_BACKPRESSURE,REQUEST_LIMIT,RESPONSE_LIMIT->"达到内容或预算上限，请等待收尾后新建对话。";case CANCELLED->"本次请求已取消。";case TOKEN_LIMIT->"达到本次运行累计请求/响应的估算 token 额度，请检查已保存预算；该估算不是账单或模型输出上限。";default->"本次未完整完成（"+code+"），请检查模型设置或重试。";};}
     private static boolean validDraft(String text){
         if(text.length()>65536)return false;int bytes=0;
