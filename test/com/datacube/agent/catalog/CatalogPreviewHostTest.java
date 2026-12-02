@@ -22,8 +22,8 @@ class CatalogPreviewHostTest {
     static final Budget BUDGET=new Budget(200,1048576,1048576,1048576,4194304,32,8,30000,32768);
     static final AgentProfile PROFILE=new AgentProfile("preview-host",Set.of(SyntheticTool.values()),true,true,BUDGET);
     static final Permissions ALLOW_PREVIEW=new Permissions(true,true,true,true);
-    private record Setup(CatalogGrant grant,CatalogPreview.Prepared prepared,CatalogPreview.HostBinding binding,CatalogPreview.Draft draft) {}
-    private Setup prepare(AgentCatalogService service) {
+    record Setup(CatalogGrant grant,CatalogPreview.Prepared prepared,CatalogPreview.HostBinding binding,CatalogPreview.Draft draft) {}
+    static Setup prepare(AgentCatalogService service) {
         var grant=service.authorize("catalog","Exact.\"雪\"",ALLOW_PREVIEW,LIMITS);
         String id=grant.listObjects().getFirst().id();
         var binding=new CatalogPreview.HostBinding(new Object(),7,9,"Synthetic display",PROFILE,()->true);

@@ -17,7 +17,9 @@ import org.junit.jupiter.params.ParameterizedTest;
 import org.junit.jupiter.params.provider.*;
 import java.math.BigDecimal;
 import java.nio.charset.StandardCharsets;
+import java.nio.file.Files;
 import java.nio.file.Path;
+import java.security.MessageDigest;
 import java.util.*;
 import java.util.concurrent.*;
 import java.util.function.BooleanSupplier;
@@ -142,6 +144,78 @@ class AgentProposalProductTest {
         void until(BooleanSupplier check)throws Exception {long end=System.nanoTime()+TimeUnit.SECONDS.toNanos(15);while(!FxUiTestSupport.call(check::getAsBoolean)){if(System.nanoTime()>end)fail("A32 Scene condition timeout: "+session.conversationView().map(v->"current="+v.current()+", attempts="+v.attempts().stream().map(a->a.run().toString()+a.run().failure()).toList()).orElse("none")+", scope="+session.scopeView().map(v->v.valid()).orElse(false)+", draft="+node("agent-chat-draft",TextArea.class).getText()+", error="+node("agent-chat-error",Label.class).getText()+", sendDisabled="+node("agent-chat-send",Button.class).isDisabled()+", uiStatus="+node("agent-chat-status",Label.class).getText());Thread.sleep(10);}}
         public void close()throws Exception {configs.closeFromBackground();catalog.close();jdbc.catalog.manager.closeAll();fx(()->{if(pane!=null)pane.finalizeOnFx();});assertTrue(session.closedAndSettled());assertTrue(gateway.ownersEnded());}
     }
+    @ParameterizedTest @MethodSource("modes")
+    void proposedRawRowsExportOnlyAfterHostApproval(Protocol protocol, boolean stream) throws Exception {
+        try (var model = new AgentConversationPaneTest.Model((request, round) ->
+                    new AgentConversationPaneTest.Reply(PreviewProductFixtures.proposeReply(protocol, stream, request, round), stream));
+             var h = new Harness(model, protocol, stream)) {
+            new SyntheticRelationBinding(h.jdbc, "s");
+            h.jdbc.rows = List.of(Arrays.asList(null, new BigDecimal("5.25")), List.of("", new BigDecimal("4.25")),
+                    List.of("雪", new BigDecimal("3.25")), List.of("第四行", new BigDecimal("2.25")),
+                    List.of("最后一行", new BigDecimal("1.25")));
+            h.metadataScope();
+            h.send("导出 object0 的 note 和 amount，amount 大于 0.75，按 amount 降序。");
+            assertEquals(2, model.requests.size());
+            h.until(() -> h.node("agent-proposal", TitledPane.class).isVisible());
+            h.load();
+            h.consentAndPrepare();
+
+            Path target = Files.writeString(directory.resolve("proposal-report.jsonl"), "original");
+            h.fx(() -> {
+                h.scope("agent-export-mode", CheckBox.class).setSelected(true);
+                h.scope("agent-export-target", TextField.class).setText(target.toString());
+                h.scope("agent-export-rows", TextField.class).setText("5");
+                h.scope("agent-export-bytes", TextField.class).setText("8192");
+                h.scope("agent-preview-review", Button.class).fire();
+            });
+            h.until(() -> !h.scope("agent-export-approve", Button.class).isDisabled());
+            String bound = stream ? "1.11" : VALUE;
+            if (stream) {
+                h.fx(() -> {
+                    h.scope("agent-preview-condition-value-0", TextArea.class).setText(bound);
+                    assertTrue(h.scope("agent-export-approve", Button.class).isDisabled());
+                    assertTrue(h.scope("agent-preview-review-text", TextArea.class).getText().isEmpty());
+                    h.scope("agent-preview-review", Button.class).fire();
+                });
+                h.until(() -> !h.scope("agent-export-approve", Button.class).isDisabled());
+            }
+            String sql = "SELECT \"note\", \"amount\" FROM \"s\".\"object0\" WHERE \"amount\" OPERATOR(pg_catalog.>) ?::pg_catalog.numeric ORDER BY \"amount\" DESC";
+            String approved = FxUiTestSupport.call(() -> h.scope("agent-preview-review-text", TextArea.class).getText());
+            assertTrue(approved.contains("实际导出 SQL：\n" + sql + "\n"));
+            assertTrue(approved.contains("\"value\":\"" + bound + "\""));
+            assertEquals("original", Files.readString(target));
+            assertEquals(0, h.jdbc.business.get());
+            assertEquals(2, model.requests.size());
+            h.fx(() -> h.scope("agent-export-approve", Button.class).fire());
+            h.until(() -> h.scope("agent-preview-status", Label.class).getText().contains("导出完成"));
+
+            assertEquals(1, h.jdbc.business.get());
+            assertEquals(sql, h.jdbc.sql.getLast());
+            assertEquals(List.of(List.of(new BigDecimal(bound))), h.jdbc.bindings);
+            assertEquals(1, h.jdbc.rollbacks.get());
+            assertEquals(0, h.jdbc.commits.get());
+            String expected = """
+                    [{"kind":"TEXT","value":null},{"kind":"DECIMAL","value":"5.25"}]
+                    [{"kind":"TEXT","value":""},{"kind":"DECIMAL","value":"4.25"}]
+                    [{"kind":"TEXT","value":"雪"},{"kind":"DECIMAL","value":"3.25"}]
+                    [{"kind":"TEXT","value":"第四行"},{"kind":"DECIMAL","value":"2.25"}]
+                    [{"kind":"TEXT","value":"最后一行"},{"kind":"DECIMAL","value":"1.25"}]
+                    """;
+            byte[] file = Files.readAllBytes(target);
+            assertArrayEquals(expected.getBytes(StandardCharsets.UTF_8), file);
+            var receipt = FxUiTestSupport.call(() -> h.scope("agent-preview-review-text", TextArea.class).getText());
+            assertTrue(receipt.contains("实际行数：" + Files.readAllLines(target).size() + "\n"));
+            assertTrue(receipt.contains("文件字节数：" + file.length + "\n"));
+            assertTrue(receipt.contains("SHA-256：" + HexFormat.of().formatHex(MessageDigest.getInstance("SHA-256").digest(file))));
+            assertTrue(receipt.contains("实际导出 SQL：\n" + sql + "\n"));
+            assertTrue(receipt.contains("\"value\":\"" + bound + "\""));
+            assertEquals(2, model.requests.size(), "local export must not continue the model conversation");
+            assertEquals(1, h.gateway.children().size());
+            assertTrue(h.gateway.children().getFirst().waitFor(5, TimeUnit.SECONDS));
+            assertTrue(h.gateway.ownersEnded());
+        }
+    }
+
     @ParameterizedTest @MethodSource("modes")
     void proposalCardLoadExplicitConsentsPrefillReviewApproveThenOfficialMcpPreview(Protocol protocol,boolean stream)throws Exception {
         try(var model=new AgentConversationPaneTest.Model((request,round)->new AgentConversationPaneTest.Reply(round<=2?PreviewProductFixtures.proposeReply(protocol,stream,request,round):PreviewProductFixtures.reply(protocol,stream,request,round-2),stream));var h=new Harness(model,protocol,stream)) {

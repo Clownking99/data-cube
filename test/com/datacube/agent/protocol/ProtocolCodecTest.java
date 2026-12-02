@@ -103,6 +103,20 @@ class ProtocolCodecTest {
         assertEquals(LIMIT,assertThrows(ProtocolException.class,()->ProtocolCodec.encode(new Request(protocol,base.baseUri(),base.model(),base.input(),List.of(context),List.of(tool),base.history(),true,shortLimit))).code());
         assertEquals((n+3L)/4,encoded.estimate().tokens());assertFalse(encoded.toString().contains(base.model()));
     }
+    @ParameterizedTest @EnumSource(Protocol.class)
+    void existingStreamingRequestWireFormatRemainsByteExact(Protocol protocol) {
+        var tool = new ToolDefinition("lookup","Lookup",StrictJson.parse(bytes("{\"type\":\"object\"}"),256));
+        var request = new Request(protocol,URI.create("http://127.0.0.1/custom/"),"fixture",
+                new UserInput("one"),List.of(),List.of(tool),History.empty(protocol),true,Limits.defaults());
+        String expected = switch (protocol) {
+            case RESPONSES -> """
+                    {"model":"fixture","store":false,"stream":true,"input":[{"role":"user","content":"one"}],"include":["reasoning.encrypted_content"],"tools":[{"type":"function","name":"lookup","description":"Lookup","parameters":{"type":"object"}}]}""";
+            case CHAT_COMPLETIONS -> """
+                    {"model":"fixture","store":false,"stream":true,"messages":[{"role":"user","content":"one"}],"n":1,"stream_options":{"include_usage":true},"tools":[{"type":"function","function":{"name":"lookup","description":"Lookup","parameters":{"type":"object"}}}]}""";
+        };
+        assertArrayEquals(bytes(expected),ProtocolCodec.encode(request).body());
+    }
+
     @Test void apiPrefixMeansAppendExactProtocolPathAndNeverGuessV1OrEndpoint() {
         assertEquals("https://synthetic.invalid/responses",ProtocolCodec.endpoint(URI.create("https://synthetic.invalid/"),Protocol.RESPONSES).toString());
         assertEquals("https://synthetic.invalid/custom/responses/responses",ProtocolCodec.endpoint(URI.create("https://synthetic.invalid/custom/responses"),Protocol.RESPONSES).toString());

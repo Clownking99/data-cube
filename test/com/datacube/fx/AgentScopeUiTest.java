@@ -195,6 +195,65 @@ class AgentScopeUiTest {
             else h.eventually(()->h.objectList().getItems().isEmpty()&&h.scopeNode("agent-scope-apply",Button.class).isDisabled());
         }
     }
+    @Test void inspectsOnlyCompleteForeignKeysBetweenBothSelectedTablesInDatabaseOrder() throws Exception {
+        var jdbc=fixture(DbType.POSTGRESQL);
+        jdbc.structure=name->{
+            var rows=simple(name);
+            if (name.equals("object0")) {
+                rows.add(com.datacube.service.StructureJdbcRows.key(name,"fk","composite","FK",2,2,"aId","object1","zId"));
+                rows.add(com.datacube.service.StructureJdbcRows.key(name,"fk","composite","FK",2,1,"zId","object1","aId"));
+                rows.add(com.datacube.service.StructureJdbcRows.key(name,"other","not-selected","FK",1,1,"zId","object2","aId"));
+                rows.add(com.datacube.service.StructureJdbcRows.key(name,"bad","incomplete","FK",1,1,"zId","object1","private_unobserved"));
+                var hidden=com.datacube.service.StructureJdbcRows.key(name,"hidden","sensitive","FK",1,1,"aId","object1","zId");
+                hidden.put("target_visibility","REDACTED");rows.add(hidden);
+            } else if (name.equals("object1")) {
+                rows.add(com.datacube.service.StructureJdbcRows.key(name,"rev","reverse","FK",1,1,"aId","object0","zId"));
+            }
+            return rows;
+        };
+        try (var h=new Harness(jdbc,List.of(config("catalog","Synthetic",DbType.POSTGRESQL)))) {
+            h.openDialog();h.chooseConnection("catalog");h.consent();h.readCandidates("s",3);
+            h.select(0);
+            h.fx(()->assertFalse(h.scopeNode("agent-scope-inspect-keys",Button.class).isVisible()));
+            h.select(0,1);
+            h.fx(()->h.scopeNode("agent-scope-inspect-keys",Button.class).fire());
+            h.eventually(()->h.scopeNode("agent-scope-key-details",TextArea.class).isVisible());
+            h.fx(()->assertEquals("外键 \"composite\"  \"object0\" → \"object1\"\n    \"zId\" → \"aId\"\n    \"aId\" → \"zId\"\n\n外键 \"reverse\"  \"object1\" → \"object0\"\n    \"aId\" → \"zId\"",
+                    h.scopeNode("agent-scope-key-details",TextArea.class).getText()));
+            assertTrue(h.session.scopeView().isEmpty());
+            assertEquals(3,jdbc.executes.get()); // directory and the two object descriptions only
+            h.select(1,2);
+            h.fx(()->{
+                assertEquals("",h.scopeNode("agent-scope-key-details",TextArea.class).getText());
+                h.scopeNode("agent-scope-inspect-keys",Button.class).fire();
+            });
+            h.eventually(()->h.scopeNode("agent-scope-key-details",TextArea.class).getText().contains("未观察到"));
+            h.apply();
+            h.eventually(()->h.session.scopeView().map(AgentModelSession.ScopeView::valid).orElse(false));
+            h.fx(()->assertFalse(h.scopeNode("agent-scope-key-details",TextArea.class).isVisible()));
+        }
+    }
+
+    @org.junit.jupiter.params.ParameterizedTest
+    @org.junit.jupiter.params.provider.ValueSource(booleans={false,true})
+    void pendingInspectionCannotRestoreResultsAfterDeselectionOrWithdrawal(boolean withdraw) throws Exception {
+        var entered=new java.util.concurrent.CountDownLatch(1);
+        var release=new java.util.concurrent.CountDownLatch(1);
+        try (var h=new Harness(fixture(DbType.POSTGRESQL),List.of(config("catalog","Synthetic",DbType.POSTGRESQL)))) {
+            h.openDialog();h.chooseConnection("catalog");h.consent();h.readCandidates("s",3);h.select(0,1);
+            h.fixture.beforeExecute=()->{entered.countDown();AgentScopeRepairTest.block(release);};
+            try {
+                h.fx(()->h.scopeNode("agent-scope-inspect-keys",Button.class).fire());
+                assertTrue(entered.await(5,TimeUnit.SECONDS));
+                if (withdraw) h.fx(()->h.scopeNode("agent-scope-read",CheckBox.class).setSelected(false));
+                else { h.select(0);h.select(0,1); }
+            } finally { release.countDown(); }
+            h.eventually(()->!h.session.scopeOperationPending() && h.dialog.operation()==null);
+            h.fx(()->assertEquals("",h.scopeNode("agent-scope-key-details",TextArea.class).getText()));
+            assertTrue(h.session.scopeView().isEmpty());
+        }
+    }
+
     @Test void withdrawingConsentDuringApplyCancelsDescribeAndNeverPublishesScope()throws Exception {
         var entered=new java.util.concurrent.CountDownLatch(1);var release=new java.util.concurrent.CountDownLatch(1);
         try(var h=new Harness(fixture(DbType.POSTGRESQL),List.of(config("catalog","Synthetic",DbType.POSTGRESQL)))) {
@@ -216,31 +275,35 @@ class AgentScopeUiTest {
                 config("oracle","Scope Oracle",DbType.ORACLE),config("redis","Scope Redis",DbType.REDIS));
         try(var h=new Harness(fixture,conns)) {
             h.openDialog();
-            @SuppressWarnings("unchecked") var combo=(ComboBox<AgentModelSession.ConnectionChoice>)h.scopeNode("agent-scope-connection",ComboBox.class);
-            assertEquals(2,combo.getItems().size(),"only Oracle/PostgreSQL are offered");
-            assertEquals(List.of("Scope PG · PostgreSQL","Scope Oracle · Oracle"),
-                    combo.getItems().stream().map(combo.getConverter()::toString).toList());
-            String shown=h.dialogText();
-            for(String secret:List.of(HOST,USER,DATABASE,PROP))assertFalse(shown.contains(secret),secret+" must not reach the dialog");
-            assertFalse(h.scopeNode("agent-scope-preview",CheckBox.class).isSelected(),"P2 preview mode remains an explicit opt-in");
-            assertFalse(h.scopeNode("agent-scope-read-preview",CheckBox.class).isSelected());assertFalse(h.scopeNode("agent-scope-send-preview",CheckBox.class).isSelected());
-            assertFalse(h.scopeNode("agent-scope-read",CheckBox.class).isSelected());
-            assertFalse(h.scopeNode("agent-scope-send",CheckBox.class).isSelected());
+            h.fx(()->{
+                @SuppressWarnings("unchecked") var combo=(ComboBox<AgentModelSession.ConnectionChoice>)h.scopeNode("agent-scope-connection",ComboBox.class);
+                assertEquals(2,combo.getItems().size(),"only Oracle/PostgreSQL are offered");
+                assertEquals(List.of("Scope PG · PostgreSQL","Scope Oracle · Oracle"),
+                        combo.getItems().stream().map(combo.getConverter()::toString).toList());
+                String shown=h.dialogText();
+                for(String secret:List.of(HOST,USER,DATABASE,PROP))assertFalse(shown.contains(secret),secret+" must not reach the dialog");
+                assertFalse(h.scopeNode("agent-scope-preview",CheckBox.class).isSelected(),"P2 preview mode remains an explicit opt-in");
+                assertFalse(h.scopeNode("agent-scope-read-preview",CheckBox.class).isSelected());assertFalse(h.scopeNode("agent-scope-send-preview",CheckBox.class).isSelected());
+                assertFalse(h.scopeNode("agent-scope-read",CheckBox.class).isSelected());
+                assertFalse(h.scopeNode("agent-scope-send",CheckBox.class).isSelected());
+            });
             h.chooseConnection("catalog");
             h.fx(() -> {h.scopeNode("agent-scope-schema",TextField.class).setText(" Exact.\"雪\" ");
                 h.scopeNode("agent-scope-read",CheckBox.class).setSelected(true);});
-            assertTrue(h.scopeNode("agent-scope-authorize",Button.class).isDisabled(),"both metadata permissions are required");
+            h.fx(()->assertTrue(h.scopeNode("agent-scope-authorize",Button.class).isDisabled(),"both metadata permissions are required"));
             h.consent();
-            assertFalse(h.scopeNode("agent-scope-authorize",Button.class).isDisabled());
+            h.fx(()->assertFalse(h.scopeNode("agent-scope-authorize",Button.class).isDisabled()));
             h.readCandidates(" Exact.\"雪\" ",3);
             assertEquals(" Exact.\"雪\" ",fixture.boundSchema,"the exact schema is never trimmed or normalized");
-            assertTrue(h.objectList().getSelectionModel().getSelectedItems().isEmpty(),"no auto selection");
-            assertTrue(h.scopeNode("agent-scope-apply",Button.class).isDisabled());
-            h.select(0);assertFalse(h.scopeNode("agent-scope-apply",Button.class).isDisabled());
-            h.select();assertTrue(h.scopeNode("agent-scope-apply",Button.class).isDisabled());
+            h.fx(()->{
+                assertTrue(h.objectList().getSelectionModel().getSelectedItems().isEmpty(),"no auto selection");
+                assertTrue(h.scopeNode("agent-scope-apply",Button.class).isDisabled());
+            });
+            h.select(0);h.fx(()->assertFalse(h.scopeNode("agent-scope-apply",Button.class).isDisabled()));
+            h.select();h.fx(()->assertTrue(h.scopeNode("agent-scope-apply",Button.class).isDisabled()));
             h.cancelCandidate();
             h.eventually(() -> h.scopeNode("agent-scope-error",Label.class).getText().contains("候选已取消"));
-            assertTrue(h.objectList().getItems().isEmpty());
+            h.fx(()->assertTrue(h.objectList().getItems().isEmpty()));
             assertTrue(h.session.scopeView().isEmpty());
         }
     }
@@ -249,13 +312,17 @@ class AgentScopeUiTest {
         var fixture=fixture(DbType.POSTGRESQL);fixture.rows=21;
         try(var h=new Harness(fixture,List.of(config("catalog","Scope PG",DbType.POSTGRESQL)))) {
             h.openDialog();h.chooseConnection("catalog");h.consent();h.readCandidates("s",21);
-            h.fx(h.objectList().getSelectionModel()::selectAll);
-            assertEquals(21,h.objectList().getSelectionModel().getSelectedItems().size());
-            assertTrue(h.scopeNode("agent-scope-apply",Button.class).isDisabled(),"21 selected objects are not applicable");
-            assertTrue(h.scopeNode("agent-scope-selection",Label.class).getText().contains("已选 21 / 上限 20"));
+            h.fx(()->h.objectList().getSelectionModel().selectAll());
+            h.fx(()->{
+                assertEquals(21,h.objectList().getSelectionModel().getSelectedItems().size());
+                assertTrue(h.scopeNode("agent-scope-apply",Button.class).isDisabled(),"21 selected objects are not applicable");
+                assertTrue(h.scopeNode("agent-scope-selection",Label.class).getText().contains("已选 21 / 上限 20"));
+            });
             h.fx(() -> {var list=h.objectList();list.getSelectionModel().clearSelection();list.getSelectionModel().selectRange(0,20);});
-            assertEquals(20,h.objectList().getSelectionModel().getSelectedItems().size());
-            assertFalse(h.scopeNode("agent-scope-apply",Button.class).isDisabled(),"20 selected objects are applicable");
+            h.fx(()->{
+                assertEquals(20,h.objectList().getSelectionModel().getSelectedItems().size());
+                assertFalse(h.scopeNode("agent-scope-apply",Button.class).isDisabled(),"20 selected objects are applicable");
+            });
             h.cancelCandidate();
         }
     }

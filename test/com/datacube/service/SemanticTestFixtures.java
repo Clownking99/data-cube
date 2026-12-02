@@ -23,7 +23,10 @@ public final class SemanticTestFixtures {
         return prepare(service,new AgentCatalogService.Limits(200,1048576,1048576,30000));
     }
     public static Prepared prepare(AgentCatalogService service,AgentCatalogService.Limits limits) {
-        var grant=service.authorize("catalog","s",new AgentCatalogService.Permissions(true,true),limits);var names=grant.search("object",200);var byName=new HashMap<String,String>();
+        return prepare(service,limits,new AgentCatalogService.Permissions(true,true));
+    }
+    public static Prepared prepare(AgentCatalogService service,AgentCatalogService.Limits limits,AgentCatalogService.Permissions permissions) {
+        var grant=service.authorize("catalog","s",permissions,limits);var names=grant.search("object",200);var byName=new HashMap<String,String>();
         for(var row:names.rows())byName.put(field(row,"name").string(),field(row,"object_id").string());
         var ids=List.of(byName.get("object0"),byName.get("object1"));var description=grant.describe(ids);
         return new Prepared(grant,ids,columns(ids.get(0),description.rows().get(0)),columns(ids.get(1),description.rows().get(1)),description);

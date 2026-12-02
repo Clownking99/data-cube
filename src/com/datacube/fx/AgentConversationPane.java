@@ -151,7 +151,7 @@ final class AgentConversationPane {
         completeOperation();
         configuration=session.configurationView().orElse(configuration);
         if(configuration!=null&&configuration.settings().isPresent()){
-            var m=configuration.settings().orElseThrow().model();model.setText(m.modelName()+" · "+(m.protocol()==com.datacube.agent.config.AgentSettings.Protocol.RESPONSES?"Responses":"Chat Completions"));
+            var m=configuration.settings().orElseThrow().model();model.setText(m.modelName()+" · "+m.protocol().displayName());
         }else model.setText("尚未配置模型，请打开模型配置");
         var current=session.conversationView();
         if(operation==null||operationKind!=Operation.OPEN)adopt(current);

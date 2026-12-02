@@ -55,7 +55,7 @@ final class AgentModelConfigurationWindow {
         if (owner!=null) { stage.initOwner(owner); stage.initModality(Modality.WINDOW_MODAL); }
         else stage.initModality(Modality.APPLICATION_MODAL);
         if (persistentAvailable) mode.getItems().add(KeyMode.PERSISTENT);
-        label(protocol,p -> p==Protocol.RESPONSES ? "Responses" : "Chat Completions");
+        label(protocol,Protocol::displayName);
         label(auth,a -> a==Authentication.NONE ? "无认证" : "Bearer");
         label(mode,m -> m==KeyMode.PERSISTENT ? "由当前 Windows 账户保护保存" : "仅本次应用会话（默认）");
         label(intent,i -> switch(i) { case KEEP -> "保留已有密钥"; case REPLACE -> "替换为新输入"; case CLEAR -> "清除密钥"; });

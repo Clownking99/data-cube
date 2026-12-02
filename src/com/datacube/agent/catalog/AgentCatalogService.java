@@ -15,9 +15,11 @@ import java.sql.Connection;
 import java.sql.SQLException;
 import java.time.Instant;
 import java.util.*;
+import java.util.concurrent.TimeUnit;
 import java.util.concurrent.atomic.*;
 import java.util.concurrent.locks.LockSupport;
 import java.util.function.BooleanSupplier;
+import com.datacube.export.SafeResultFilePublisher;
 
 /** Host-only service slice. No default application registration, configuration loading or shared JDBC. */
 public final class AgentCatalogService implements AutoCloseable {
@@ -114,6 +116,10 @@ public final class AgentCatalogService implements AutoCloseable {
         private final AtomicReference<Preparation> semantics=new AtomicReference<>(DRAFT);
         private volatile CatalogPreview.Prepared previewDraft;
         private volatile CatalogPreview.Review previewReview;
+        private volatile CatalogExport.Review exportReview;
+        private volatile CatalogExport.Approval exportApproval;
+        private volatile long exportEdit; // increments under admission, read by the physical owner
+        private final AtomicReference<RelationJoin.Review> joinReview = new AtomicReference<>();
         final AtomicReference<CatalogPreview.Proposal> previewProposal=new AtomicReference<>();
         private long previewEdit; // admission lock
         private volatile CatalogPreview.HostBinding previewBinding;
@@ -136,6 +142,19 @@ public final class AgentCatalogService implements AutoCloseable {
         public List<CatalogScope.ScopeObject> listObjects() {
             return AgentCatalogService.this.listObjects(this);
         }
+        /** Host-only metadata inspection of an exact two-table selection. */
+        public List<DeclaredForeignKey> inspectForeignKeys(List<String> selectedIds) {
+            allowed();
+            var directory = snapshot.get();
+            if (directory == null || directory == REVOKED) throw fail(Code.CHANGED);
+            var ids = selection(directory, selectedIds);
+            if (ids.size() != 2 || directory.objects().stream().anyMatch(o -> ids.contains(o.id()) && o.kind()!=TableInfo.Kind.TABLE))
+                throw fail(Code.ARGUMENTS);
+            var rows = describe(ids).rows();
+            var result = DeclaredForeignKey.between(rows.get(0), rows.get(1));
+            allowed();
+            return result;
+        }
         /** Host-only atomic apply: validate exact selection, describe all, install object-only semantics, seal one bundle. */
         public CatalogScope applyObjects(List<String> selectedIds,String label,String version,AgentProfile profile) {
             return AgentCatalogService.this.applyObjects(this,selectedIds,label,version,profile);
@@ -154,7 +173,155 @@ public final class AgentCatalogService implements AutoCloseable {
             return AgentCatalogService.this.approvePreview(this,review,binding);
         }
         /** Immediate edit intent. Does not perform IO or mutate an approved bundle. */
-        public void discardPreviewReview() { synchronized(admission){previewReview=null;previewEdit++;} }
+        public void discardPreviewReview() { synchronized(admission){previewReview=null;previewEdit++;discardExportReview();} }
+
+        public void discardExportReview() {
+            synchronized (admission) {
+                exportEdit++;
+                exportReview=null;
+                exportApproval=null;
+            }
+        }
+
+        /** Portable local template from the current raw-row review. No bindings or approvals are retained. */
+        public byte[] reportTemplate(CatalogPreview.Review review, CatalogPreview.HostBinding host) {
+            BoundPreviewPlans.Approved plan;
+            synchronized (admission) {
+                checkExportSource(review,host,()->true);
+                plan=review.compiled.plans.get(review.queryId());
+            }
+            byte[] document=ReportTemplate.encode(plan);
+            synchronized (admission) {
+                checkExportSource(review,host,()->true);
+                return document;
+            }
+        }
+
+        public void checkTemplateReview(CatalogPreview.Review review, CatalogPreview.HostBinding host) {
+            synchronized (admission) { checkExportSource(review,host,()->true); }
+        }
+
+        public ReportTemplate inspectTemplate(CatalogPreview.Prepared prepared, byte[] bytes, CatalogPreview.HostBinding host) {
+            synchronized (admission) { checkPrepared(this,prepared,host); }
+            var template=ReportTemplate.inspect(bytes,target.type(),prepared);
+            if (template.maxRows()>Math.min(budget.maxRows(),host.profile.budget().maxRows())) throw fail(Code.PREVIEW_LIMIT);
+            synchronized (admission) { checkPrepared(this,prepared,host); }
+            return template;
+        }
+
+        /** Recompile using the newly prepared grant and supplied slot values. Issues only a fresh review. */
+        public CatalogPreview.Review reviewTemplate(CatalogPreview.Prepared prepared, byte[] document,
+                Map<String,String> parameters, CatalogPreview.HostBinding host, BooleanSupplier editCurrent) {
+            return AgentCatalogService.this.reviewPlan(this,prepared,
+                    ()->ReportTemplate.bind(document,parameters,target.type(),prepared),host,editCurrent);
+        }
+
+        boolean currentExportDetails(CatalogExport.Review review) {
+            synchronized (admission) {
+                return exportEdit == review.edit && previewReview == review.source && current()
+                        && hostCurrent(review.source.prepared.binding)
+                        && guardCurrent(review.source.editCurrent) && guardCurrent(review.editCurrent);
+            }
+        }
+
+        private void checkExportSource(CatalogPreview.Review source, CatalogPreview.HostBinding host, BooleanSupplier current) {
+            if (source==null || previewReview!=source || source.consumed) throw fail(Code.CHANGED);
+            checkPrepared(this,source.prepared,host);
+            long age=clock.getAsLong()-source.issued;
+            if (age<0 || age>=TimeUnit.MINUTES.toNanos(10) || !guardCurrent(source.editCurrent) || !guardCurrent(current))
+                throw fail(Code.CHANGED);
+        }
+
+        /** Source is a pending raw single-table review. Export requires its own host decision. */
+        public CatalogExport.Review reviewExport(CatalogPreview.Review source, CatalogExport.Request request,
+                CatalogPreview.HostBinding host, BooleanSupplier current) throws SafeResultFilePublisher.Failure {
+            long edit;
+            BoundPreviewPlans.Approved plan;
+            synchronized (admission) {
+                discardExportReview();
+                edit=exportEdit;
+                checkExportSource(source,host,current);
+                if (request==null) throw fail(Code.ARGUMENTS);
+                plan=source.compiled.plans.get(source.queryId());
+                if (plan.plan().purpose()!=PreviewPlans.Purpose.RAW_ROWS || plan.plan().aggregate()!=null)
+                    throw fail(Code.UNSUPPORTED_PREVIEW);
+            }
+            var targetFile=SafeResultFilePublisher.capture(request.target());
+            var review=new CatalogExport.Review(source,plan,targetFile,request,current,edit,
+                    Math.min(budget.runTimeoutMs(),host.profile.budget().runTimeoutMs()),
+                    Math.min(budget.maxRowBytes(),host.profile.budget().maxRowBytes()));
+            synchronized (admission) {
+                checkExportSource(source,host,current);
+                if (edit!=exportEdit) throw fail(Code.CHANGED);
+                exportReview=review;
+                return review;
+            }
+        }
+
+        public CatalogExport.Approval approveExport(CatalogExport.Review review, CatalogPreview.HostBinding host)
+                throws SafeResultFilePublisher.Failure {
+            long edit;
+            synchronized (admission) {
+                if (review==null || exportReview!=review) throw fail(Code.CHANGED);
+                checkExportSource(review.source,host,review.editCurrent);
+                exportReview=null;
+                edit=exportEdit;
+            }
+            review.target.verifyCurrent();
+            synchronized (admission) {
+                checkExportSource(review.source,host,review.editCurrent);
+                if (edit!=exportEdit) throw fail(Code.CHANGED);
+                exportApproval=new CatalogExport.Approval(review);
+                return exportApproval;
+            }
+        }
+
+        /** Reserve the reviewed operation once, before opening an export cursor or creating a temporary file. */
+        CatalogExport.Review claimExport(CatalogExport.Approval approval, CatalogPreview.HostBinding host)
+                throws SafeResultFilePublisher.Failure {
+            long edit;
+            synchronized (admission) {
+                if (approval==null || exportApproval!=approval) throw fail(Code.CHANGED);
+                exportApproval=null;
+                checkExportSource(approval.review.source,host,approval.review.editCurrent);
+                edit=exportEdit;
+            }
+            approval.review.target.verifyCurrent();
+            synchronized (admission) {
+                checkExportSource(approval.review.source,host,approval.review.editCurrent);
+                if (edit!=exportEdit) throw fail(Code.CHANGED);
+                return approval.review;
+            }
+        }
+        public com.datacube.export.CompleteExport.Receipt executeExport(CatalogExport.Approval approval,
+                CatalogPreview.HostBinding host) throws Exception {
+            var review=claimExport(approval,host);
+            var pin=target.relationBinding().orElseThrow(()->fail(Code.UNSUPPORTED_PREVIEW));
+            var job=new Job(this,()->{},()->exportEdit!=review.edit || previewReview!=review.source
+                    || !guardCurrent(review.editCurrent) || !guardCurrent(review.source.editCurrent),review.timeoutMs);
+            synchronized (admission) {
+                job.check();
+                if (!activeJob.compareAndSet(null,job)) throw fail(Code.BUSY);
+            }
+            try {
+                job.start();
+                job.check();
+                return com.datacube.export.CompleteExport.publishGuarded(approval.id(),review.target,
+                        review.request.maxRows(),review.request.maxBytes(),
+                        ()->ExportJdbcCursor.open(job,target,pin,review,this::invalidateIntent,()->{
+                            try { job.closePreviewResources(); } finally { job.finish(); }
+                        }),
+                        job::check,observationClock);
+            } catch (Exception error) {
+                // A failed rollback or close can request cancellation solely to hold the cleanup slot.
+                if (!job.cleanupOnlyCancellation || job.failureCode()!=Code.READ_FAILED) job.check();
+                throw error;
+            } finally {
+                try { job.closePreviewResources(); }
+                finally { try { job.finish(); } finally { job.releaseSlot(); } }
+            }
+        }
+
         private List<com.datacube.agent.protocol.ProtocolData.Context> contexts(BoundSemantics semantic) {
             var context=new ArrayList<com.datacube.agent.protocol.ProtocolData.Context>();
             for(var object:semantic.objects.values())context.add(context(object.row(),object.observedAt(),Completeness.COMPLETE));
@@ -172,8 +339,75 @@ public final class AgentCatalogService implements AutoCloseable {
         private com.datacube.agent.protocol.ProtocolData.Context context(StrictJson.Value value,Instant at,Completeness completeness) {
             return new com.datacube.agent.protocol.ProtocolData.Context(new Source(binding.scope(),binding.revision(),at,Sensitivity.METADATA,completeness),value);
         }
+        /** Trusted host executable aggregate policy; uses the same one-shot review/approval ticket. */
+        public CatalogPreview.Review reviewAggregate(CatalogPreview.Prepared prepared,AggregatePlans.Draft draft,CatalogPreview.HostBinding binding,BooleanSupplier editCurrent) {
+            return AgentCatalogService.this.reviewPlan(this,prepared,()->draft==null?null:draft.plan(UUID.randomUUID().toString()),binding,editCurrent);
+        }
         /** Trusted host preparation only. To change it, close this grant and prepare a newly authorized grant with fresh IDs. */
         public void installSemantics(CatalogSemantics.Snapshot snapshot){AgentCatalogService.this.install(this,snapshot);}
+        /** Reviews an installed relation using this grant's immutable observations, without acquiring JDBC. */
+        public RelationStructureReview reviewRelationStructure(String relationId) {
+            var semantic = requiredSemantics(this);
+            var entry = semantic.relations.get(CatalogSemantics.label(relationId, 128));
+            if (entry == null) throw fail(Code.AUTHORIZATION);
+            var result = RelationStructureReview.assess(target.type(), entry.row(), semantic.objects);
+            allowed();
+            return result;
+        }
+        /** Metadata-only diagnostic. Completion carries no permission or proof into a later transaction. */
+        public void recheckRelationStructure(String relationId) {
+            runRelation(this, relationId, null);
+        }
+
+        /** Confirm the selected declaration against this grant before issuing a host-only SQL review. */
+        public RelationJoin.Review confirmRelation(List<String> ids, DeclaredForeignKey selected,
+                CatalogPreview.HostBinding binding, BooleanSupplier editCurrent) {
+            synchronized (admission) {
+                previewBinding(this,binding);
+                if (semantics.get()!=DRAFT || previewPending || !guardCurrent(editCurrent)) throw fail(Code.CHANGED);
+                previewBinding=binding;
+                approvedPreviewEdit=editCurrent;
+            }
+            if (!inspectForeignKeys(ids).contains(selected)) throw fail(Code.CHANGED);
+            var descriptions=structures.get().descriptions();
+            for (String id:ids) usableStructure(descriptions.get(id));
+            var provenance=new CatalogSemantics.Provenance("datacube-host-ui","relation-review-v1",observationClock.get());
+            var relation=new CatalogSemantics.Relation("host-relation",provenance,CatalogSemantics.Status.HOST_CONFIRMED,
+                    selected.members().stream().map(DeclaredForeignKey.Member::binding).toList(),
+                    "Each visible source row",CatalogSemantics.Cardinality.MANY_TO_ONE,
+                    "Count null references separately","Retain repeated source references");
+            installSemantics(new CatalogSemantics.Snapshot(provenance,ids,List.of(),List.of(relation)));
+            return reviewRelationJoin(relation.id(),new RelationStructureReview.Witness(selected.name(),"FK"));
+        }
+
+        /** A sensitive host-only review. Nothing is sent to a model. Each new review replaces its predecessor. */
+        public RelationJoin.Review reviewRelationJoin(String relationId) {
+            return reviewRelationJoin(relationId,null);
+        }
+
+        private RelationJoin.Review reviewRelationJoin(String relationId,RelationStructureReview.Witness selectedKey) {
+            synchronized (admission) {
+                previewAllowed();
+                if (activeJob.get() != null) throw fail(Code.BUSY);
+                joinReview.set(null);
+                var semantic = requiredSemantics(this);
+                var entry = semantic.relations.get(CatalogSemantics.label(relationId, 128));
+                if (entry == null) throw fail(Code.AUTHORIZATION);
+                if (target.relationBinding().isEmpty()) throw fail(Code.UNSUPPORTED_PREVIEW);
+                var review = RelationJoin.review(relationId, target.type(), semantic, entry.row(), nativeIds(this,semantic), schema, selectedKey);
+                joinReview.set(review);
+                check();
+                return review;
+            }
+        }
+
+        public void discardRelationJoinReview() { joinReview.set(null); }
+
+        /** The host explicitly approves the exact reviewed statement and consumes that review once. */
+        public RelationJoin.Counts approveAndExecuteRelationJoin(RelationJoin.Review review) {
+            if (review == null) throw fail(Code.AUTHORIZATION);
+            return runRelation(this, review.relationId, review);
+        }
         /** Trusted host only; concrete bindings are immutable approvals, never model arguments. */
         public void installPreviewPlans(PreviewPlans.Snapshot snapshot){AgentCatalogService.this.installPreviews(this,snapshot);}
         /** Explicit host review of sensitive approvals. Never automatically sent as metadata. */
@@ -201,7 +435,7 @@ public final class AgentCatalogService implements AutoCloseable {
             return AgentCatalogService.this.describe(this,objectIds,()->{},()->false,budget.maxRows(),budget.maxRowBytes());
         }
         private void invalidateIntent() {
-            revoked.set(true);previewDraft=null;previewReview=null;previewProposal.set(null);authority.close();snapshot.set(REVOKED);structures.set(REVOKED_STRUCTURES);semantics.set(REVOKED_SEMANTICS);previewResults.revoke();activeGrant.compareAndSet(this,null);
+            revoked.set(true);exportReview=null;exportApproval=null;joinReview.set(null);previewDraft=null;previewReview=null;previewProposal.set(null);authority.close();snapshot.set(REVOKED);structures.set(REVOKED_STRUCTURES);semantics.set(REVOKED_SEMANTICS);previewResults.revoke();activeGrant.compareAndSet(this,null);
             Job job=activeJob.get();if(job!=null&&job.grant==this)job.requestCancel();
         }
         @Override public void close() {
@@ -349,12 +583,15 @@ public final class AgentCatalogService implements AutoCloseable {
         if(activeJob.get()!=null)throw fail(Code.BUSY);
     }
     private CatalogPreview.Review reviewPreview(CatalogGrant grant,CatalogPreview.Prepared prepared,CatalogPreview.Draft draft,CatalogPreview.HostBinding binding,BooleanSupplier editCurrent) {
+        return reviewPlan(grant,prepared,()->draft==null?null:new PreviewPlans.Plan(UUID.randomUUID().toString(),draft.objectId(),draft.projection(),draft.conditions(),draft.order(),PreviewPlans.Purpose.RAW_ROWS,List.of(),draft.maxRows()),binding,editCurrent);
+    }
+    private CatalogPreview.Review reviewPlan(CatalogGrant grant,CatalogPreview.Prepared prepared,java.util.function.Supplier<PreviewPlans.Plan> factory,CatalogPreview.HostBinding binding,BooleanSupplier editCurrent) {
         try {
             var nativeIds=new HashMap<String,Long>();long edit;
-            synchronized(admission){grant.previewReview=null;edit=++grant.previewEdit;if(!guardCurrent(editCurrent))throw fail(Code.CHANGED);checkPrepared(grant,prepared,binding);for(var object:grant.snapshot.get().objects())nativeIds.put(object.id(),object.databaseId());}
-            if(draft==null||!prepared.ids.contains(draft.objectId())||draft.maxRows()>Math.min(grant.budget.maxRows(),binding.profile.budget().maxRows()))throw fail(Code.ARGUMENTS);
+            synchronized(admission){grant.discardExportReview();grant.previewReview=null;edit=++grant.previewEdit;if(!guardCurrent(editCurrent))throw fail(Code.CHANGED);checkPrepared(grant,prepared,binding);for(var object:grant.snapshot.get().objects())nativeIds.put(object.id(),object.databaseId());}
+            var plan=factory.get();
+            if(plan==null||!prepared.ids.contains(plan.objectId())||plan.maxRows()>Math.min(grant.budget.maxRows(),binding.profile.budget().maxRows()))throw fail(Code.ARGUMENTS);
             var state=(Preparation)prepared.state;
-            var plan=new PreviewPlans.Plan(UUID.randomUUID().toString(),draft.objectId(),draft.projection(),draft.conditions(),draft.order(),PreviewPlans.Purpose.RAW_ROWS,List.of(),draft.maxRows());
             var compiled=BoundPreviewPlans.bindReviewed(new PreviewPlans.Snapshot(state.snapshot().provenance,List.of(plan)),grant.target.type(),state.snapshot(),nativeIds);
             beforePreviewInstall.run();
             synchronized(admission){checkPrepared(grant,prepared,binding);if(grant.previewEdit!=edit||!guardCurrent(editCurrent))throw fail(Code.CHANGED);
@@ -372,7 +609,7 @@ public final class AgentCatalogService implements AutoCloseable {
                 if(review==null)throw fail(Code.CHANGED);checkPrepared(grant,review.prepared,binding);
                 long age=clock.getAsLong()-review.issued;
                 if(grant.previewReview!=review||review.consumed||!guardCurrent(review.editCurrent)||age<0||age>=java.util.concurrent.TimeUnit.MINUTES.toNanos(10))throw fail(Code.CHANGED);
-                review.consumed=true;grant.previewReview=null;grant.approvedPreviewEdit=review.editCurrent;
+                review.consumed=true;grant.previewReview=null;grant.discardExportReview();grant.approvedPreviewEdit=review.editCurrent;
                 var state=(Preparation)review.prepared.state;
                 if(!grant.semantics.compareAndSet(state,new Preparation(state.snapshot(),review.compiled,true,true)))throw fail(Code.CHANGED);
                 grant.previewPending=false;
@@ -433,6 +670,66 @@ public final class AgentCatalogService implements AutoCloseable {
         synchronized(admission){grant.allowed();if(grant.previewPending||!grant.permissions.readPreview())throw fail(Code.AUTHORIZATION);if(activeJob.get()!=null)throw fail(Code.BUSY);
             if(grant.structures.get()!=structures||grant.snapshot.get()!=names||!grant.semantics.compareAndSet(state,new Preparation(state.snapshot(),candidate,true,false)))throw fail(Code.CHANGED);grant.check();}
     }
+    private static Map<String,Long> nativeIds(CatalogGrant grant, BoundSemantics semantic) {
+        var ids = new HashMap<String, Long>();
+        for (var object : grant.snapshot.get().objects()) {
+            if (semantic.objects.containsKey(object.id())) ids.put(object.id(), object.databaseId());
+        }
+        return ids;
+    }
+
+    private RelationJoin.Counts runRelation(CatalogGrant grant, String relationId, RelationJoin.Review approved) {
+        var semantic = requiredSemantics(grant);
+        var entry = semantic.relations.get(CatalogSemantics.label(relationId, 128));
+        if (entry == null) throw fail(Code.AUTHORIZATION);
+        var hostBudget = grant.previewBinding==null ? null : grant.previewBinding.profile.budget();
+        int timeout=grant.budget.runTimeoutMs();
+        int resultBytes=Math.min(grant.budget.maxRowBytes(),grant.budget.maxResponseBytes());
+        if (hostBudget!=null) {
+            timeout=Math.min(timeout,hostBudget.runTimeoutMs());
+            resultBytes=Math.min(resultBytes,Math.min(hostBudget.maxRowBytes(),hostBudget.maxResponseBytes()));
+        }
+        var job = new Job(grant, () -> {}, () -> approved != null && grant.joinReview.get() != approved,timeout);
+        synchronized (admission) {
+            grant.allowed();
+            if (approved != null) {
+                grant.previewAllowed();
+                if (approved.used || grant.joinReview.get() != approved) throw fail(Code.AUTHORIZATION);
+            }
+            if (!activeJob.compareAndSet(null, job)) throw fail(Code.BUSY);
+            if (approved != null) approved.used = true;
+        }
+        RelationJoin.Counts counts = null;
+        try {
+            try {
+                job.start();
+                job.check();
+                var connection = RelationPreflight.openChecked(job, grant.target, semantic, entry.row(), nativeIds(grant,semantic),
+                        grant.schema, observationClock, grant::invalidateIntent, approved);
+                if (approved != null) {
+                    counts = RelationJoin.execute(job, connection, approved);
+                    counts.checkBudget(resultBytes);
+                }
+            } finally {
+                try { job.closePreviewResources(); } finally { job.finish(); }
+            }
+            job.check();
+            grant.allowed();
+            if (approved != null) {
+                grant.previewAllowed();
+                if (!grant.joinReview.compareAndSet(approved,null)) throw fail(Code.CANCELLED);
+            }
+            return counts;
+        } catch (Failure safe) {
+            throw safe;
+        } catch (SQLException | RuntimeException failed) {
+            throw fail(job.failureCode());
+        } finally {
+            if (approved != null) grant.joinReview.compareAndSet(approved,null);
+            job.releaseSlot();
+        }
+    }
+
     private ToolOutput preview(CatalogGrant grant,HostTools.Invocation invocation) {
         invocation.requireAuthority(grant.authority);grant.previewAllowed();if(!invocation.binding().equals(grant.binding))throw fail(Code.AUTHORIZATION);
         var preparation=grant.semantics.get();var plans=preparation.preview();String id=invocation.call().arguments().field("query_id").orElseThrow().string();var plan=plans==null?null:plans.plans.get(id);grant.check();if(plan==null)throw fail(Code.AUTHORIZATION);
@@ -464,6 +761,7 @@ public final class AgentCatalogService implements AutoCloseable {
                 "object_id",plan.plan().objectId(),"structure_observation_id",plan.observationId(),"semantic_snapshot_identity",preparation.snapshot().identity,
                 "plan_source",BoundSemantics.source(preparation.preview().provenance),"query_observed_at",observed.toString(),"observation_boundary","SINGLE_QUERY_IN_READ_ONLY_TRANSACTION",
                 "columns",StrictJson.array(columns),"retained_rows",rows.size(),"total_rows",complete?rows.size():null,"complete",complete,"truncated",!complete,"truncated_reason",reason);
+        if(plan.plan().aggregate()!=null){var fields=new LinkedHashMap<String,StrictJson.Value>();for(String name:payload.fieldNames())fields.put(name,BoundSemantics.field(payload,name));fields.put("aggregate_policy",BoundAggregate.description(plan.plan().aggregate()));fields.put("aggregate_result_complete",BoundSemantics.field(AgentStructureSnapshot.json("value",complete),"value"));payload=StrictJson.object(fields);}
         return new ToolOutput(new Source(grant.binding.scope(),grant.binding.revision(),observed,Sensitivity.PREVIEW,complete?Completeness.COMPLETE:Completeness.TRUNCATED),FactStatus.SUCCESS,payload,rows,Set.of(handle));
     }
     private ToolOutput previewStatus(CatalogGrant grant,HostTools.Invocation invocation) {
@@ -474,6 +772,10 @@ public final class AgentCatalogService implements AutoCloseable {
             var status=AgentStructureSnapshot.json("result_ref",handle,"query_id",BoundSemantics.field(payload,"query_id"),"state","SETTLED","complete",BoundSemantics.field(payload,"complete"),"truncated",BoundSemantics.field(payload,"truncated"),
                     "retained_rows",BoundSemantics.field(payload,"retained_rows"),"total_rows",BoundSemantics.field(payload,"total_rows"),"truncated_reason",BoundSemantics.field(payload,"truncated_reason"),
                     "query_observed_at",BoundSemantics.field(payload,"query_observed_at"),"structure_observation_id",BoundSemantics.field(payload,"structure_observation_id"),"observation_boundary",BoundSemantics.field(payload,"observation_boundary"));
+            if(payload.field("aggregate_policy").isPresent()) {
+                var fields=new LinkedHashMap<String,StrictJson.Value>();for(String name:status.fieldNames())fields.put(name,BoundSemantics.field(status,name));
+                fields.put("aggregate_policy",BoundSemantics.field(payload,"aggregate_policy"));status=StrictJson.object(fields);
+            }
             var output=new ToolOutput(result.source(),FactStatus.SUCCESS,status,List.of());job.check();HostTools.outputEnvelope(output).utf8(Math.min(grant.budget.maxResponseBytes(),Math.min(invocation.maxEnvelopeBytes(),invocation.remainingHistoryBytes())));return output;
         });
     }
@@ -775,8 +1077,11 @@ public final class AgentCatalogService implements AutoCloseable {
         }
         volatile Thread watcher,canceller;
         Job(CatalogGrant grant,Runnable externalCheck,BooleanSupplier externalCancelled) {
+            this(grant,externalCheck,externalCancelled,grant.budget.runTimeoutMs());
+        }
+        Job(CatalogGrant grant,Runnable externalCheck,BooleanSupplier externalCancelled,int timeoutMs) {
             this.grant=grant;this.externalCheck=externalCheck;this.externalCancelled=externalCancelled;
-            deadline=clock.getAsLong()+java.util.concurrent.TimeUnit.MILLISECONDS.toNanos(grant.budget.runTimeoutMs());
+            deadline=clock.getAsLong()+java.util.concurrent.TimeUnit.MILLISECONDS.toNanos(timeoutMs);
         }
         void requestCancel() { cancelled.set(true);control.requestCancellation(); }
         Code failureCode() {

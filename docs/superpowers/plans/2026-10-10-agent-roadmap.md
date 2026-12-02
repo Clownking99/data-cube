@@ -68,3 +68,32 @@
 - [Claude](https://platform.claude.com/docs/en/agents-and-tools/tool-use/overview)、[Gemini](https://ai.google.dev/gemini-api/docs/function-calling)、[DeepSeek](https://api-docs.deepseek.com/guides/tool_calls/)、[通义](https://www.alibabacloud.com/help/en/model-studio/qwen-function-calling)、[Ollama](https://docs.ollama.com/capabilities/tool-calling)
 
 参考于 2026-10-10 核对；具体 SDK 坐标与协议以 A0 实际解析、锁定和执行为准。
+
+## A4 首片：已有模型协议的能力基线
+
+配置目前只接受 `RESPONSES` 和 `CHAT_COMPLETIONS`。两者共用模型连接设置，但请求体、响应解码和工具结果续接各自有不同的格式。下面的证据来自本地实现与合成测试，真实模型的兼容性仍待验。
+
+| 已有协议 | 请求路径和输入 | 工具结果续接 | 离线验收入口 |
+| --- | --- | --- | --- |
+| Responses | 基础地址加 `/responses`，输入为 `input` | `function_call_output` 按 `call_id` 回传 | 协议编解码测试覆盖完整、流式、用量与续接。产品提案用例经过本地 MCP。 |
+| Chat Completions | 基础地址加 `/chat/completions`，输入为 `messages` | `role=tool` 消息按 `tool_call_id` 回传 | 同一组合成场景覆盖完整与流式消息，分别核对该协议的原生格式。 |
+
+下一项先处理新增协议前的分派。当前配置读取会拒绝未知协议，但编码器、解码器和配置窗口中的部分二选一分支会把未来的枚举值当作已有协议。先让端点、请求及续接格式、用量字段、解码器与界面名称对已支持协议显式分派，让编译器指出新增协议尚未处理的位置。用合成旧配置及两种协议的固定报文核对兼容性。Claude、Gemini 和 Ollama 的原生适配与真实服务能力分别验收。
+
+[协议编解码](../../../src/com/datacube/agent/protocol/ProtocolCodec.java) · [协议测试](../../../test/com/datacube/agent/protocol/ProtocolCodecTest.java) · [旧配置和未知协议测试](../../../test/com/datacube/agent/config/ConfigurationCodecTest.java)
+
+### 既有协议分派的验收结果
+
+端点后缀、请求输入字段及界面名称由协议枚举显式声明。编码与实际发送内容查看共用同一输入字段，配置下拉框和对话面板共用显示名称。请求控制、工具定义、工具结果续接、响应解码和用量字段由五处穷举分派处理。SSE 结束标记仍交给各协议的适配器判定。
+
+固定 UTF-8 报文验证两种既有协议的流式工具请求逐字节相同。跨版本合成验证使用上一轮冻结源码写入无密钥配置，在当前源码下重新读取并核对完整设置，覆盖两种协议、基础地址、自定义模型名、权限及包括 20 行和 512 tokens 在内的旧预算。
+
+编译对照先用原枚举独立编译 ProtocolCodec 和 JsonFields，均正常退出。仅在独占目录的源码副本添加一个带有效名称、路径与输入字段的枚举值，JDK 分别在四处分派和一处用量分派报缺失分支；核实了五条原始诊断和编译器退出码。该占位值只用于编译对照。
+
+定向 26 套 460 项通过，全量 429 套中 6127 项通过、3 项真实服务用例跳过，零失败、错误。buildSrc 强制重跑 8 项通过。打包镜像 69 项通过，49 个 MCP 子进程均退出。1055 项输入及阶段工具通过身份校验。[回执和原始证据](../../agent/evidence/a4-protocol-dispatch-2026-12-02.raw.zip)，SHA-256 为 `0f2e520e1b831e669f7b7c526e5955a8655443fb105ddd11f269198ada4246a7`。
+
+### A4 下一片：Ollama 原生文本协议的离线验证
+
+先选 Ollama 的非流式纯文本对话，作为第三种协议的首个独立切片。已有的数字 loopback 模型夹具可以捕获请求路径和原始报文，也可以分段返回固定响应；实现和验收都可在没有本机模型服务的条件下进行。
+
+从纯协议层开始，先核对原生文本请求与完整响应契约，再用固定样例验证模型名、用户消息、响应正文和结束标志。请求编码继续执行现有字节预算，响应缺字段、超限或未完成时分别核对失败及不完整状态。把原生续接标识、流式帧、工具调用和异常恢复各列为后续能力，未覆盖的形态在宿主入口明确拒绝。接入配置窗口前，先在合成服务核对真实发出的请求和 UI 能力范围。真实模型兼容性另行验收。

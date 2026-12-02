@@ -1,5 +1,6 @@
 package com.datacube.agent.catalog;
 
+import com.datacube.agent.protocol.ProtocolException;
 import com.datacube.agent.protocol.StrictJson;
 import com.datacube.agent.runtime.HostTools;
 import com.datacube.agent.runtime.RuntimeData.ToolOutput;
@@ -28,10 +29,9 @@ final class PreviewJdbcReader {
     private static final class CellLimit extends RuntimeException {CellLimit(){super(null,null,false,false);}}
     static ToolOutput execute(Owner owner,ConnectionManager.AgentReadTarget target,BoundPreviewPlans.Approved plan,
                               int cap,int rowBytes,int envelopeBytes,Output output,Runnable changed)throws SQLException {
-        owner.check();Connection connection=target.openDedicated();owner.own(connection::close,connection::isClosed);owner.check();
-        connection.setAutoCommit(false);owner.own(connection::rollback,()->false);owner.check();if(connection.getAutoCommit())throw denied();owner.check();
-        for(String sql:PreviewPreflight.setup(target.type()))fixed(owner,connection,sql);
-        preflight(owner,connection,plan,changed);owner.check();
+        Connection connection = beginReadOnly(owner, target, false);
+        preflight(owner, connection, plan.db(), plan.schema(), plan.table(), plan.nativeId(), plan.referenced().values(), changed);
+        owner.check();
         var statement=connection.prepareStatement(plan.sqlFor(cap),ResultSet.TYPE_FORWARD_ONLY,ResultSet.CONCUR_READ_ONLY);var lease=owner.own(statement::close,statement::isClosed);owner.check();
         SqlExecutionControl.Activation activation=null;
         try {
@@ -42,22 +42,40 @@ final class PreviewJdbcReader {
             finally{owner.close(rowLease);}
         }finally{try{owner.close(lease);}finally{if(activation!=null)owner.control().release(activation);}}
     }
+    static Connection beginReadOnly(Owner owner, ConnectionManager.AgentReadTarget target, boolean consistentSnapshot) throws SQLException {
+        owner.check();
+        Connection connection = target.openDedicated();
+        owner.own(connection::close, connection::isClosed);
+        owner.check();
+        connection.setAutoCommit(false);
+        owner.own(connection::rollback, () -> false);
+        owner.check();
+        if (connection.getAutoCommit()) throw denied();
+        for (String sql : PreviewPreflight.setup(target.type())) {
+            if (consistentSnapshot && target.type() == DbType.POSTGRESQL && sql.equals("SET TRANSACTION READ ONLY")) {
+                sql = "SET TRANSACTION ISOLATION LEVEL REPEATABLE READ, READ ONLY";
+            }
+            fixed(owner, connection, sql);
+        }
+        return connection;
+    }
     private static void fixed(Owner owner,Connection connection,String sql)throws SQLException {
         owner.check();var statement=connection.createStatement(ResultSet.TYPE_FORWARD_ONLY,ResultSet.CONCUR_READ_ONLY);var lease=owner.own(statement::close,statement::isClosed);owner.check();SqlExecutionControl.Activation activation=null;
         try{activation=owner.control().activate(statement,15);owner.check();owner.control().ensureNotCancelled(activation);if(statement.execute(sql))throw denied();owner.check();}
         finally{try{owner.close(lease);}finally{if(activation!=null)owner.control().release(activation);}}
     }
-    private static void preflight(Owner owner,Connection connection,BoundPreviewPlans.Approved plan,Runnable changed)throws SQLException {
+    static void preflight(Owner owner, Connection connection, DbType db, String schema, String table, long nativeIdExpected,
+                          Collection<BoundPreviewPlans.Column> columns, Runnable changed) throws SQLException {
         owner.check();if(connection.getAutoCommit())throw denied();owner.check();
-        var statement=connection.prepareStatement(PreviewPreflight.sql(plan.db()),ResultSet.TYPE_FORWARD_ONLY,ResultSet.CONCUR_READ_ONLY);var lease=owner.own(statement::close,statement::isClosed);owner.check();SqlExecutionControl.Activation activation=null;
+        var statement=connection.prepareStatement(PreviewPreflight.sql(db),ResultSet.TYPE_FORWARD_ONLY,ResultSet.CONCUR_READ_ONLY);var lease=owner.own(statement::close,statement::isClosed);owner.check();SqlExecutionControl.Activation activation=null;
         try {
-            activation=owner.control().activate(statement,15);statement.setMaxRows(514);owner.check();statement.setFetchSize(64);owner.check();statement.setString(1,plan.schema());owner.check();statement.setString(2,plan.table());owner.check();owner.control().ensureNotCancelled(activation);
+            activation=owner.control().activate(statement,15);statement.setMaxRows(514);owner.check();statement.setFetchSize(64);owner.check();statement.setString(1,schema);owner.check();statement.setString(2,table);owner.check();owner.control().ensureNotCancelled(activation);
             var rows=statement.executeQuery();var rowLease=owner.own(rows::close,rows::isClosed);var observed=new HashSet<String>();var ordinals=new HashSet<Integer>();int count=0;
             try {
                 owner.check();
                 while(next(owner,rows)) {
-                    if(++count>512)throw denied();owner.check();long nativeId=rows.getLong("object_id");owner.check();if(rows.wasNull()||nativeId!=plan.nativeId())changed(changed);
-                    if(plan.db()==DbType.POSTGRESQL) {
+                    if(++count>512)throw denied();owner.check();long nativeId=rows.getLong("object_id");owner.check();if(rows.wasNull()||nativeId!=nativeIdExpected)changed(changed);
+                    if(db==DbType.POSTGRESQL) {
                         exact(owner,rows,"relkind","r");exact(owner,rows,"relpersistence","p");exact(owner,rows,"amname","heap");exact(owner,rows,"read_only","on");
                         for(String key:List.of("relispartition","relrowsecurity","relforcerowsecurity","relhasrules","inheritance","policies","unsupported_index")){owner.check();boolean unsafe=rows.getBoolean(key);owner.check();if(rows.wasNull()||unsafe)throw denied();}
                         owner.check();long typed=rows.getLong("reloftype");owner.check();if(rows.wasNull()||typed!=0)throw denied();
@@ -70,10 +88,10 @@ final class PreviewJdbcReader {
                         exact(owner,rows,"VIRTUAL_COLUMN","NO");exact(owner,rows,"HIDDEN_COLUMN","NO");
                     }
                     String name=text(owner,rows,"column_name");owner.check();int ordinal=rows.getInt("ordinal");owner.check();if(rows.wasNull()||ordinal<1||!ordinals.add(ordinal)||name==null)throw denied();
-                    BoundPreviewPlans.Column expected=plan.referenced().values().stream().filter(column->column.name().equals(name)).findFirst().orElse(null);
-                    if(expected!=null){if(!observed.add(expected.id()))changed(changed);verifyColumn(owner,rows,plan.db(),expected,ordinal,changed);}
+                    BoundPreviewPlans.Column expected=columns.stream().filter(column->column.name().equals(name)).findFirst().orElse(null);
+                    if(expected!=null){if(!observed.add(expected.id()))changed(changed);verifyColumn(owner,rows,db,expected,ordinal,changed);}
                 }
-                if(count==0||observed.size()!=plan.referenced().size())changed(changed);
+                if(count==0||observed.size()!=columns.size())changed(changed);
             }finally{owner.close(rowLease);}
         }finally{try{owner.close(lease);}finally{if(activation!=null)owner.control().release(activation);}}
     }
@@ -89,14 +107,13 @@ final class PreviewJdbcReader {
         if(!PreviewType.column(db,current).equals(expected.type()))changed(changed);
     }
     private static ToolOutput read(Owner owner,ResultSet rows,BoundPreviewPlans.Approved plan,int cap,int rowBytes,int envelopeBytes,Output output)throws SQLException {
-        owner.check();var metadata=rows.getMetaData();owner.check();if(metadata.getColumnCount()!=plan.projection().size())throw denied();owner.check();
-        for(int i=0;i<plan.projection().size();i++){owner.check();int type=metadata.getColumnType(i+1);owner.check();if(!jdbcType(plan.projection().get(i).type(),type))throw denied();}
+        verifyResultTypes(owner,rows,plan);
         var retained=new ArrayList<StrictJson.Value>();int bytes=2;String reason=null;boolean has=next(owner,rows);
         while(has) {
             if(retained.size()==cap){reason="ROW_LIMIT";break;}var values=new ArrayList<StrictJson.Value>();
-            try{for(int i=0;i<plan.projection().size();i++)values.add(cell(owner,rows,i+1,plan.projection().get(i).type(),Math.min(16384,Math.min(rowBytes-bytes,envelopeBytes))));}
+            try{for(int i=0;i<plan.readProjection().size();i++)values.add(cell(owner,rows,i+1,plan.readProjection().get(i).type(),Math.min(16384,Math.min(rowBytes-bytes,envelopeBytes))));}
             catch(CellLimit over){reason="CELL_BYTES";break;}
-            var row=StrictJson.array(values);int encoded;try{encoded=row.utf8(rowBytes).length;}catch(RuntimeException over){reason="ROW_BYTES";break;}
+            var row=plan.plan().aggregate()==null?StrictJson.array(values):BoundAggregate.finish(plan,values);int encoded;try{encoded=row.utf8(rowBytes).length;}catch(RuntimeException over){reason="ROW_BYTES";break;}
             int extra=encoded+(retained.isEmpty()?0:1);if(extra>rowBytes-bytes){reason="ROW_BYTES";break;}bytes+=extra;retained.add(row);has=next(owner,rows);
         }
         boolean complete=reason==null&&!has;ToolOutput result;
@@ -104,6 +121,38 @@ final class PreviewJdbcReader {
             try{HostTools.outputEnvelope(result).utf8(envelopeBytes);return result;}catch(RuntimeException over){if(retained.isEmpty())throw AgentCatalogService.fail(Code.RESULT_LIMIT);retained.removeLast();complete=false;reason="ENVELOPE_BYTES";}
         }
     }
+    static void verifyResultTypes(Owner owner, ResultSet rows, BoundPreviewPlans.Approved plan) throws SQLException {
+        owner.check();
+        var metadata=rows.getMetaData();
+        if (metadata.getColumnCount()!=plan.readProjection().size()) throw denied();
+        for (int i=0;i<plan.readProjection().size();i++) {
+            owner.check();
+            if (!jdbcType(plan.readProjection().get(i).type(),metadata.getColumnType(i+1))) throw denied();
+        }
+        owner.check();
+    }
+
+    static byte[] exportRecord(Owner owner,ResultSet rows,BoundPreviewPlans.Approved plan,int maxBytes) throws SQLException {
+        var record=new ByteArrayOutputStream();
+        record.write('[');
+        for (int i=0;i<plan.projection().size();i++) {
+            if (i>0) record.write(',');
+            int remaining=maxBytes-record.size()-2; // closing bracket and LF
+            try {
+                var value=cell(owner,rows,i+1,plan.projection().get(i).type(),remaining);
+                record.writeBytes(value.utf8(remaining));
+            } catch (ProtocolException invalid) {
+                if (invalid.code()!=ProtocolException.Code.LIMIT) throw denied();
+                throw new com.datacube.export.TableExportFailure(com.datacube.export.TableExportFailure.Kind.LIMIT);
+            } catch (CellLimit over) {
+                throw new com.datacube.export.TableExportFailure(com.datacube.export.TableExportFailure.Kind.LIMIT);
+            }
+        }
+        record.write(']');
+        record.write('\n');
+        return record.toByteArray();
+    }
+
     private static boolean jdbcType(PreviewType type,int jdbc) {
         return switch(type.kind()) {case INT16->jdbc==Types.SMALLINT;case INT32->jdbc==Types.INTEGER;case INT64->jdbc==Types.BIGINT;case DECIMAL->jdbc==Types.NUMERIC||jdbc==Types.DECIMAL;case TEXT->type.national()?jdbc==Types.NVARCHAR:jdbc==Types.VARCHAR;case DATE->jdbc==Types.DATE;case TIMESTAMP->jdbc==Types.TIMESTAMP||type.oracle()&&type.scale()==0&&jdbc==Types.DATE;case BOOLEAN->jdbc==Types.BOOLEAN||jdbc==Types.BIT;};
     }

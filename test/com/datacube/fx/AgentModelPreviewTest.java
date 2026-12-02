@@ -58,6 +58,89 @@ class AgentModelPreviewTest {
         }
         public void close(){session.closeAndAwait();catalog.close();jdbc.catalog.manager.closeAll();assertTrue(session.closedAndSettled());}
     }
+    @ParameterizedTest @ValueSource(strings={"approve","edit","consent","target"})
+    void exportReviewRunsLocallyAndTracksTheCurrentCandidate(String mode) throws Exception {
+        try (var f=new Fixture()) {
+            f.prepare();
+            var path=directory.resolve("export.jsonl");
+            var request=new CatalogExport.Request(path,1250,65536);
+            var id=f.candidate.id();
+            var consent=f.session.scopeConsent();
+            var review=f.session.reviewExport(id,f.draft,request,consent).get(5,TimeUnit.SECONDS);
+            assertTrue(review.succeeded(),review.toString());
+            if (mode.equals("edit")) f.session.editPreview(id);
+            if (mode.equals("consent")) f.session.updateScopeConsent(true,true,false,true);
+            if (mode.equals("target")) java.nio.file.Files.writeString(path,"created externally");
+            var result=f.session.approveExport(id,review.value(),consent).get(5,TimeUnit.SECONDS);
+            if (mode.equals("approve")) assertNotNull(result.value().id());
+            else if (mode.equals("target")) assertEquals(AgentModelSession.ScopeFailure.EXPORT_TARGET,result.error());
+            else assertFalse(result.succeeded());
+            assertEquals(0,f.jdbc.business.get());
+            assertTrue(f.session.scopeView().isEmpty());
+            if (mode.equals("target")) assertEquals("created externally",java.nio.file.Files.readString(path));
+            else assertFalse(java.nio.file.Files.exists(path));
+        }
+    }
+    @Test void sessionReusesLocalTemplateWithNewValuesAndSeparateApproval() throws Exception {
+        try (var f=new Fixture()) {
+            new SyntheticRelationBinding(f.jdbc,"Exact.雪");
+            f.prepare();
+            String id=f.candidate.id();
+            var grant=f.session.scopeConsent();
+            var original=new CatalogPreview.Draft(f.draft.objectId(),f.draft.projection(),
+                    List.of(new Condition(f.draft.projection().getFirst(),
+                            Operator.EQ,
+                            new DecimalValue(new java.math.BigDecimal("6.78")))),
+                    f.draft.order(),f.draft.maxRows());
+            var base=f.session.reviewPreview(id,original,grant).get(5,TimeUnit.SECONDS).value();
+            byte[] template=f.session.reportTemplate(id,base,grant).get(5,TimeUnit.SECONDS).value();
+            var values=new HashMap<>(Map.of("p1","2.50"));
+            var release=new CountDownLatch(1);
+            f.worker.execute(()->block(release));
+            CompletableFuture<AgentModelSession.ScopeResult<CatalogPreview.Review>> pending;
+            try {
+                pending=f.session.reviewTemplate(id,template,values,grant);
+                Arrays.fill(template,(byte)0);
+                values.put("p1","6.78");
+                assertFalse(pending.isDone());
+            } finally { release.countDown(); }
+            var bound=pending.get(5,TimeUnit.SECONDS);
+            assertTrue(bound.succeeded(),bound.toString());
+            var path=directory.resolve("template-export.jsonl");
+            var target=new CatalogExport.Request(path,10,8192);
+            var review=f.session.reviewExportFromPlan(id,bound.value(),target,grant).get(5,TimeUnit.SECONDS);
+            assertTrue(review.succeeded(),review.toString());
+            var bindings=review.value().details().field("bindings").orElseThrow();
+            assertEquals("2.50",bindings.at(0).field("value").orElseThrow().string());
+            var approved=f.session.approveExport(id,review.value(),grant).get(5,TimeUnit.SECONDS).value();
+            assertEquals(0,f.jdbc.business.get());
+            assertFalse(java.nio.file.Files.exists(path));
+            var result=f.session.executeExport(id,approved,grant).get(5,TimeUnit.SECONDS);
+            assertTrue(result.succeeded(),result.toString());
+            assertEquals(List.of(new java.math.BigDecimal("2.50")),f.jdbc.bindings.getLast());
+            assertTrue(f.session.scopeView().isEmpty());
+        }
+    }
+
+    @Test void approvedExportRunsFromTheSessionWithoutPublishingModelTools() throws Exception {
+        try (var f=new Fixture()) {
+            new SyntheticRelationBinding(f.jdbc,"Exact.雪");
+            f.prepare();
+            var path=directory.resolve("session.jsonl");
+            var consent=f.session.scopeConsent();
+            var id=f.candidate.id();
+            var review=f.session.reviewExport(id,f.draft,new CatalogExport.Request(path,10,16384),consent)
+                    .get(5,TimeUnit.SECONDS).value();
+            var approval=f.session.approveExport(id,review,consent).get(5,TimeUnit.SECONDS).value();
+            var result=f.session.executeExport(id,approval,consent).get(5,TimeUnit.SECONDS);
+            assertTrue(result.succeeded(),result.toString());
+            assertEquals(approval.id(),result.value().approvalId());
+            assertEquals(2,java.nio.file.Files.readAllLines(path).size());
+            assertTrue(f.session.scopeView().isEmpty());
+            assertEquals(1,f.jdbc.business.get());
+        }
+    }
+
     @Test void legacyConsentAndMetadataEntryNeverGainPreviewTools()throws Exception {
         assertFalse(new AgentModelSession.ScopeConsent(1,true,true).readPreview());assertFalse(new AgentModelSession.ScopeConsent(1,true,true).sendPreview());
         try(var f=new Fixture()) {

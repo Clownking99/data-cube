@@ -9,7 +9,7 @@ import java.util.*;
 final class AgentProfileControls {
     private final VBox root=new VBox(8);
     private final CheckBox metadata=check("agent-profile-send-metadata","允许向模型发送元数据（配置上限）"),
-            preview=check("agent-profile-send-preview","允许向模型发送已批准的原始行预览（配置上限）");
+            preview=check("agent-profile-send-preview","允许向模型发送已批准的单表查询结果（配置上限）");
     private final EnumMap<SyntheticTool,CheckBox> tools=new EnumMap<>(SyntheticTool.class);
     private final Label budget=new Label(),combination=new Label();
     AgentProfileControls(){

@@ -47,9 +47,13 @@ final class RuntimeHarness implements AutoCloseable {
     Input input(boolean stream){return new Input(new UserInput("synthetic-user-雪"),List.of(),BINDING,authority,stream);}
     View run(boolean stream)throws Exception{return complete(runtime.start(input(stream)));}
     static View complete(AgentRuntime.RunHandle handle)throws Exception{
-        long end=System.nanoTime()+TimeUnit.SECONDS.toNanos(5);View result=handle.await(Duration.ofSeconds(3));
+        return complete(handle, Duration.ofSeconds(5));
+    }
+    static View complete(AgentRuntime.RunHandle handle, Duration timeout) throws Exception {
+        long end = System.nanoTime() + timeout.toNanos();
+        View result = handle.await(timeout);
         while(result.settlement()!=Settlement.COMPLETE&&System.nanoTime()<end){Thread.sleep(5);result=handle.view();}
-        assertEquals(Settlement.COMPLETE,result.settlement(),result.toString());
+        assertEquals(Settlement.COMPLETE,result.settlement(),result + " failure=" + result.failure() + " router=" + result.router());
         assertTrue(result.taskEnded());assertTrue(result.clientTerminated());assertTrue(result.executorTerminated());return result;
     }
     static void failure(View view,RuntimeFailure.Code code){assertEquals(Optional.of(code),view.failure());assertEquals(State.FAILED,view.state());}

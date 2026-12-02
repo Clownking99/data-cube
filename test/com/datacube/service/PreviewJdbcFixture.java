@@ -23,6 +23,7 @@ public final class PreviewJdbcFixture {
     public volatile List<Integer> resultTypes=List.of(Types.NUMERIC,Types.VARCHAR);
     public volatile Consumer<Map<String,Object>> preflightChange=ignored->{};
     public volatile int jdbcMaxRows,fetchSize;
+    public volatile SQLWarning exportWarning;
     public PreviewJdbcFixture(DbType db){catalog=PreviewTestFixtures.jdbc(db);catalog.connectionAdapter=this::connection;}
     private void phase(String name)throws SQLException {events.add(name);hooks.getOrDefault(name,()->{}).run();if(failure.equals(name))throw new SQLException("SYNTHETIC_FAKE_PASSWORD SELECT business_secret "+name);}
     private Connection connection(Connection original) {
@@ -33,7 +34,7 @@ public final class PreviewJdbcFixture {
             case "createStatement"->{phase("setup-prepare");yield statement("setup",null);}
             case "prepareStatement"->{String text=(String)args[0];
                 if(text.startsWith("SELECT c.oid AS object_id")||text.startsWith("SELECT o.OBJECT_ID AS object_id")){phase("preflight-prepare");yield statement("preflight",text);}
-                if(text.startsWith("SELECT \"")){phase("business-prepare");yield statement("business",text);}
+                if(text.startsWith("SELECT COUNT(*), COUNT(CASE WHEN state_code = 0") || text.startsWith("SELECT \"")||text.startsWith("SELECT CAST(")||text.startsWith("SELECT pg_catalog.sum(")||text.startsWith("SELECT SUM(")){phase("business-prepare");yield statement("business",text);}
                 try{yield method.invoke(original,args);}catch(InvocationTargetException target){throw target.getCause();}}
             case "rollback"->{rollbacks.incrementAndGet();phase("rollback");yield null;}
             case "commit"->{commits.incrementAndGet();throw new AssertionError("Preview must never commit");}
@@ -46,6 +47,8 @@ public final class PreviewJdbcFixture {
     private PreparedStatement statement(String role,String text) {
         var closed=new AtomicBoolean();var values=new TreeMap<Integer,Object>();
         return (PreparedStatement)Proxy.newProxyInstance(getClass().getClassLoader(),new Class<?>[]{PreparedStatement.class},(proxy,method,args)->switch(method.getName()) {
+            case "setMaxFieldSize"->{assertEquals(0,args[0]);phase(role+"-field-limit");yield null;}
+            case "getWarnings"->exportWarning;
             case "setQueryTimeout"->{phase(role+"-timeout");yield null;}
             case "setMaxRows"->{phase(role+"-limit");if(role.equals("business"))jdbcMaxRows=(int)args[0];yield null;}
             case "setFetchSize"->{phase(role+"-fetch");if(role.equals("business"))fetchSize=(int)args[0];yield null;}
@@ -84,6 +87,7 @@ public final class PreviewJdbcFixture {
     private ResultSet businessRows() {
         var cursor=new AtomicInteger(-1);var nil=new AtomicBoolean();var closed=new AtomicBoolean();
         return (ResultSet)Proxy.newProxyInstance(getClass().getClassLoader(),new Class<?>[]{ResultSet.class},(proxy,method,args)->switch(method.getName()) {
+            case "getWarnings"->exportWarning;
             case "next"->{phase("business-next");businessNext.incrementAndGet();yield cursor.incrementAndGet()<rows.size();}
             case "getMetaData"->Proxy.newProxyInstance(getClass().getClassLoader(),new Class<?>[]{ResultSetMetaData.class},(p,m,a)->switch(m.getName()){case "getColumnCount"->resultTypes.size();case "getColumnType"->resultTypes.get((int)a[0]-1);default->throw new AssertionError("Unexpected result metadata API "+m.getName());});
             case "getShort","getInt","getLong","getBigDecimal","getCharacterStream","getDate","getTimestamp","getBoolean"->{phase("business-get");Object value=rows.get(cursor.get()).get((int)args[0]-1);nil.set(value==null);

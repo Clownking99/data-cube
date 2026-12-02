@@ -8,7 +8,24 @@ import static com.datacube.agent.config.AgentConfigurationException.Code.INVALID
 
 /** Public configuration only: no plaintext key, ciphertext, database target or execution permission. */
 public record AgentSettings(ModelConnection model, AgentProfile profile, KeyMode keyMode) {
-    public enum Protocol { RESPONSES, CHAT_COMPLETIONS }
+    public enum Protocol {
+        RESPONSES("Responses", "/responses", "input"),
+        CHAT_COMPLETIONS("Chat Completions", "/chat/completions", "messages");
+
+        private final String displayName;
+        private final String endpointSuffix;
+        private final String inputField;
+
+        Protocol(String displayName, String endpointSuffix, String inputField) {
+            this.displayName = displayName;
+            this.endpointSuffix = endpointSuffix;
+            this.inputField = inputField;
+        }
+
+        public String displayName() { return displayName; }
+        public String endpointSuffix() { return endpointSuffix; }
+        public String inputField() { return inputField; }
+    }
     public enum Authentication { NONE, BEARER }
     public enum KeyMode { NONE, SESSION, PERSISTENT }
     public enum SyntheticTool {

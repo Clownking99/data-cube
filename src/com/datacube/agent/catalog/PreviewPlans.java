@@ -11,7 +11,7 @@ public final class PreviewPlans {
     private static final BigInteger MAX_INTEGER=BigInteger.TEN.pow(38).subtract(BigInteger.ONE);
     public enum Operator { EQ, NE, LT, LE, GT, GE, IS_NULL, IS_NOT_NULL }
     public enum Direction { ASC, DESC }
-    public enum Purpose { RAW_ROWS, METRIC_DEPENDENT }
+    public enum Purpose { RAW_ROWS, METRIC_DEPENDENT, SINGLE_TABLE_AGGREGATE }
     public sealed interface Value permits IntegerValue,DecimalValue,TextValue,DateValue,TimestampValue,BooleanValue {}
     public record IntegerValue(BigInteger value) implements Value {
         public IntegerValue { if(value==null||value.bitLength()>127||value.abs().compareTo(MAX_INTEGER)>0)throw bad(); }
@@ -48,11 +48,16 @@ public final class PreviewPlans {
         @Override public String toString(){return "PreviewSort[host-supplied]";}
     }
     public record Plan(String queryId,String objectId,List<String> projection,List<Condition> conditions,List<Sort> order,
-                       Purpose purpose,List<String> metricIds,int maxRows) {
+                       Purpose purpose,List<String> metricIds,int maxRows,AggregatePlans.Policy aggregate) {
+        public Plan(String queryId,String objectId,List<String> projection,List<Condition> conditions,List<Sort> order,Purpose purpose,List<String> metricIds,int maxRows) {
+            this(queryId,objectId,projection,conditions,order,purpose,metricIds,maxRows,null);
+        }
         public Plan {
             if(queryId==null||!queryId.matches("[A-Za-z0-9_-]{1,64}"))throw bad();objectId=CatalogSemantics.label(objectId,128);
-            projection=copy(projection,32);if(projection.isEmpty())throw bad();projection.forEach(id->CatalogSemantics.label(id,128));distinct(projection);
+            projection=copy(projection,32);if(projection.isEmpty()&&aggregate==null)throw bad();projection.forEach(id->CatalogSemantics.label(id,128));distinct(projection);
             conditions=copy(conditions,32);order=copy(order,8);distinct(order.stream().map(Sort::columnId).toList());metricIds=copy(metricIds,16);metricIds.forEach(id->CatalogSemantics.label(id,128));distinct(metricIds);
+            if((purpose==Purpose.SINGLE_TABLE_AGGREGATE)!=(aggregate!=null))throw bad();
+            if(aggregate!=null&&(!metricIds.isEmpty()||!projection.equals(aggregate.references())||!conditions.equals(aggregate.conditions())||!order.equals(aggregate.order())))throw bad();
             if(purpose==null||maxRows<1||maxRows>200||purpose==Purpose.RAW_ROWS&&!metricIds.isEmpty()||purpose==Purpose.METRIC_DEPENDENT&&metricIds.isEmpty())throw bad();
         }
         @Override public String toString(){return "PreviewPlan[host-approved-input]";}

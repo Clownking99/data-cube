@@ -5,6 +5,7 @@ import java.nio.file.*;
 import java.nio.file.attribute.BasicFileAttributes;
 import java.nio.file.attribute.FileTime;
 import java.util.Objects;
+import java.util.List;
 import java.util.concurrent.CancellationException;
 import java.util.function.Consumer;
 import java.util.logging.Logger;
@@ -43,6 +44,8 @@ public final class SafeResultFilePublisher {
         }
         public Path path() { return path; }
         public boolean existed() { return stamp.exists(); }
+        /** Recheck the captured name and its parent identities without opening the file. */
+        public void verifyCurrent() throws Failure { verify(this); }
     }
 
     @FunctionalInterface public interface TempWriter {
@@ -148,6 +151,18 @@ public final class SafeResultFilePublisher {
         } catch (IOException | RuntimeException changed) {
             throw new Failure(Stage.TARGET_CHANGED, null);
         }
+    }
+
+    /** Publishes a small host-generated document, rechecking its owner immediately before the move. */
+    public List<Path> publishDocument(Target target, byte[] document, Runnable current) throws Exception {
+        var operation = new ResultExportOperation();
+        operation.requireBeforeClaim(current);
+        operation.requireBeforePublication(current::run);
+        publish(target,operation,(path,op) -> {
+            current.run();
+            Files.write(path,document,StandardOpenOption.WRITE,LinkOption.NOFOLLOW_LINKS);
+        });
+        return operation.cleanupResidues();
     }
 
     public Path publish(Target target, ResultExportOperation operation, TempWriter writer) throws Exception {

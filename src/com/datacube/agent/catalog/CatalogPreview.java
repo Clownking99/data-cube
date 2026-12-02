@@ -11,6 +11,7 @@ import java.util.function.BooleanSupplier;
 
 /** Host capabilities for preparation and explicit local review; never tool arguments. */
 public final class CatalogPreview {
+    public static final int MAX_TEMPLATE_BYTES = 65536;
     private CatalogPreview() {}
     /** The same scalar allowlist used by compilation; no UI type inference or JDBC. */
     public static String valueKind(DbType db,StrictJson.Value column){return PreviewType.column(db,column).kind().name();}

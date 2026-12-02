@@ -1,5 +1,7 @@
 package com.datacube.agent.runtime;
 
+import com.datacube.agent.config.AgentSettings.AgentProfile;
+import com.datacube.agent.config.AgentSettings.Budget;
 import com.datacube.agent.config.AgentSettings.Protocol;
 import org.junit.jupiter.api.Test;
 import org.junit.jupiter.api.io.TempDir;
@@ -16,6 +18,16 @@ import static org.junit.jupiter.api.Assertions.*;
 
 class McpGatewayTest {
     @TempDir Path directory;
+
+    // A cold child JVM shares this run budget with all model and tool rounds.
+    private static final AgentProfile GATEWAY_PROFILE = profile(new Budget(
+            DEFAULT.maxRows(), DEFAULT.maxRowBytes(), DEFAULT.maxRequestBytes(), DEFAULT.maxResponseBytes(),
+            DEFAULT.maxHistoryBytes(), DEFAULT.maxToolCalls(), DEFAULT.maxModelTurns(), 30_000, DEFAULT.maxEstimatedTokens()));
+
+    private static View runGateway(RuntimeHarness harness) throws Exception {
+        var handle = harness.runtime.start(harness.input(false));
+        return complete(handle, Duration.ofMillis(GATEWAY_PROFILE.budget().runTimeoutMs()).plusSeconds(5));
+    }
 
     @Test void abortBeforeStartSettlesWithoutChildOrScratch() throws Exception {
         var factory = new TestGatewayFactory();
@@ -67,8 +79,8 @@ class McpGatewayTest {
         var count=new AtomicInteger();var factory=new TestGatewayFactory();
         try(var model=LoopbackModels.open(false,(request,round)->LoopbackModels.Reply.json(RuntimeFixtures.full(Protocol.CHAT_COMPLETIONS,
                 round<=2?List.of(RuntimeFixtures.search("call"+round)):List.of(),round<=2?"":"done",false)));
-            var harness=new RuntimeHarness(directory,model.base(),Protocol.CHAT_COMPLETIONS,profile(DEFAULT),search(invocation->{count.incrementAndGet();return output();}),10000,Duration.ofSeconds(4),factory)) {
-            var view=harness.run(false);assertEquals(State.COMPLETED,view.state(),view.toString()+view.router());assertEquals(2,count.get());
+            var harness=new RuntimeHarness(directory,model.base(),Protocol.CHAT_COMPLETIONS,GATEWAY_PROFILE,search(invocation->{count.incrementAndGet();return output();}),10000,Duration.ofSeconds(4),factory)) {
+            var view=runGateway(harness);assertEquals(State.COMPLETED,view.state(),view.toString()+view.router());assertEquals(2,count.get());
             assertEquals(2,view.calls());assertEquals(3,model.requests().size());assertEquals(1,factory.directories().size());
             assertEquals(2,view.facts().stream().filter(f->f.state()==ToolState.SUCCESS).count());
             var router=view.router().orElseThrow();assertTrue(router.settled());assertFalse(ProcessHandle.of(router.childPid()).map(ProcessHandle::isAlive).orElse(false));
@@ -116,9 +128,9 @@ class McpGatewayTest {
                 : LoopbackModels.Reply.json(RuntimeFixtures.full(Protocol.CHAT_COMPLETIONS,
                         List.of(), "should never be requested", false)));
              var harness = new RuntimeHarness(directory, model.base(), Protocol.CHAT_COMPLETIONS,
-                     profile(DEFAULT), search(invocation -> { count.incrementAndGet(); return output(); }),
+                     GATEWAY_PROFILE, search(invocation -> { count.incrementAndGet(); return output(); }),
                      10000, Duration.ofSeconds(4), factory)) {
-            var view = harness.run(false);
+            var view = runGateway(harness);
             assertEquals(expectedFailure, view.failure().orElseThrow(), String.valueOf(view.router()));
             assertEquals(State.FAILED, view.state());
             assertEquals(expectedExecutions, count.get());
@@ -150,10 +162,11 @@ class McpGatewayTest {
                 : LoopbackModels.Reply.json(RuntimeFixtures.full(Protocol.CHAT_COMPLETIONS,
                         List.of(), "must not continue", false)));
              var harness = new RuntimeHarness(directory, model.base(), Protocol.CHAT_COMPLETIONS,
-                     profile(DEFAULT), tools, 10000, Duration.ofSeconds(1), factory)) {
+                     GATEWAY_PROFILE, tools, 10000, Duration.ofSeconds(1), factory)) {
             var handle = harness.runtime.start(harness.input(false));
             try {
-                gate(entered);
+                assertTrue(entered.await(GATEWAY_PROFILE.budget().runTimeoutMs(), java.util.concurrent.TimeUnit.MILLISECONDS),
+                        "child gateway must enter the host handler before cancellation");
                 handle.cancel();
                 var unknown = handle.await(Duration.ofSeconds(3));
                 assertEquals(Settlement.UNKNOWN, unknown.settlement(), unknown.toString());
@@ -205,8 +218,8 @@ class McpGatewayTest {
                 : LoopbackModels.Reply.json(RuntimeFixtures.full(Protocol.CHAT_COMPLETIONS,
                         List.of(), "done", false)));
              var harness = new RuntimeHarness(directory, model.base(), Protocol.CHAT_COMPLETIONS,
-                     profile(DEFAULT), tools, 10000, Duration.ofSeconds(4), factory)) {
-            var view = harness.run(false);
+                     GATEWAY_PROFILE, tools, 10000, Duration.ofSeconds(4), factory)) {
+            var view = runGateway(harness);
             assertEquals(State.COMPLETED, view.state(), () -> "failure=" + view.failure() + " router=" + view.router());
             assertEquals(1, count.get());
             assertEquals(1, view.calls());

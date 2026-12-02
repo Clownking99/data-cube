@@ -18,25 +18,33 @@ public final class ProtocolCodec {
         try {
             String prefix = AgentSettings.normalizeBaseUri(base).toASCIIString();
             while (prefix.endsWith("/")) prefix = prefix.substring(0,prefix.length()-1);
-            return URI.create(prefix + (protocol == Protocol.RESPONSES ? "/responses" : "/chat/completions"));
+            return URI.create(prefix + protocol.endpointSuffix());
         } catch (RuntimeException failure) { throw new ProtocolException(STATE); }
     }
     public static EncodedRequest encode(Request request) {
         var limits = request.limits();
         if (request.history().bytes > limits.historyBytes()) throw new ProtocolException(LIMIT);
-        var root = StrictJson.MAPPER.createObjectNode().put("model",request.model()).put("store",false).put("stream",request.stream());
-        var sent = sentItems(request);
-        var input = root.putArray(request.protocol() == Protocol.RESPONSES ? "input" : "messages");
-        sent.forEach(value -> input.add(value.node()));
-        if (request.protocol() == Protocol.CHAT_COMPLETIONS) {
-            root.put("n",1); if (request.stream()) root.putObject("stream_options").put("include_usage",true);
-        } else root.putArray("include").add("reasoning.encrypted_content");
+        var root = switch (request.protocol()) {
+            case RESPONSES -> {
+                var body = requestBody(request);
+                body.putArray("include").add("reasoning.encrypted_content");
+                yield body;
+            }
+            case CHAT_COMPLETIONS -> {
+                var body = requestBody(request).put("n",1);
+                if (request.stream()) body.putObject("stream_options").put("include_usage",true);
+                yield body;
+            }
+        };
         if (!request.tools().isEmpty()) {
             var tools = root.putArray("tools"); var names = new HashSet<String>();
             for (var tool : request.tools()) {
                 if (!names.add(tool.name())) throw new ProtocolException(STATE);
-                var definition = tools.addObject().put("type","function");
-                if (request.protocol() == Protocol.CHAT_COMPLETIONS) definition = definition.putObject("function");
+                var entry = tools.addObject().put("type","function");
+                var definition = switch (request.protocol()) {
+                    case RESPONSES -> entry;
+                    case CHAT_COMPLETIONS -> entry.putObject("function");
+                };
                 definition.put("name",tool.name()).put("description",tool.description()).set("parameters",tool.parameters().node());
             }
         }
@@ -44,6 +52,13 @@ public final class ProtocolCodec {
         StrictJson.read(body,limits.requestBytes());
         return new EncodedRequest(endpoint(request.baseUri(),request.protocol()),body);
     }
+    private static ObjectNode requestBody(Request request) {
+        var body = StrictJson.MAPPER.createObjectNode().put("model",request.model()).put("store",false).put("stream",request.stream());
+        var input = body.putArray(request.protocol().inputField());
+        sentItems(request).forEach(value -> input.add(value.node()));
+        return body;
+    }
+
     private static List<StrictJson.Value> sentItems(Request request) {
         if (request.history().bytes > request.limits().requestBytes()) throw new ProtocolException(LIMIT);
         var list = new ArrayList<>(request.history().items);
@@ -81,9 +96,11 @@ public final class ProtocolCodec {
             var result = results.stream().filter(value -> value.callId().equals(call.callId())).findFirst().orElseThrow();
             String payload = StrictJson.utf8(StrictJson.write(fact(result.source(),result.result()),request.limits().responseBytes()));
             var item = StrictJson.MAPPER.createObjectNode();
-            if (request.protocol() == Protocol.RESPONSES) item.put("type","function_call_output").put("call_id",call.callId()).put("output",payload);
-            else item.put("role","tool").put("tool_call_id",call.callId()).put("content",payload);
-            bytes = addSent(items,new StrictJson.Value(item),bytes,request.limits().historyBytes());
+            var resultItem = switch (request.protocol()) {
+                case RESPONSES -> item.put("type","function_call_output").put("call_id",call.callId()).put("output",payload);
+                case CHAT_COMPLETIONS -> item.put("role","tool").put("tool_call_id",call.callId()).put("content",payload);
+            };
+            bytes = addSent(items,new StrictJson.Value(resultItem),bytes,request.limits().historyBytes());
         }
         return new History(request.protocol(),items,bytes,response.outcome() == Outcome.TOOL_CALLS);
     }
@@ -103,9 +120,12 @@ public final class ProtocolCodec {
         private Decoder(Protocol protocol, boolean stream, Limits limits) {
             if (protocol == null || limits == null) throw new ProtocolException(STATE); this.limits = limits;
             java.util.function.Consumer<Event> emit = event -> { if (++eventCount > limits.events()) throw new ProtocolException(LIMIT); events.add(event); };
-            adapter = protocol == Protocol.RESPONSES ? new ResponsesProtocol(limits,emit) : new ChatProtocol(limits,emit);
+            adapter = switch (protocol) {
+                case RESPONSES -> new ResponsesProtocol(limits,emit);
+                case CHAT_COMPLETIONS -> new ChatProtocol(limits,emit);
+            };
             sse = stream ? new SseDecoder(limits.lineBytes(),limits.eventBytes(),limits.responseBytes(),(event,data) -> {
-                if (data.equals("[DONE]")) { if (protocol != Protocol.CHAT_COMPLETIONS || !event.isEmpty() && !event.equals("message")) throw new ProtocolException(UNSUPPORTED); adapter.doneMarker(); }
+                if (data.equals("[DONE]")) { if (!event.isEmpty() && !event.equals("message")) throw new ProtocolException(UNSUPPORTED); adapter.doneMarker(); }
                 else adapter.event(event,StrictJson.read(data.getBytes(java.nio.charset.StandardCharsets.UTF_8),limits.responseBytes()));
             }) : null;
         }

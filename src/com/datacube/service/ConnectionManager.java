@@ -71,6 +71,10 @@ public final class ConnectionManager {
             if(!current())intent.run(); // Add then inspect: no capture-to-subscribe gap and no manager monitor.
             return ()->identity.intents.remove(intent);
         }
+        public java.util.Optional<com.datacube.spi.AgentRelationBinding> relationBinding() {
+            return identity.provider instanceof com.datacube.spi.AgentRelationBinding binding
+                    ? java.util.Optional.of(binding) : java.util.Optional.empty();
+        }
         public Connection openDedicated() throws SQLException {
             if (!current()) throw new SQLException("Agent target changed");
             return ConnectionManager.this.openDedicated(identity.config, identity.provider);

@@ -238,7 +238,7 @@ public final class AgentRuntime implements AutoCloseable {
         int prepared(Request request,EncodedRequest encoded){
             byte[] bytes=encoded.body();if(bytes.length>4194304-evidenceBytes||requests.size()>=128)throw new RuntimeFailure(EVIDENCE_LIMIT);
             var parts=new ArrayList<RequestPart>();parts.add(new RequestPart(ContentKind.CONTROLS,"",Optional.empty()));
-            var tree=StrictJson.parse(bytes,budget.maxRequestBytes());String field=request.protocol()==Protocol.RESPONSES?"input":"messages";
+            var tree=StrictJson.parse(bytes,budget.maxRequestBytes());String field=request.protocol().inputField();
             if(request.history().itemCount()>256)throw new RuntimeFailure(HISTORY_LIMIT);
             for(int i=0;i<request.history().itemCount();i++){
                 var item=tree.field(field).orElseThrow().at(i);boolean opaque=item.field("type").map(x->x.string().equals("reasoning")).orElse(false);

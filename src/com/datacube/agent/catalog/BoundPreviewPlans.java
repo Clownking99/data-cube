@@ -19,7 +19,7 @@ final class BoundPreviewPlans {
         @Override public String toString(){return "PreviewBinding[redacted]";}
     }
     record Approved(Plan plan,String schema,String table,long nativeId,String observationId,String sql,String body,DbType db,String fingerprint,
-                    List<Column> projection,Map<String,Column> referenced,List<Binding> bindings,StrictJson.Value review,StrictJson.Value publicDescription) {
+                    List<Column> projection,List<Column> readProjection,List<BoundAggregate.SumCheck> sumChecks,Map<String,Column> referenced,List<Binding> bindings,StrictJson.Value review,StrictJson.Value publicDescription) {
         String sqlFor(int rows){if(rows<1||rows>plan.maxRows())throw PreviewPlans.bad();return body+(db==DbType.POSTGRESQL?" LIMIT ":" FETCH FIRST ")+(rows+1)+(db==DbType.ORACLE?" ROWS ONLY":"");}
         @Override public String toString(){return "ApprovedPreview[redacted]";}
     }
@@ -58,7 +58,9 @@ final class BoundPreviewPlans {
         var required=new LinkedHashSet<>(plan.projection());plan.conditions().forEach(condition->required.add(condition.columnId()));plan.order().forEach(sort->required.add(sort.columnId()));
         for(int i=0;i<raw.size();i++){var column=raw.at(i);String id=field(column,"column_id").string();if(required.contains(id))columns.put(id,new Column(id,field(column,"name").string(),column,PreviewType.column(db,column)));}
         if(columns.size()!=required.size())throw denied();var projection=plan.projection().stream().map(columns::get).toList();
-        String schema=field(row,"schema").string(),table=field(row,"name").string();var sql=new StringBuilder("SELECT ");sql.append(String.join(", ",projection.stream().map(c->quote(c.name())).toList())).append(" FROM ").append(quote(schema)).append('.').append(quote(table));
+        var aggregate=plan.aggregate()==null?null:BoundAggregate.compile(plan.aggregate(),columns,db);
+        if(aggregate!=null)projection=aggregate.output();
+        String schema=field(row,"schema").string(),table=field(row,"name").string();var sql=new StringBuilder("SELECT ");sql.append(String.join(", ",aggregate==null?projection.stream().map(c->quote(c.name())).toList():aggregate.expressions())).append(" FROM ").append(quote(schema)).append('.').append(quote(table));
         var bindings=new ArrayList<Binding>();var conditions=new ArrayList<String>();var conditionDescriptions=new ArrayList<StrictJson.Value>();
         for(var condition:plan.conditions()) {
             var column=columns.get(condition.columnId());String prefix=quote(column.name());
@@ -71,24 +73,28 @@ final class BoundPreviewPlans {
             }
         }
         if(!conditions.isEmpty())sql.append(" WHERE ").append(String.join(" AND ",conditions));
+        if(aggregate!=null&&plan.aggregate().groupColumnId()!=null)sql.append(" GROUP BY ").append(quote(columns.get(plan.aggregate().groupColumnId()).name()));
         if(!plan.order().isEmpty())sql.append(" ORDER BY ").append(String.join(", ",plan.order().stream().map(sort->quote(columns.get(sort.columnId()).name())+" "+sort.direction().name()).toList()));
+        if(aggregate!=null&&plan.aggregate().groupColumnId()!=null)sql.append(" NULLS FIRST");
         String body=sql.toString();sql.append(db==DbType.POSTGRESQL?" LIMIT ":" FETCH FIRST ").append(plan.maxRows()+1);if(db==DbType.ORACLE)sql.append(" ROWS ONLY");
         var projectionDescription=projection.stream().map(column->json("column_id",column.id(),"name",column.name(),"type",field(column.observed(),"type"),"value_kind",column.type().kind().name())).toList();
         var sortDescription=plan.order().stream().map(sort->json("column_id",sort.columnId(),"direction",sort.direction().name())).toList();
         var publicDescription=json("query_id",plan.queryId(),"purpose",plan.purpose().name(),"metric_ids",strings(plan.metricIds()),"object_id",plan.objectId(),"observation_id",field(row,"observation_id"),
                 "projection",StrictJson.array(projectionDescription),"conditions",StrictJson.array(conditionDescriptions),"order",StrictJson.array(sortDescription),"max_rows",plan.maxRows(),"bindings_sent",false);
+        if(aggregate!=null){var fields=new LinkedHashMap<String,StrictJson.Value>();for(String name:List.of("query_id","purpose","metric_ids","object_id","observation_id","projection","conditions","order","max_rows","bindings_sent"))fields.put(name,field(publicDescription,name));fields.put("aggregate_policy",BoundAggregate.description(plan.aggregate()));publicDescription=StrictJson.object(fields);}
         if(publicFingerprint) {
             // Only public structure contributes. A hash of binding values would disclose low-entropy secrets.
             String structural;try{structural=fingerprint(publicDescription.utf8(32768));}catch(RuntimeException over){throw limit();}
             var fields=new LinkedHashMap<String,StrictJson.Value>();
             for(String name:List.of("query_id","purpose","metric_ids","object_id","observation_id","projection","conditions","order","max_rows","bindings_sent"))fields.put(name,field(publicDescription,name));
+            if(aggregate!=null)fields.put("aggregate_policy",field(publicDescription,"aggregate_policy"));
             fields.put("structure_fingerprint",StrictJson.text(structural));publicDescription=StrictJson.object(fields);
         }
         var review=json("plan",publicDescription,"source",source(provenance),"schema",schema,"table",table,"sql",sql.toString(),"bindings",StrictJson.array(bindings.stream().map(binding->binding.type().binding(binding.value())).toList()),"semantic_snapshot_identity",semantics.identity);
         byte[] encoded;try{encoded=review.utf8(32768);}catch(RuntimeException over){throw limit();}
         String fingerprint=fingerprint(encoded);
         var full=json("description",review,"fingerprint",fingerprint);measure(full,32768);
-        return new Approved(plan,schema,table,nativeIds.get(plan.objectId()),field(row,"observation_id").string(),sql.toString(),body,db,fingerprint,projection,Collections.unmodifiableMap(columns),List.copyOf(bindings),full,publicDescription);
+        return new Approved(plan,schema,table,nativeIds.get(plan.objectId()),field(row,"observation_id").string(),sql.toString(),body,db,fingerprint,projection,aggregate==null?projection:aggregate.physical(),aggregate==null?List.of():aggregate.checks(),Collections.unmodifiableMap(columns),List.copyOf(bindings),full,publicDescription);
     }
     private static String fingerprint(byte[] bytes) {
         try{return HexFormat.of().formatHex(MessageDigest.getInstance("SHA-256").digest(bytes));}catch(NoSuchAlgorithmException impossible){throw new IllegalStateException("SHA-256 unavailable");}

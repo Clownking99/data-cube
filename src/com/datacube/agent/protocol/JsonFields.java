@@ -35,9 +35,15 @@ final class JsonFields {
     }
     static Usage usage(Protocol protocol, JsonNode node) {
         if (node == null || node.isNull()) return new Usage(protocol,Optional.empty(),Optional.empty(),Optional.empty(),Optional.empty());
-        object(node); String in = protocol == Protocol.RESPONSES ? "input_tokens" : "prompt_tokens";
-        String out = protocol == Protocol.RESPONSES ? "output_tokens" : "completion_tokens";
-        return new Usage(protocol,tokens(node,in),tokens(node,out),tokens(node,"total_tokens"),Optional.of(new StrictJson.Value(node)));
+        object(node);
+        return switch (protocol) {
+            case RESPONSES -> usage(protocol,node,"input_tokens","output_tokens");
+            case CHAT_COMPLETIONS -> usage(protocol,node,"prompt_tokens","completion_tokens");
+        };
+    }
+    private static Usage usage(Protocol protocol, JsonNode node, String inputField, String outputField) {
+        return new Usage(protocol,tokens(node,inputField),tokens(node,outputField),tokens(node,"total_tokens"),
+                Optional.of(new StrictJson.Value(node)));
     }
     static StrictJson.Value arguments(String text, Limits limits) {
         var value = StrictJson.parse(text.getBytes(java.nio.charset.StandardCharsets.UTF_8),limits.responseBytes());

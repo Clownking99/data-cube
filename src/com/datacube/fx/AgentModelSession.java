@@ -1,8 +1,17 @@
 package com.datacube.fx;
 
 import com.datacube.agent.catalog.AgentCatalogService;
+import com.datacube.agent.catalog.ReportTemplate;
+import java.nio.file.Files;
+import java.nio.file.Path;
+import java.nio.file.LinkOption;
+import com.datacube.agent.catalog.AggregatePlans;
 import com.datacube.agent.catalog.CatalogScope;
+import com.datacube.agent.catalog.CatalogExport;
+import com.datacube.export.SafeResultFilePublisher;
 import com.datacube.agent.catalog.CatalogPreview;
+import com.datacube.agent.catalog.DeclaredForeignKey;
+import com.datacube.agent.catalog.RelationJoin;
 import com.datacube.agent.config.AgentConfigurationException;
 import com.datacube.agent.config.AgentConfigurationService;
 import com.datacube.agent.config.AgentSettings;
@@ -49,7 +58,7 @@ final class AgentModelSession {
         @Override public String toString(){return "AgentConversationResult["+(error==null?"success":error)+"]";}
     }
     enum ScopeFailure { AUTHORIZATION, CHANGED, BUSY, CANCELLED, TIMEOUT, DIRECTORY_LIMIT, STRUCTURE_LIMIT, SEMANTIC_LIMIT,
-        PREVIEW_LIMIT, UNSUPPORTED_PREVIEW, NEEDS_CLARIFICATION, RESULT_LIMIT, INVALID_METADATA, READ_FAILED, ARGUMENTS, CONFIG_CHANGED, CLOSED }
+        PREVIEW_LIMIT, UNSUPPORTED_PREVIEW, NEEDS_CLARIFICATION, RESULT_LIMIT, INVALID_METADATA, READ_FAILED, ARGUMENTS, CONFIG_CHANGED, EXPORT_TARGET, CLOSED }
     record ScopeResult<T>(T value,ScopeFailure error) {
         boolean succeeded(){return error==null;}
         @Override public String toString(){return "AgentScopeResult["+(error==null?"success":error)+"]";}
@@ -391,6 +400,26 @@ final class AgentModelSession {
         },expectedConsent);
     }
 
+    CompletableFuture<ScopeResult<List<DeclaredForeignKey>>> inspectForeignKeys(String candidateId, List<String> selection, ScopeConsent expectedConsent) {
+        var ids = List.copyOf(selection);
+        return submitScope(work -> {
+            var live = candidate;
+            if (live == null || !live.id().equals(candidateId)
+                    || live.consentGeneration()!=work.consent.generation()) throw new RuntimeFailure(RuntimeFailure.Code.SCOPE_CHANGED);
+            attachGrant(work, live.grant());
+            var model = service().snapshot();
+            if (model.revision()!=live.configurationRevision()) throw new RuntimeFailure(RuntimeFailure.Code.CONFIG_CHANGED);
+            var profile = model.settings().profile();
+            if (!profile.sendMetadata() || !profile.tools().containsAll(Set.of(SyntheticTool.SEARCH_CATALOG,SyntheticTool.DESCRIBE_OBJECTS)))
+                throw new RuntimeFailure(RuntimeFailure.Code.AUTHORIZATION);
+            var keys = live.grant().inspectForeignKeys(ids);
+            checkScope(work);
+            if (!model.isCurrent() || !live.grant().current() || candidate != live)
+                throw new RuntimeFailure(RuntimeFailure.Code.SCOPE_CHANGED);
+            return keys;
+        },expectedConsent);
+    }
+
     CompletableFuture<ScopeResult<ScopeView>> applyScope(String candidateId,List<String> selectedIds){return applyScope(candidateId,selectedIds,scopeConsent());}
     CompletableFuture<ScopeResult<ScopeView>> applyScope(String candidateId,List<String> selectedIds,ScopeConsent expectedConsent) {
         // Keep the candidate/grant reachable throughout describe/apply and the final admission fence.
@@ -461,6 +490,30 @@ final class AgentModelSession {
         if(cancel)live.grant().close();
         return intent;
     }
+    CompletableFuture<ScopeResult<RelationJoin.Review>> confirmRelation(String id,List<String> selection,
+            DeclaredForeignKey key,ScopeConsent consent) {
+        var ids=List.copyOf(selection);
+        var intent=capturePreviewIntent(id,true);
+        return submitScope(work->{
+            var live=previewCandidate(work,id);
+            attachGrant(work,live.grant());
+            var review=live.grant().confirmRelation(ids,key,live.previewBinding(),work.preview::current);
+            checkScope(work);
+            return review;
+        },consent,intent==null?null:intent.candidate().grant(),intent);
+    }
+
+    CompletableFuture<ScopeResult<RelationJoin.Counts>> executeRelation(String id,RelationJoin.Review review,ScopeConsent consent) {
+        var intent=capturePreviewIntent(id,false);
+        return submitScope(work->{
+            var live=previewCandidate(work,id);
+            attachGrant(work,live.grant());
+            var counts=live.grant().approveAndExecuteRelationJoin(review);
+            checkScope(work);
+            return counts;
+        },consent,intent==null?null:intent.candidate().grant(),intent);
+    }
+
     void editPreview(String candidateId) { capturePreviewIntent(candidateId,true); }
     CompletableFuture<ScopeResult<CatalogPreview.Prepared>> preparePreview(String candidateId,List<String> selectedIds,ScopeConsent expectedConsent) {
         var intent=capturePreviewIntent(candidateId,true);
@@ -468,17 +521,149 @@ final class AgentModelSession {
         var selection=List.copyOf(selectedIds);
         return submitScope(work->{
             var current=previewCandidate(work,candidateId);attachGrant(work,current.grant());
-            var prepared=current.grant().preparePreview(selection,"datacube-host-ui","raw-rows-v1",current.previewBinding());
+            var prepared=current.grant().preparePreview(selection,"datacube-host-ui","single-table-preview-v1",current.previewBinding());
             synchronized(this){checkScope(work);if(!current.grant().current())throw new RuntimeFailure(RuntimeFailure.Code.SCOPE_CHANGED);previewDraft=new PreviewState(current,prepared);previewReview=null;}
             return prepared;
         },expectedConsent,intent==null?null:intent.candidate().grant(),intent);
     }
     CompletableFuture<ScopeResult<CatalogPreview.Review>> reviewPreview(String candidateId,CatalogPreview.Draft draft,ScopeConsent expectedConsent) {
+        return reviewPlan(candidateId, expectedConsent, (candidate, prepared, work) ->
+                candidate.grant().reviewPreview(prepared, draft, candidate.previewBinding(), work.preview::current));
+    }
+
+    CompletableFuture<ScopeResult<CatalogPreview.Review>> reviewAggregate(String candidateId, AggregatePlans.Draft draft, ScopeConsent consent) {
+        return reviewPlan(candidateId, consent, (candidate, prepared, work) ->
+                candidate.grant().reviewAggregate(prepared, draft, candidate.previewBinding(), work.preview::current));
+    }
+
+    CompletableFuture<ScopeResult<ReportTemplate>> loadTemplate(String id, Path path, ScopeConsent consent) {
+        var intent=capturePreviewIntent(id,true);
+        return this.<ScopeResult<ReportTemplate>>submitScope(work -> {
+            var live=previewCandidate(work,id);
+            attachGrant(work,live.grant());
+            var prepared=previewDraft;
+            if (prepared==null || prepared.candidate()!=live) throw new RuntimeFailure(RuntimeFailure.Code.SCOPE_CHANGED);
+            ScopeResult<ReportTemplate> loaded;
+            try {
+                if (!Files.isRegularFile(path,LinkOption.NOFOLLOW_LINKS)) throw new java.io.IOException();
+                byte[] bytes;
+                try (var in=Files.newInputStream(path,LinkOption.NOFOLLOW_LINKS)) {
+                    bytes=in.readNBytes(CatalogPreview.MAX_TEMPLATE_BYTES+1);
+                }
+                loaded=new ScopeResult<>(live.grant().inspectTemplate(prepared.prepared(),bytes,live.previewBinding()),null);
+            } catch (java.io.IOException unavailable) {
+                loaded=new ScopeResult<>(null,ScopeFailure.READ_FAILED);
+            } catch (AgentCatalogService.Failure invalidTemplate) {
+                loaded=new ScopeResult<>(null,scopeFailure(invalidTemplate));
+            }
+            checkScope(work);
+            if (!live.grant().current()) throw new RuntimeFailure(RuntimeFailure.Code.SCOPE_CHANGED);
+            return loaded;
+        },consent,intent==null?null:intent.candidate().grant(),intent)
+                .thenApply(result->result.succeeded()?result.value():new ScopeResult<>(null,result.error()));
+    }
+
+    CompletableFuture<ScopeResult<List<Path>>> saveTemplate(String id, CatalogPreview.Review source, Path path, ScopeConsent consent) {
+        var intent=capturePreviewIntent(id,false);
+        return submitScope(work -> {
+            var live=previewCandidate(work,id);
+            attachGrant(work,live.grant());
+            var target=SafeResultFilePublisher.capture(path);
+            var bytes=live.grant().reportTemplate(source,live.previewBinding());
+            return new SafeResultFilePublisher().publishDocument(target,bytes,()->{
+                checkScope(work);
+                live.grant().checkTemplateReview(source,live.previewBinding());
+            });
+        },consent,intent==null?null:intent.candidate().grant(),intent);
+    }
+
+    CompletableFuture<ScopeResult<byte[]>> reportTemplate(String id, CatalogPreview.Review source, ScopeConsent consent) {
+        var intent = capturePreviewIntent(id,false);
+        return submitScope(work -> {
+            var live = previewCandidate(work,id);
+            attachGrant(work,live.grant());
+            var document = live.grant().reportTemplate(source,live.previewBinding());
+            checkScope(work);
+            return document;
+        },consent,intent == null ? null : intent.candidate().grant(),intent);
+    }
+
+    CompletableFuture<ScopeResult<CatalogPreview.Review>> reviewTemplate(String id, byte[] bytes,
+            Map<String,String> parameters, ScopeConsent consent) {
+        final byte[] document;
+        final Map<String,String> values;
+        try {
+            if (bytes == null || bytes.length > CatalogPreview.MAX_TEMPLATE_BYTES || parameters == null ||
+                    parameters.size() > 32) throw new IllegalArgumentException();
+            document = bytes.clone();
+            values = Map.copyOf(parameters);
+        } catch (IllegalArgumentException | NullPointerException invalid) {
+            editPreview(id);
+            return CompletableFuture.completedFuture(new ScopeResult<>(null,ScopeFailure.ARGUMENTS));
+        }
+        return reviewPlan(id,consent,(live,prepared,work) ->
+                live.grant().reviewTemplate(prepared,document,values,live.previewBinding(),work.preview::current));
+    }
+
+    CompletableFuture<ScopeResult<CatalogExport.Review>> reviewExportFromPlan(String id, CatalogPreview.Review source,
+            CatalogExport.Request target, ScopeConsent consent) {
+        var intent = capturePreviewIntent(id,false);
+        return submitScope(work -> {
+            var live = previewCandidate(work,id);
+            attachGrant(work,live.grant());
+            var review = live.grant().reviewExport(source,target,live.previewBinding(),work.preview::current);
+            checkScope(work);
+            return review;
+        },consent,intent == null ? null : intent.candidate().grant(),intent);
+    }
+
+    CompletableFuture<ScopeResult<CatalogExport.Review>> reviewExport(String id,CatalogPreview.Draft draft,
+            CatalogExport.Request request,ScopeConsent expectedConsent) {
+        var intent=capturePreviewIntent(id,true);
+        return submitScope(work->{
+            var live=previewCandidate(work,id);
+            attachGrant(work,live.grant());
+            var prepared=previewDraft;
+            if (prepared==null || prepared.candidate()!=live) throw new RuntimeFailure(RuntimeFailure.Code.SCOPE_CHANGED);
+            var base=live.grant().reviewPreview(prepared.prepared(),draft,live.previewBinding(),work.preview::current);
+            var review=live.grant().reviewExport(base,request,live.previewBinding(),work.preview::current);
+            checkScope(work);
+            return review;
+        },expectedConsent,intent==null?null:intent.candidate().grant(),intent);
+    }
+
+    CompletableFuture<ScopeResult<CatalogExport.Approval>> approveExport(String id,CatalogExport.Review review,ScopeConsent consent) {
+        var intent=capturePreviewIntent(id,false);
+        return submitScope(work->{
+            var live=previewCandidate(work,id);
+            attachGrant(work,live.grant());
+            var approval=live.grant().approveExport(review,live.previewBinding());
+            checkScope(work);
+            return approval;
+        },consent,intent==null?null:intent.candidate().grant(),intent);
+    }
+
+    CompletableFuture<ScopeResult<com.datacube.export.CompleteExport.Receipt>> executeExport(
+            String id,CatalogExport.Approval approval,ScopeConsent consent) {
+        var intent=capturePreviewIntent(id,false);
+        return submitScope(work->{
+            var live=previewCandidate(work,id);
+            attachGrant(work,live.grant());
+            return live.grant().executeExport(approval,live.previewBinding());
+        },consent,intent==null?null:intent.candidate().grant(),intent);
+    }
+
+    @FunctionalInterface
+    private interface ReviewCompiler {
+        CatalogPreview.Review compile(Candidate candidate, CatalogPreview.Prepared prepared, ScopeWork work);
+    }
+
+    private CompletableFuture<ScopeResult<CatalogPreview.Review>> reviewPlan(String candidateId, ScopeConsent expectedConsent, ReviewCompiler compiler) {
         var intent=capturePreviewIntent(candidateId,true);
         return submitScope(work->{
             var current=previewCandidate(work,candidateId);attachGrant(work,current.grant());var prepared=previewDraft;
             if(prepared==null||prepared.candidate()!=current)throw new RuntimeFailure(RuntimeFailure.Code.SCOPE_CHANGED);
-            var review=current.grant().reviewPreview(prepared.prepared(),draft,current.previewBinding(),work.preview::current);
+            var review=compiler.compile(current, prepared.prepared(), work);
             beforePreviewReviewPublication.run();
             synchronized(this){checkScope(work);if(!current.grant().current())throw new RuntimeFailure(RuntimeFailure.Code.SCOPE_CHANGED);previewReview=new ReviewedPreview(review,work.preview);}
             return review;
@@ -623,6 +808,14 @@ final class AgentModelSession {
         if(candidate!=null&&candidate.preview()&&candidate.grant()==grant){candidate=null;previewDraft=null;previewReview=null;}
     }
     private static ScopeFailure scopeFailure(Throwable failure) {
+        if (failure instanceof com.datacube.export.TableExportFailure export) return switch (export.kind()) {
+            case LIMIT -> ScopeFailure.RESULT_LIMIT;
+            case TYPE,STRUCTURE -> ScopeFailure.UNSUPPORTED_PREVIEW;
+            case TIMEOUT -> ScopeFailure.TIMEOUT;
+            case TARGET_CHANGED -> ScopeFailure.CHANGED;
+            case SOURCE,CLEANUP -> ScopeFailure.READ_FAILED;
+        };
+        if(failure instanceof SafeResultFilePublisher.Failure) return ScopeFailure.EXPORT_TARGET;
         if(failure instanceof AgentCatalogService.Failure catalogFailure)return ScopeFailure.valueOf(catalogFailure.code().name());
         if(failure instanceof RuntimeFailure runtimeFailure)return switch(runtimeFailure.code()) {
             case CLOSED->ScopeFailure.CLOSED;case BUSY->ScopeFailure.BUSY;case CONFIG_CHANGED->ScopeFailure.CONFIG_CHANGED;

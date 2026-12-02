@@ -2,6 +2,8 @@ package com.datacube.fx;
 
 import com.datacube.agent.catalog.AgentCatalogService;
 import com.datacube.agent.catalog.CatalogScope;
+import com.datacube.agent.catalog.DeclaredForeignKey;
+import com.datacube.agent.catalog.RelationJoin;
 import com.datacube.agent.config.AgentSettings.SyntheticTool;
 import com.datacube.spi.model.DbType;
 import javafx.animation.KeyFrame;
@@ -33,10 +35,21 @@ final class AgentScopeDialog {
     private final Stage stage=new Stage();
     private final ComboBox<AgentModelSession.ConnectionChoice> connection=new ComboBox<>();
     private final TextField schema=text("agent-scope-schema");
-    private final CheckBox preview=check("agent-scope-preview","创建用户批准的原始行预览（RAW_ROWS 单表）");
-    private final CheckBox readPreview=check("agent-scope-read-preview","允许读取本次批准计划的原始行预览"),
+    private final CheckBox preview=check("agent-scope-preview","准备查询（单表计划或两表关联对账）");
+    private final CheckBox readPreview=check("agent-scope-read-preview","允许读取本次批准计划的查询结果"),
             sendPreview=check("agent-scope-send-preview","允许将本次批准预览结果发送给模型服务");
     private final VBox previewHolder=new VBox();
+    private final Button inspectKeys=button("agent-scope-inspect-keys","查看两表外键");
+    private final TextArea keyDetails=new TextArea();
+    private final ComboBox<DeclaredForeignKey> relationKey=new ComboBox<>();
+    private final Button confirmRelation=button("agent-relation-confirm","确认多对一关系并查看 SQL"),
+            executeRelation=button("agent-relation-execute","批准并执行此 SQL");
+    private final TextArea relationSql=new TextArea();
+    private final Label relationResult=label("agent-relation-result","");
+    private final VBox relationPanel=new VBox(8);
+    private RelationJoin.Review relationReview;
+    private boolean relationLocked;
+    private long keySelectionRevision;
     private AgentPreviewEditor previewEditor;
     private Object revision=new Object();
     private final CheckBox read=check("agent-scope-read","允许读取所选连接的元数据");
@@ -48,6 +61,7 @@ final class AgentScopeDialog {
     private final Label status=label("agent-scope-status",""),error=label("agent-scope-error",""),
             current=label("agent-scope-current",""),selection=label("agent-scope-selection",""),
             provenance=label("agent-scope-provenance",""),loadNote=label("agent-scope-load-note","");
+    private final Label earlierExport=label("agent-scope-earlier-export","");
     private final Timeline poll=new Timeline(new KeyFrame(Duration.millis(120),event -> pulse()));
     private final CompletableFuture<Void> disposedFuture=new CompletableFuture<>();
     private List<AgentModelSession.ConnectionChoice> choices=List.of();
@@ -63,6 +77,8 @@ final class AgentScopeDialog {
     AgentScopeDialog(AgentModelSession session,Window owner,Consumer<Scene> theme) { this(session,owner,theme,null); }
     AgentScopeDialog(AgentModelSession session,Window owner,Consumer<Scene> theme,AgentModelSession.PreviewProposalView load) {
         this.session=Objects.requireNonNull(session);this.load=load;consent=session.scopeConsent();
+        earlierExport.visibleProperty().bind(earlierExport.textProperty().isNotEmpty());
+        earlierExport.managedProperty().bind(earlierExport.visibleProperty());
         stage.setTitle("数据库范围");
         if(owner!=null){stage.initOwner(owner);stage.initModality(Modality.WINDOW_MODAL);}
         else stage.initModality(Modality.APPLICATION_MODAL);
@@ -91,14 +107,50 @@ final class AgentScopeDialog {
         Label note=label(null,"只显示连接名称与类型；不显示用户名、URL、属性或凭据。读取/发送元数据必须显式勾选；预览另需独立读取/发送许可、编制计划、审阅和明确批准。");
         Label warning=label(null,"开始读取候选会立即关闭现有范围与旧对话，取消也不会恢复旧授权。应用会再次核对模型配置中的 profile 与工具 allowlist；未允许时拒绝，且不会自动修改配置。");
         note.setWrapText(true);warning.setWrapText(true);
+        keyDetails.setId("agent-scope-key-details");
+        keyDetails.setAccessibleText("所选两表的外键声明");
+        keyDetails.setEditable(false);
+        keyDetails.setWrapText(true);
+        keyDetails.setPrefRowCount(4);
+        keyDetails.visibleProperty().bind(keyDetails.textProperty().isNotEmpty());
+        keyDetails.managedProperty().bind(keyDetails.visibleProperty());
+        inspectKeys.managedProperty().bind(inspectKeys.visibleProperty());
+        inspectKeys.setOnAction(event -> inspectForeignKeys());
+        relationKey.setId("agent-relation-key");
+        relationKey.setPromptText("选择业务关系对应的外键");
+        relationKey.setAccessibleText("业务关系对应的外键");
+        relationKey.setMaxWidth(Double.MAX_VALUE);
+        relationKey.setConverter(new StringConverter<>() {
+            @Override public String toString(DeclaredForeignKey key) {
+                return key==null?"":identifier(key.name())+"  "+identifier(key.source())+" → "+identifier(key.target());
+            }
+            @Override public DeclaredForeignKey fromString(String value) { throw new UnsupportedOperationException(); }
+        });
+        relationSql.setId("agent-relation-sql");
+        relationSql.setAccessibleText("待批准的只读关联 SQL");
+        relationSql.setEditable(false);
+        relationSql.setWrapText(true);
+        relationSql.setPrefRowCount(7);
+        relationSql.visibleProperty().bind(relationSql.textProperty().isNotEmpty());
+        relationSql.managedProperty().bind(relationSql.visibleProperty());
+        relationPanel.getChildren().addAll(relationKey,label(null,"确认源表到目标表为多对一。按当前账号可见的源行逐行对账，保留重复引用，分别统计 NULL 键、未见目标、唯一匹配和多重匹配。未见目标表示当前账号对该键的可见匹配数为零。结果仅在此窗口显示。"),
+                confirmRelation,relationSql,executeRelation,relationResult);
+        relationPanel.visibleProperty().bind(javafx.beans.binding.Bindings.isNotEmpty(relationKey.getItems()));
+        relationPanel.managedProperty().bind(relationPanel.visibleProperty());
+        relationKey.valueProperty().addListener((o,old,value)->{
+            if (relationLocked && old!=value) invalidateEditedSelection();
+            refreshControls();
+        });
+        confirmRelation.setOnAction(event->confirmRelation());
+        executeRelation.setOnAction(event->executeRelation());
         VBox form=new VBox(8,
                 label(null,"连接（仅 Oracle/PostgreSQL）"),connection,
                 label(null,"精确 Schema"),schema,preview,read,send,readPreview,sendPreview,note,
                 new FlowPane(8,8,authorize,cancel),new Separator(),
                 label(null,"候选对象（仅手动选择 1–20 个；不自动全选）"),objects,selection,
-                new FlowPane(8,8,apply),previewHolder,new Separator(),
+                new FlowPane(8,8,apply,inspectKeys),keyDetails,relationPanel,previewHolder,new Separator(),
                 label(null,"当前范围"),current,provenance,
-                new FlowPane(8,8,refresh,revoke),new Separator(),warning,loadNote,status,error);
+                new FlowPane(8,8,refresh,revoke),new Separator(),warning,loadNote,status,earlierExport,error);
         form.setPadding(new Insets(16));
         ScrollPane scroll=new ScrollPane(form);scroll.setFitToWidth(true);scroll.setHbarPolicy(ScrollPane.ScrollBarPolicy.NEVER);
         VBox footer=new VBox(close);footer.setPadding(new Insets(12,16,16,16));
@@ -119,9 +171,17 @@ final class AgentScopeDialog {
         readPreview.selectedProperty().addListener((o,a,b)->consentChanged());sendPreview.selectedProperty().addListener((o,a,b)->consentChanged());
         preview.selectedProperty().addListener((o,a,b)->inputChanged());
         objects.getSelectionModel().getSelectedItems().addListener((ListChangeListener<CatalogScope.ScopeObject>)change -> {
+            keySelectionRevision++;
+            boolean wasLocked=relationLocked;
+            if (wasLocked) {
+                invalidateEditedSelection();
+                return;
+            }
+            clearRelation();
             if(syncingLoad){refreshControls();return;}
             if(load!=null&&candidate!=null&&!busy)dropLoad("选集已偏离提案对象，载入取消；请手动编制计划。");
-            if(previewEditor!=null){clearPreview(true);session.cancelScopeOperation();candidate=null;objects.getItems().clear();error.setText("选集已变化，请重新读取候选。");}refreshControls();
+            if(previewEditor!=null) invalidateEditedSelection();
+            refreshControls();
         });
         poll.setCycleCount(Timeline.INDEFINITE);
         refreshControls();
@@ -159,7 +219,7 @@ final class AgentScopeDialog {
         var selected=connection.getValue();
         if((shown!=null||candidate!=null)&&!confirmReauthorization.getAsBoolean())return;
         if(preview.isSelected()&&!previewProfileAllowed())return;
-        clearPreview(true);var expected=revision;busy(true);
+        keyDetails.clear();clearPreview(true);var expected=revision;busy(true);
         var future=preview.isSelected()?session.beginPreviewScope(selected.id(),schema.getText(),LIMITS,consent):session.beginScope(selected.id(),schema.getText(),LIMITS,consent);operation=future;
         future.whenComplete((result,failure) -> Platform.runLater(() -> {
             if(disposed||expected!=revision){
@@ -211,6 +271,126 @@ final class AgentScopeDialog {
             busy(false);if(closeRequested)dispose(true);
         }));
     }
+
+    private void inspectForeignKeys() {
+        var live=candidate;
+        if (live==null || inspectKeys.isDisabled() || !inspectKeys.isVisible()) return;
+        var selected=selectedIds();
+        var generation=keySelectionRevision;
+        var expected=revision;
+        clearRelation();
+        busy(true);
+        var future=session.inspectForeignKeys(live.id(),selected,consent);
+        operation=future;
+        future.whenComplete((result,failure)->Platform.runLater(()->{
+            if (disposed) return;
+            if (candidate==live && expected==revision && generation==keySelectionRevision) {
+                if (failure!=null || result==null || !result.succeeded()) {
+                    error.setText("外键读取失败（"+(result==null?"CHANGED":result.error())+"）。");
+                } else if (session.currentScopeCandidate(live.id())) {
+                    var text=new StringJoiner("\n\n");
+                    for (var key:result.value()) {
+                        var lines=new StringJoiner("\n");
+                        lines.add("外键 "+identifier(key.name())+"  "+identifier(key.source())+" → "+identifier(key.target()));
+                        for (var member:key.members()) lines.add("    "+identifier(member.sourceColumn())+" → "+identifier(member.targetColumn()));
+                        text.add(lines.toString());
+                    }
+                    keyDetails.setText(result.value().isEmpty()?"当前账号未观察到所选两表之间的完整可见外键。":text.toString());
+                    keyDetails.positionCaret(0);
+                    if (preview.isSelected() && load==null) relationKey.getItems().setAll(result.value());
+                    error.setText("");
+                }
+            }
+            busy(false);
+        }));
+    }
+
+    private void invalidateEditedSelection() {
+        var invalidated=new Object();
+        revision=invalidated;
+        session.cancelScopeOperation();
+        candidate=null;
+        relationLocked=false;
+        relationReview=null;
+        relationSql.clear();
+        keyDetails.clear();
+        relationResult.setText("");
+        error.setText("选集已变化，请重新读取候选。");
+        refreshControls();
+        // JavaFX may still be notifying listeners of this selection change.
+        Platform.runLater(()->{
+            if (disposed || revision!=invalidated || candidate!=null) return;
+            clearPreview(false);
+            objects.getItems().clear();
+            refreshControls();
+        });
+    }
+
+    private void clearRelation() {
+        relationLocked=false;
+        relationReview=null;
+        relationKey.getSelectionModel().clearSelection();
+        relationKey.getItems().clear();
+        relationSql.clear();
+        relationResult.setText("");
+        keyDetails.clear();
+    }
+
+    private void confirmRelation() {
+        var live=candidate;
+        var key=relationKey.getValue();
+        if (live==null || key==null || confirmRelation.isDisabled() || !session.currentScopeCandidate(live.id())) return;
+        relationLocked=true;
+        var expected=revision;
+        busy(true);
+        var future=session.confirmRelation(live.id(),selectedIds(),key,consent);
+        operation=future;
+        future.whenComplete((result,failure)->Platform.runLater(()->{
+            if (disposed) return;
+            if (revision==expected && candidate==live) {
+                if (failure==null && result!=null && result.succeeded() && session.currentScopeCandidate(live.id())) {
+                    relationReview=result.value();
+                    relationSql.setText(relationReview.sql());
+                    relationSql.positionCaret(0);
+                } else relationFailure(result);
+            }
+            busy(false);
+        }));
+    }
+
+    private void executeRelation() {
+        var live=candidate;
+        var review=relationReview;
+        if (live==null || review==null || executeRelation.isDisabled() || !session.currentScopeCandidate(live.id())) return;
+        relationReview=null;
+        var expected=revision;
+        busy(true);
+        var future=session.executeRelation(live.id(),review,consent);
+        operation=future;
+        future.whenComplete((result,failure)->Platform.runLater(()->{
+            if (disposed) return;
+            if (revision==expected && candidate==live) {
+                if (failure==null && result!=null && result.succeeded() && session.currentScopeCandidate(live.id())) {
+                    var counts=result.value();
+                    relationResult.setText("结构已重检，当前账号的可见源行已完整对账。\n可见源行 "+counts.sources()+" · NULL 键 "+counts.nullKeys()+" · 未见目标 "+counts.noVisibleMatch()
+                            +" · 唯一匹配 "+counts.oneVisibleMatch()+" · 多重匹配 "+counts.expandedSources()
+                            +" · 扩张增加 "+counts.extraJoinedRows()+" · 左连接行数 "+counts.leftJoinRows()
+                            +(counts.cardinalityViolated()?"。存在 NULL 键或连接扩张，不能据此汇总多对一指标。":"。"));
+                } else relationFailure(result);
+            }
+            busy(false);
+        }));
+    }
+
+    private void relationFailure(AgentModelSession.ScopeResult<?> result) {
+        var code=result==null?AgentModelSession.ScopeFailure.CHANGED:result.error();
+        cancelCandidate();
+        String reason=code==AgentModelSession.ScopeFailure.UNSUPPORTED_PREVIEW?"驱动未提供已验证的对象绑定能力。":
+                code==AgentModelSession.ScopeFailure.NEEDS_CLARIFICATION?"外键、目标唯一键或比较类型未通过结构判定。":"关联授权或读取已失效。";
+        error.setText(reason+"请重新读取候选。（"+code+"）");
+    }
+
+    private static String identifier(String name) { return "\"" + name.replace("\"", "\"\"") + "\""; }
 
     private void refresh() {
         if(!read.isSelected()||!send.isSelected()||busy)return;
@@ -273,7 +453,7 @@ final class AgentScopeDialog {
         else if(dropped)error.setText("已偏离提案来源，提案载入取消；请手动授权。");
         refreshControls();
     }
-    private void clearPreview(boolean cancel){var editor=previewEditor;previewEditor=null;if(editor!=null)editor.dispose(cancel);previewHolder.getChildren().clear();}
+    private void clearPreview(boolean cancel){clearRelation();var editor=previewEditor;previewEditor=null;if(editor!=null)editor.dispose(cancel);previewHolder.getChildren().clear();}
     private boolean previewProfileAllowed(){
         var profile=session.configurationView().flatMap(v->v.settings()).map(s->s.profile()).orElse(null);var missing=new ArrayList<String>();
         if(profile==null){error.setText("请先关闭范围窗口并保存模型配置。");return false;}
@@ -294,10 +474,11 @@ final class AgentScopeDialog {
                 previewEditor=new AgentPreviewEditor(session,live,result.value(),db,cap,scope->{
                     if(disposed||candidate!=live||expected!=revision){session.revokeScope();return;}
                     clearPreview(false);candidate=null;objects.getItems().clear();error.setText("");shown=session.scopeView().orElse(null);shownKey=key(shown);renderScope();refreshControls();
-                },()->{if(!disposed&&candidate==live){clearPreview(false);candidate=null;objects.getItems().clear();error.setText("计划或审阅已失效，请重新读取候选。");refreshControls();}});
+                },message->{if(!disposed&&candidate==live){clearPreview(false);candidate=null;objects.getItems().clear();error.setText(message);refreshControls();}},
+                        AgentTemplateForm::choose,()->{if(!disposed)earlierExport.setText("先前批准的导出已保存文件。");});
                 previewHolder.getChildren().setAll(previewEditor.node());error.setText("");
                 if(load!=null){var proposal=load.proposal();load=null;loadNote.setText("");var problem=previewEditor.prefill(proposal);if(problem!=null)error.setText(problem);}
-            }else {clearPreview(true);candidate=null;load=null;loadNote.setText("");objects.getItems().clear();error.setText("准备原始行计划失败（"+(failure==null&&result!=null?result.error():"CHANGED")+"）；请核对配置、单表选集及类型后重新授权。");}
+            }else {clearPreview(true);candidate=null;load=null;loadNote.setText("");objects.getItems().clear();error.setText("准备单表计划失败（"+(failure==null&&result!=null?result.error():"CHANGED")+"）；请核对配置、单表选集及类型后重新授权。");}
             busy(false);
         }));
     }
@@ -312,7 +493,7 @@ final class AgentScopeDialog {
         if(candidate!=null){
             boolean configChanged=session.configurationView().map(v->v.revision()!=candidate.configurationRevision()).orElse(false);
             boolean applied=next!=null&&next.valid()&&next.candidateId().equals(candidate.id());
-            if(configChanged||(!session.scopeOperationPending()&&!applied&&!session.currentScopeCandidate(candidate.id()))){
+            if(configChanged||(!busy&&(previewEditor==null||!previewEditor.localFilePending())&&!session.scopeOperationPending()&&!applied&&!session.currentScopeCandidate(candidate.id()))){
                 revision=new Object();clearPreview(true);session.cancelScopeOperation();candidate=null;objects.getItems().clear();error.setText("候选、配置或连接已失效，请重新读取候选。");
             }
         }
@@ -324,10 +505,16 @@ final class AgentScopeDialog {
         boolean active=!disposed&&session.state()==AgentModelSession.State.ACTIVE;
         boolean editable=active&&!busy&&!session.scopeOperationPending();
         connection.setDisable(!editable);schema.setDisable(!editable);read.setDisable(!active);send.setDisable(!active);readPreview.setDisable(!active);sendPreview.setDisable(!active);preview.setDisable(!editable);
-        objects.setDisable(!editable||candidate==null||previewEditor!=null);
+        objects.setDisable(!editable||candidate==null||previewEditor!=null||relationLocked);
         authorize.setDisable(!editable||!readyForAuthorization());
-        apply.setText(preview.isSelected()?"准备原始行计划":"应用范围");
+        apply.setText(preview.isSelected()?"准备单表计划":"应用范围");
         apply.setDisable(!editable||previewEditor!=null||!read.isSelected()||!send.isSelected()||candidate==null||candidate.consentGeneration()!=consent.generation()||!currentInputMatches(candidate)||selectedIds().size()<1||selectedIds().size()>(preview.isSelected()?1:20)||preview.isSelected()&&(!readPreview.isSelected()||!sendPreview.isSelected()||objects.getSelectionModel().getSelectedItems().stream().anyMatch(o->!o.kind().equals("TABLE"))));
+        var selected=objects.getSelectionModel().getSelectedItems();
+        inspectKeys.setVisible(candidate!=null && load==null && selected.size()==2 && selected.stream().allMatch(o->o.kind().equals("TABLE")));
+        relationKey.setDisable(!editable || relationLocked);
+        confirmRelation.setDisable(!editable || relationLocked || relationKey.getValue()==null || !consent.previewAllowed());
+        executeRelation.setDisable(!editable || relationReview==null || !consent.previewAllowed());
+        inspectKeys.setDisable(relationLocked || !editable || !consent.allowed() || candidate==null || !currentInputMatches(candidate));
         refresh.setDisable(!editable||!read.isSelected()||!send.isSelected()||shown==null||!shown.valid());
         revoke.setDisable(!active||(shown==null&&candidate==null&&!busy&&!session.scopeOperationPending()));
         cancel.setDisable(!active||(candidate==null&&!busy&&!session.scopeOperationPending()));
@@ -336,8 +523,9 @@ final class AgentScopeDialog {
         if(closeRequested&&busy)status.setText("正在等待范围操作的实际结果，完成后关闭…");
         else if(!active&&!disposed)status.setText("应用正在退出，范围操作已暂停。");
         else if(busy)status.setText("正在处理候选或范围；旧范围与旧对话不保持可用…");
-        else if(previewEditor!=null)status.setText("原始行预览：编辑计划 → 生成审阅 → 明确批准。尚未执行业务 SELECT。");
-        else if(candidate!=null)status.setText(preview.isSelected()?"候选已就绪；请手动选择一个 TABLE 后准备计划。":"候选已就绪；请手动选择 1–20 个对象后应用。");
+        else if(relationLocked)status.setText(relationResult.getText().isEmpty()?"请审阅上方 SQL，批准后执行一次只读对账。":"本次对账已完成。");
+        else if(previewEditor!=null)status.setText("单表预览和完整导出须分别审阅并批准。");
+        else if(candidate!=null)status.setText(preview.isSelected()?"候选已就绪；选择一张表准备单表计划，或选择两张表查看外键并对账。":"候选已就绪；请手动选择 1–20 个对象后应用。");
         else if(shown!=null&&!shown.valid())status.setText("范围已失效，请重新授权。");
         else if(shown!=null)status.setText("范围已生效；刷新会清空选集并要求重新确认。");
         else status.setText("未应用数据库范围；未授权不创建数据库工具或 Context。");
@@ -357,7 +545,7 @@ final class AgentScopeDialog {
     private String selectionText() {
         if(candidate==null)return "";
         int count=selectedIds().size();
-        String base="候选："+connectionDisplay(candidate.connectionId())+" · Schema "+candidate.schema()+" · 目录共 "+candidate.objects().size()+" 个对象 · 已选 "+count+" / 上限 "+(preview.isSelected()?1:20);
+        String base="候选："+connectionDisplay(candidate.connectionId())+" · Schema "+candidate.schema()+" · 目录共 "+candidate.objects().size()+" 个对象 · 已选 "+count+" / 上限 "+(preview.isSelected()?2:20);
         if(!currentInputMatches(candidate))return base+" · 连接或 Schema 已更改，请重新读取候选";
         return base;
     }
@@ -417,7 +605,7 @@ final class AgentScopeDialog {
     }
     private void dispose(boolean cancelCandidate) {
         if(disposed)return;disposed=true;poll.stop();stage.hide();
-        clearPreview(cancelCandidate);candidate=null;load=null;loadNote.setText("");
+        keyDetails.clear();clearPreview(cancelCandidate);candidate=null;load=null;loadNote.setText("");
         if(cancelCandidate)session.cancelScopeOperation();
         objects.getItems().clear();objects.getSelectionModel().clearSelection();schema.clear();current.setText("");provenance.setText("");selection.setText("");error.setText("");
         disposedFuture.complete(null);
