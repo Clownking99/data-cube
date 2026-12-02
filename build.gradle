@@ -92,6 +92,9 @@ java {
     }
 }
 
+def generatedVersionResources = layout.buildDirectory.dir('generated/version')
+def generatedBrandResources = layout.buildDirectory.dir('generated/brand')
+
 // 复用现有 src 目录；src/module-info.java 使其成为模块化构建。
 sourceSets {
     main {
@@ -102,7 +105,7 @@ sourceSets {
         // 作为类路径资源随 jlink/jpackage 进包，供运行时 AppVersion 读取。
         // resources/ 目录承载 SQL 高亮样式表（sql-highlight.css）等非代码资源。
         resources {
-            srcDirs = ['build/generated/version', 'build/generated/brand', 'resources']
+            srcDirs = [generatedVersionResources, generatedBrandResources, 'resources']
         }
     }
     // 单元测试源码目录（仅测试 JdbcDataEditor 的纯函数）。
@@ -118,10 +121,11 @@ sourceSets {
 // 配置阶段冻结字符串，避免任务执行阶段访问 Task.project（Gradle 10 不再允许）。
 def generatedAppVersion = project.version.toString()
 tasks.register('generateVersionProperties') {
-    def outFile = file('build/generated/version/com/datacube/version.properties')
+    def output = generatedVersionResources.map { it.file('com/datacube/version.properties') }
     inputs.property('version', generatedAppVersion)
-    outputs.file(outFile)
+    outputs.file(output)
     doLast {
+        def outFile = output.get().asFile
         outFile.parentFile.mkdirs()
         outFile.text = "version=${generatedAppVersion}\n"
     }
@@ -139,10 +143,11 @@ def brandCompact = file('datacube-brand-assets/assets/icon-mist-violet-compact.p
 // （与打包 .ico 同一渲染，像素一致）。
 tasks.register('generateBrandIcons') {
     description = '生成运行时窗口图标 PNG 资源'
-    def outDir = file('build/generated/brand/com/datacube/fx')
+    def output = generatedBrandResources.map { it.dir('com/datacube/fx') }
     inputs.files(brandStandard, brandCompact)
-    outputs.dir(outDir)
+    outputs.dir(output)
     doLast {
+        def outDir = output.get().asFile
         datacube.build.IcoGenerator.writePngs(brandStandard.toPath(), brandCompact.toPath(), outDir.toPath())
     }
 }
@@ -308,21 +313,24 @@ run {
 }
 
 // 应用图标：由 generateIcon 任务用 buildSrc 的 IcoGenerator（Java2D）从雾紫折页母版
-// 生成到 packaging/DataCube.ico；jpackage/jpackageImage 打包前自动重新生成。
-def iconFile = file('packaging/DataCube.ico')
+// 常规构建生成到 packaging/DataCube.ico；隔离验收将它写入自己的 build 目录。
+def iconOutput = extensions.extraProperties.has('datacubePackagingIcon')
+        ? extensions.extraProperties.get('datacubePackagingIcon')
+        : providers.provider { layout.projectDirectory.file('packaging/DataCube.ico') }
 
 tasks.register('generateIcon') {
     description = '用 buildSrc IcoGenerator 生成品牌 .ico 图标'
     group = 'build'
     inputs.files(brandStandard, brandCompact)
-    outputs.file(iconFile)
+    outputs.file(iconOutput)
     doLast {
+        def iconFile = iconOutput.get().asFile
         datacube.build.IcoGenerator.write(brandStandard.toPath(), brandCompact.toPath(), iconFile.toPath())
         println "Generated icon: ${iconFile}"
     }
 }
 
-// 打包前确保图标就绪（jpackage 执行时 iconFile 已由 generateIcon 生成）。
+// 打包前确保 jpackage 使用的图标已由 generateIcon 生成。
 tasks.matching { it.name in ['jpackage', 'jpackageImage'] }.configureEach {
     dependsOn 'generateIcon'
 }
@@ -400,6 +408,6 @@ jlink {
         installerOptions = ['--win-dir-chooser', '--win-menu', '--win-shortcut']
 
         // 图标由 generateIcon 任务保证在 jpackage 执行前生成。
-        icon = iconFile.toString()
+        icon = iconOutput.get().asFile.absolutePath
     }
 }

@@ -2,6 +2,16 @@
 
 更新：2026-12-03（Asia/Shanghai）。此页是后续会话的首个入口；历史交接中的“当前/最新”均按各自日期理解。
 
+## 2026-12-03 A4 隔离构建可在 clean 后重新生成品牌和版本资源
+
+品牌 PNG、版本文件和打包 ICO 的生成任务现在用同一条路径声明和写入各自的输出。常规构建继续使用 `packaging/DataCube.ico`，隔离构建使用自己的 `main/packaging/DataCube.ico`。隔离脚本复用项目生成任务，移除了原先重复定义的三个生成动作。
+
+先预热常规目录，再在同一个隔离目录执行 clean 构建、无改动增量构建和第二次 clean 构建。两次 clean 均生成全部资源，增量构建的三个任务均为 UP-TO-DATE。JAR 内 9 个 PNG 的哈希与常规输出逐个相同，隔离版本为测试指定的 3.0.7，ICO 内容也匹配。三轮期间常规输出内容及修改时间均相同。常规和隔离 Windows 镜像均构建成功，隔离镜像完成了 Ollama 桌面回环收发。复跑上轮出现 138 项失败的场景，这次无需强制运行资源生成任务，全量 6197 项通过、3 项真实服务用例跳过，buildSrc 8 项通过。[阶段日志、XML 汇总和脚本哈希](../agent/evidence/a4-isolated-resources-2026-12-03.zip)
+
+上轮桌面失败恢复提交为 `58a08d78`。GitHub Actions 故障期间推送后延迟创建了 Verify 作业，最终 Windows、Ubuntu、Redis 集成和 Gradle Wrapper 四项检查均通过。[该提交的 Verify](https://github.com/Clownking99/data-cube/actions/runs/46946096088)
+
+下一项回到 A4 多模型路线，先用离线合成报文验证 Claude Messages 非流式纯文本的最小请求、完整响应和截断判定，真实服务兼容性另验。
+
 ## 2026-12-03 A4 Ollama 桌面对话通过失败恢复验收
 
 Ollama 对话页分别提示模型服务错误、回答未完成和响应格式异常。三个回环用例分别返回 HTTP 503、带长度截断标记的有效响应和带多余 JSON 文档的畸形响应。只有有效的截断片段显示在回答区，界面将它标为未完成。每次首轮失败后，任务、HTTP 客户端和执行器均已退出。用户显式发送第二条文本后收到了完整回复。每组恰好两次无认证头的 POST，各自只含当次输入，宿主记录的报文与服务实际收到的字节一致。[桌面测试](../../test/com/datacube/fx/AgentConversationPaneTest.java)
