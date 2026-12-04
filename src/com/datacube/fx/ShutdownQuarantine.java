@@ -15,6 +15,10 @@ public final class ShutdownQuarantine {
         return state != State.OPEN;
     }
 
+    public synchronized boolean isFatal() {
+        return state == State.FATAL;
+    }
+
     public synchronized Action settle(ShutdownOutcome outcome, Throwable failure) {
         if (state != State.QUARANTINED) throw new IllegalStateException("no shutdown in progress");
         if (failure != null || outcome == null || outcome == ShutdownOutcome.CANCELLED) {

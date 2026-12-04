@@ -39,7 +39,7 @@ class AppShellGridShutdownTest {
                     var window=new javafx.stage.Stage();h.shell.getRoot().getScene().setRoot(new javafx.scene.layout.StackPane());
                     var controller=new WindowShutdownController(window,h.shell.getRoot(),h.shell::isRunning,()->{
                         shutdownRequests.incrementAndGet();var result=h.shell.shutdownAsync();requested.set(result.toCompletableFuture());return result;
-                    });
+                    },()->WindowShutdownController.confirmRunning(window),()->false,()->fail("force exit was not confirmed"));
                     var scene=new Scene(controller.getRoot(),900,600);scene.getStylesheets().setAll(ThemeManager.class.getResource("theme-base.css").toExternalForm(),
                             ThemeManager.class.getResource("theme-dark.css").toExternalForm());
                     window.setScene(scene);window.show();window.setWidth(900);window.setHeight(600);DataCubeFxShutdownContractTest.closeRequest(window);return window;

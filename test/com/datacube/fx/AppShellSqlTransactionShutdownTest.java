@@ -276,7 +276,7 @@ class AppShellSqlTransactionShutdownTest {
                     var window=new Stage();initializedStage.set(window);
                     var controller=new WindowShutdownController(window,actual.getRoot(),actual::isRunning,()-> {
                         shutdownRequests.incrementAndGet();var result=actual.shutdownAsync();requested.set(result.toCompletableFuture());return result;
-                    });
+                    },()->WindowShutdownController.confirmRunning(window),()->false,()->fail("force exit was not confirmed"));
                     var scene=new Scene(controller.getRoot(),900,600);scene.getStylesheets().setAll(ThemeManager.class.getResource("theme-base.css").toExternalForm(),ThemeManager.class.getResource("theme-dark.css").toExternalForm());
                     window.setScene(scene);window.setOnHidden(ignored->hidden.incrementAndGet());window.show();window.setWidth(900);window.setHeight(600);
                     return new Object[]{actual,window,((ContentTabPane)field(actual,"contentTabs")).getNode(),opened,editor,coord,tree};

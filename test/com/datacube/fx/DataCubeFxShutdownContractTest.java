@@ -5,12 +5,17 @@ import java.util.concurrent.CompletableFuture;
 import java.util.concurrent.CountDownLatch;
 import java.util.concurrent.TimeUnit;
 import java.util.concurrent.atomic.AtomicInteger;
+import javafx.application.Platform;
 import javafx.scene.Parent;
 import javafx.scene.Scene;
+import javafx.scene.control.Button;
+import javafx.scene.control.ButtonBar;
+import javafx.scene.control.DialogPane;
 import javafx.scene.control.Label;
 import javafx.scene.layout.BorderPane;
 import javafx.scene.paint.Color;
 import javafx.stage.Stage;
+import javafx.stage.Window;
 import javafx.stage.WindowEvent;
 import org.junit.jupiter.api.Test;
 import org.junit.jupiter.params.ParameterizedTest;
@@ -113,6 +118,44 @@ class DataCubeFxShutdownContractTest {
             });
         }
     }
+    @Test void fatalWindowCloseDefaultsToKeepAndExplicitButtonCanConfirmExit() throws Exception {
+        var result=new CompletableFuture<ShutdownOutcome>();var requests=new AtomicInteger();var exits=new AtomicInteger();
+        try(var f=new Fixture("dark",900,600,()->false,()->true,()->{requests.incrementAndGet();return result;},null,exits::incrementAndGet)) {
+            FxUiTestSupport.call(()->{closeRequest(f.stage);closeRequest(f.stage);return null;});
+            assertEquals(1,requests.get());assertEquals(0,exits.get());
+            result.complete(ShutdownOutcome.FAILED_PARTIAL);awaitLayoutPulses();
+            FxUiTestSupport.call(()->{
+                assertFailureFeedback(f.stage,f.body);
+                chooseForceDialog(f.stage,()->closeRequest(f.stage),false);
+                assertTrue(f.stage.isShowing());assertTrue(f.body.isDisabled());assertEquals(0,exits.get());
+                var force=(Button)f.controller.getRoot().lookup("#shutdown-force-exit");
+                chooseForceDialog(f.stage,force::fire,true);
+                assertEquals(1,exits.get());assertEquals(1,requests.get());
+                force.fire();closeRequest(f.stage);
+                assertEquals(1,exits.get());assertEquals(1,requests.get());return null;
+            });
+        }
+    }
+
+    private static void chooseForceDialog(Stage owner,Runnable trigger,boolean confirm) {
+        var checked=new CompletableFuture<Void>();
+        Platform.runLater(()->{
+            Stage dialog=null;
+            try{
+                dialog=Window.getWindows().stream().filter(window->window instanceof Stage stage&&stage.getOwner()==owner
+                        &&stage.isShowing()&&stage.getScene().getRoot() instanceof DialogPane).map(Stage.class::cast).findFirst().orElseThrow();
+                var pane=(DialogPane)dialog.getScene().getRoot();
+                var keepType=pane.getButtonTypes().stream().filter(type->type.getButtonData()==ButtonBar.ButtonData.CANCEL_CLOSE).findFirst().orElseThrow();
+                var forceType=pane.getButtonTypes().stream().filter(type->type.getButtonData()==ButtonBar.ButtonData.OK_DONE).findFirst().orElseThrow();
+                var keep=(Button)pane.lookupButton(keepType);var force=(Button)pane.lookupButton(forceType);
+                assertTrue(keep.isDefaultButton());assertTrue(keep.isCancelButton());assertFalse(force.isDefaultButton());
+                (confirm?force:keep).fire();checked.complete(null);
+            }catch(Throwable failure){checked.completeExceptionally(failure);}
+            finally{if(dialog!=null&&dialog.isShowing())dialog.hide();}
+        });
+        trigger.run();
+        assertTrue(checked.isDone(),"force exit must present a confirmation");checked.join();
+    }
     @ParameterizedTest @ValueSource(strings={"cancelled","exception","null"})
     void preTeardownCancellationOrFailureRestoresInteractionAndAllowsAnotherClose(String outcome) throws Exception {
         var first=new CompletableFuture<ShutdownOutcome>();var second=new CompletableFuture<ShutdownOutcome>();var requests=new AtomicInteger();
@@ -162,10 +205,12 @@ class DataCubeFxShutdownContractTest {
                     "real text layout exceeds label: "+textBounds+" label "+labelBounds);text.append(label.getText());
         }
         String message=text.toString();assertTrue(message.contains("重复关闭不会重试"));assertTrue(message.contains("可能已部分完成"));
-        assertTrue(message.contains("无法确认"));assertTrue(message.contains("独立工具"));assertTrue(message.contains("手动结束"));assertTrue(message.contains("可能丢失"));
+        assertTrue(message.contains("无法确认"));assertTrue(message.contains("独立工具"));assertTrue(message.contains("强制退出"));assertTrue(message.contains("可能丢失"));
         assertFalse(message.contains("SECRET_SQL"));assertFalse(message.contains("select password"));assertFalse(message.contains("/private/profile"));
         assertFalse(message.contains("已回滚"));assertFalse(message.contains("已保存"));
-        assertTrue(notice.lookupAll(".button").isEmpty(),"fatal feedback must not offer retry or automatic exit");
+        var force=(Button)notice.lookup("#shutdown-force-exit");
+        assertNotNull(force);assertFalse(force.isDisabled());assertInScene(stage,force);
+        assertEquals(java.util.Set.of(force),notice.lookupAll(".button"),"only an explicit force-exit action is available");
         System.out.println("SHUTDOWN geometry stage="+stage.getWidth()+"x"+stage.getHeight()+" scene="+stage.getScene().getWidth()+"x"+stage.getScene().getHeight()
                 +" bodyDisabled="+body.isDisabled()+" guidance="+message);
     }
@@ -213,9 +258,15 @@ class DataCubeFxShutdownContractTest {
         final Stage stage;final BorderPane body;final WindowShutdownController controller;
         Fixture(String theme,int width,int height,java.util.function.BooleanSupplier running,java.util.function.BooleanSupplier confirm,
                 java.util.function.Supplier<java.util.concurrent.CompletionStage<ShutdownOutcome>> shutdown) throws Exception {
+            this(theme,width,height,running,confirm,shutdown,()->false,()->fail("force exit was not confirmed"));
+        }
+        Fixture(String theme,int width,int height,java.util.function.BooleanSupplier running,java.util.function.BooleanSupplier confirm,
+                java.util.function.Supplier<java.util.concurrent.CompletionStage<ShutdownOutcome>> shutdown,
+                java.util.function.BooleanSupplier confirmForceExit,Runnable forceExit) throws Exception {
             var data=FxUiTestSupport.call(() -> {
                 var window=new Stage();var content=new BorderPane(new Label("synthetic body"));
-                var handler=new WindowShutdownController(window,content,running,shutdown,confirm);
+                var handler=new WindowShutdownController(window,content,running,shutdown,
+                        confirm,confirmForceExit==null?()->WindowShutdownController.confirmForcedExit(window):confirmForceExit,forceExit);
                 var scene=new Scene(handler.getRoot(),width,height);scene.getStylesheets().setAll(ThemeManager.class.getResource("theme-base.css").toExternalForm(),
                         ThemeManager.class.getResource("theme-"+theme+".css").toExternalForm());
                 window.setScene(scene);window.show();window.setWidth(width);window.setHeight(height);return new Object[]{window,content,handler};
