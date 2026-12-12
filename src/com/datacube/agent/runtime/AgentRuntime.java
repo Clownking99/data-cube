@@ -63,6 +63,7 @@ public final class AgentRuntime implements AutoCloseable {
         return startBound(input,snapshot,History.empty(snapshot.settings().model().protocol()),null,tools);
     }
     private RunHandle startBound(Input input,RunSnapshot snapshot,History history,Conversation conversation,HostTools runTools){
+        requireEnabledProtocol(snapshot.settings().model().protocol());
         var runProxy=nativeText(snapshot.settings().model().protocol())?null:AppProxySelector.forModelRun(proxy);
         Run run=new Run(snapshot,input,history,conversation,runTools,runProxy);
         synchronized(this){if(closed)throw new RuntimeFailure(CLOSED);if(active!=null)throw new RuntimeFailure(BUSY);active=run;}
@@ -76,6 +77,9 @@ public final class AgentRuntime implements AutoCloseable {
     }
     private static boolean nativeText(Protocol protocol) {
         return protocol==Protocol.OLLAMA_TEXT||protocol==Protocol.CLAUDE_MESSAGES_TEXT;
+    }
+    private static void requireEnabledProtocol(Protocol protocol) {
+        if(protocol==Protocol.GEMINI_TEXT)throw new RuntimeFailure(AUTHORIZATION);
     }
     public Conversation openConversation(Binding binding,ScopeAuthority authority){return openConversation(binding,authority,ConversationLimits.defaults(),-1);}
     public Conversation openConversation(Binding binding,ScopeAuthority authority,ConversationLimits limits,long expectedRevision){
@@ -93,6 +97,7 @@ public final class AgentRuntime implements AutoCloseable {
     public Conversation openTextSession(RunSnapshot snapshot,ConversationLimits limits){
         if(snapshot==null||limits==null)throw new RuntimeFailure(ARGUMENTS);
         var protocol=snapshot.settings().model().protocol();
+        requireEnabledProtocol(protocol);
         if(!nativeText(protocol))throw new RuntimeFailure(CONTINUATION);
         // The desktop shares its app proxy policy with other protocols. Text runs bypass it in startBound.
         if(protocol==Protocol.CLAUDE_MESSAGES_TEXT&&proxy!=null&&!(proxy instanceof AppProxySelector))
@@ -107,7 +112,8 @@ public final class AgentRuntime implements AutoCloseable {
                                          HostTools scopedTools,List<Context> contexts){
         if(snapshot==null||binding==null||authority==null||limits==null||scopedTools==null||contexts==null)throw new RuntimeFailure(ARGUMENTS);
         var protocol=snapshot.settings().model().protocol();
-        if(protocol==Protocol.OLLAMA_TEXT||protocol==Protocol.CLAUDE_MESSAGES_TEXT)throw new RuntimeFailure(CONTINUATION);
+        requireEnabledProtocol(protocol);
+        if(nativeText(protocol))throw new RuntimeFailure(CONTINUATION);
         if(contexts.size()>64)throw new RuntimeFailure(REQUEST_LIMIT);
         var profile=snapshot.settings().profile();
         for(var context:contexts){if(context==null)throw new RuntimeFailure(ARGUMENTS);HostTools.source(context.source(),binding,profile);}

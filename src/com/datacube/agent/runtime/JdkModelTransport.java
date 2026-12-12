@@ -16,7 +16,6 @@ import java.util.*;
 import java.util.concurrent.*;
 import java.util.concurrent.atomic.AtomicInteger;
 import java.util.function.Supplier;
-import java.util.regex.Pattern;
 import static com.datacube.agent.runtime.RuntimeFailure.Code.*;
 
 /** One run owns this client and bounded executor. No stream is handed to unowned readers. */
@@ -27,7 +26,6 @@ final class JdkModelTransport {
         default void transportSubmitted() {}
     }
     private static final String CLAUDE_VERSION="2026-10-21";
-    private static final Pattern GEMINI_MODEL=Pattern.compile("[A-Za-z0-9][A-Za-z0-9._-]{0,127}");
     private enum CredentialHeader {
         BEARER("Authorization","Bearer "), CLAUDE("Authorization","Bearer "), GEMINI("x-goog-api-key","");
 
@@ -57,6 +55,8 @@ final class JdkModelTransport {
     Response request(RunSnapshot snapshot,Request request,EncodedRequest encoded,long deadline,Control control) {
         if(snapshot==null)throw new RuntimeFailure(AUTHORIZATION);
         var settings=snapshot.settings().model();
+        if(settings.protocol()==Protocol.GEMINI_TEXT || request.protocol()==Protocol.GEMINI_TEXT)
+            throw new RuntimeFailure(AUTHORIZATION);
         if(settings.protocol()!=request.protocol())throw new RuntimeFailure(AUTHORIZATION);
         if(request.protocol()==Protocol.OLLAMA_TEXT && (settings.authentication()!=Authentication.NONE || !directOllama(encoded.endpoint())
                 || !ProtocolCodec.endpoint(settings.baseUri(),settings.protocol()).equals(encoded.endpoint())))throw new RuntimeFailure(AUTHORIZATION);
@@ -102,7 +102,7 @@ final class JdkModelTransport {
         if(control==null)throw new RuntimeFailure(ARGUMENTS);
         control.check();checkAbort();
         if(port<1||port>65535||client.proxy().orElse(null)!=DIRECT)throw new RuntimeFailure(AUTHORIZATION);
-        if(model==null||!GEMINI_MODEL.matcher(model).matches())throw new RuntimeFailure(ARGUMENTS);
+        if(!AgentSettings.isGeminiModelPathSegment(model))throw new RuntimeFailure(ARGUMENTS);
         if(credential==null||credential.length==0||credential.length>8192)throw new RuntimeFailure(AUTHENTICATION);
         byte[] payload;
         try{payload=GeminiTextProtocol.encode(input,limits);}

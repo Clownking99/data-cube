@@ -32,13 +32,14 @@ final class AgentModelConfigurationWindow {
     private record ClaudeDraft(EndpointDraft endpoint,String outputCap,KeyMode mode,Intent intent) { }
     private static final EndpointDraft DEFAULT_OLLAMA=new EndpointDraft("http://127.0.0.1:11434/","");
     private static final ClaudeDraft DEFAULT_CLAUDE=new ClaudeDraft(new EndpointDraft("http://127.0.0.1/",""),"",KeyMode.SESSION,Intent.REPLACE);
+    private static final String GEMINI_READ_ONLY="Gemini 配置仅供查看，桌面暂未开放编辑或发送。";
     private final AgentModelSession session;
     private final Stage stage=new Stage();
     private final TextField display=text("agent-display-name"), base=text("agent-base-url"), model=text("agent-model-name"), timeout=text("agent-timeout");
     private final TextField maxOutputTokens=text("agent-max-output-tokens");
     private final Label maxOutputLabel=new Label("输出 token 上限（正整数）");
     private final ComboBox<Protocol> protocol=combo("agent-protocol",Protocol.RESPONSES,Protocol.CHAT_COMPLETIONS,Protocol.OLLAMA_TEXT,Protocol.CLAUDE_MESSAGES_TEXT);
-    private final ComboBox<Authentication> auth=combo("agent-auth",Authentication.values());
+    private final ComboBox<Authentication> auth=combo("agent-auth",Authentication.NONE,Authentication.BEARER);
     private final ComboBox<KeyMode> mode=combo("agent-key-mode",KeyMode.SESSION);
     private final ComboBox<Intent> intent=combo("agent-key-intent",Intent.values());
     private final PasswordField key=new PasswordField();
@@ -66,7 +67,11 @@ final class AgentModelConfigurationWindow {
         else stage.initModality(Modality.APPLICATION_MODAL);
         if (persistentAvailable) mode.getItems().add(KeyMode.PERSISTENT);
         label(protocol,Protocol::displayName);
-        label(auth,a -> a==Authentication.NONE ? "无认证" : "Bearer");
+        label(auth,a -> switch(a) {
+            case NONE -> "无认证";
+            case BEARER -> "Bearer";
+            case GEMINI_API_KEY -> "Gemini API 密钥";
+        });
         label(mode,m -> switch(m) {
             case NONE -> "不保存密钥";
             case SESSION -> "仅本次应用会话（默认）";
@@ -137,7 +142,8 @@ final class AgentModelConfigurationWindow {
             display.setText(m.displayName()); protocol.setValue(m.protocol()); base.setText(m.baseUri().toASCIIString()); model.setText(m.modelName());
             auth.setValue(m.authentication()); timeout.setText(Integer.toString(m.timeoutMs()));
             maxOutputTokens.setText(claudeSelected()?Integer.toString(m.maxOutputTokens()):"");
-            if (nativeTextSelected()) mode.setValue(KeyMode.NONE);
+            if (savedGemini()) mode.setValue(settings.keyMode());
+            else if (nativeTextSelected()) mode.setValue(KeyMode.NONE);
             else mode.setValue(settings.keyMode()==KeyMode.PERSISTENT && mode.getItems().contains(KeyMode.PERSISTENT) ? KeyMode.PERSISTENT : KeyMode.SESSION);
             setCredentialIntents();
             intent.setValue(nativeTextSelected() ? Intent.CLEAR : view.keyAvailable() ? Intent.KEEP : Intent.REPLACE);
@@ -153,7 +159,7 @@ final class AgentModelConfigurationWindow {
     }
 
     private void protocolChanged(Protocol previous,Protocol selected) {
-        if (populating || selected==null || previous==selected || (legacy(previous)&&legacy(selected))) return;
+        if (populating || savedGemini() || selected==null || previous==selected || (legacy(previous)&&legacy(selected))) return;
         var endpoint=new EndpointDraft(base.getText(),model.getText());
         if (previous==Protocol.OLLAMA_TEXT) ollamaDraft=endpoint;
         else if (previous==Protocol.CLAUDE_MESSAGES_TEXT)
@@ -193,7 +199,7 @@ final class AgentModelConfigurationWindow {
     private AgentProfile textProfile() { return new AgentProfile(profile.id(),Set.of(),false,false,profile.budget()); }
 
     private void save() {
-        if (busy || disposed || view==null || session.state()!=AgentModelSession.State.ACTIVE) return;
+        if (busy || disposed || view==null || geminiReadOnly() || session.state()!=AgentModelSession.State.ACTIVE) return;
         SecretChange change=null;
         try {
             boolean nativeText=nativeTextSelected();
@@ -247,26 +253,33 @@ final class AgentModelConfigurationWindow {
         boolean paused=session.state()!=AgentModelSession.State.ACTIVE;
         boolean nativeText=nativeTextSelected();
         boolean claude=claudeSelected();
-        fields.setDisable(busy || paused || view==null);
-        save.setDisable(busy || paused || view==null); reload.setDisable(busy || paused);
+        boolean gemini=geminiReadOnly();
+        fields.setDisable(busy || paused || view==null || gemini);
+        save.setDisable(busy || paused || view==null || gemini); reload.setDisable(busy || paused);
         maxOutputLabel.setVisible(claude); maxOutputLabel.setManaged(claude);
         maxOutputTokens.setVisible(claude); maxOutputTokens.setManaged(claude);
         boolean clear=nativeText || auth.getValue()==Authentication.NONE || intent.getValue()==Intent.CLEAR;
         auth.setDisable(nativeText||claude); profileControls.node().setDisable(nativeText||claude);
         mode.setDisable(clear); intent.setDisable(nativeText || auth.getValue()==Authentication.NONE);
         key.setDisable(clear || intent.getValue()!=Intent.REPLACE);
-        keyAction.setText(nativeText ? "Ollama 仅直连本机 127.0.0.1 的 HTTP 服务，每次只发送当前文本。保存时将清除已有密钥。"
+        keyAction.setText(gemini ? "已有密钥不会显示在输入框中。"
+                : nativeText ? "Ollama 仅直连本机 127.0.0.1 的 HTTP 服务，每次只发送当前文本。保存时将清除已有密钥。"
                 : claude ? "Claude 仅接受本机回环 HTTP 根地址与 Bearer 密钥。在 Agent 对话页发送时，每次只提交当前输入。"
                 : clear ? "保存时将清除已有密钥。" : "已有密钥不会显示在输入框中。");
         if (closeRequested && busy) state.setText("正在等待保存或加载的实际结果，完成后关闭…");
         else if (busy) state.setText("正在后台处理…");
         else if (paused) state.setText("应用正在退出，配置操作已暂停。");
-        else if (state.getText().startsWith("正在") || state.getText().startsWith("应用")) state.setText("");
+        else if (gemini) state.setText(GEMINI_READ_ONLY);
+        else if (state.getText().startsWith("正在") || state.getText().startsWith("应用") || state.getText().equals(GEMINI_READ_ONLY)) state.setText("");
     }
 
     private boolean nativeTextSelected() { return protocol.getValue()==Protocol.OLLAMA_TEXT; }
 
     private boolean claudeSelected() { return protocol.getValue()==Protocol.CLAUDE_MESSAGES_TEXT; }
+    private boolean savedGemini() {
+        return view!=null&&view.settings().filter(settings->settings.model().protocol()==Protocol.GEMINI_TEXT).isPresent();
+    }
+    private boolean geminiReadOnly() { return savedGemini()||protocol.getValue()==Protocol.GEMINI_TEXT; }
     private static boolean legacy(Protocol value) { return value==Protocol.RESPONSES||value==Protocol.CHAT_COMPLETIONS; }
 
     private void requestClose() { if (busy) { closeRequested=true; refresh(); } else dispose(); }
@@ -283,12 +296,13 @@ final class AgentModelConfigurationWindow {
         return alert.showAndWait().orElse(ButtonType.CANCEL)==ButtonType.OK;
     }
     private static String status(AgentConfigurationService.View view) {
+        boolean gemini=view.settings().filter(s->s.model().protocol()==Protocol.GEMINI_TEXT).isPresent();
         return switch(view.keyStatus()) {
             case NOT_REQUIRED -> "当前无需密钥";
-            case INPUT_REQUIRED -> "尚未输入密钥；Bearer 运行需要重新输入";
+            case INPUT_REQUIRED -> gemini ? "当前没有可用的 Gemini API 密钥" : "尚未输入密钥；Bearer 运行需要重新输入";
             case READY -> view.settings().orElseThrow().keyMode()==KeyMode.PERSISTENT ? "持久密钥可用（由当前 Windows 账户保护）" : "会话密钥可用（关闭应用后丢弃）";
-            case UNAVAILABLE -> "持久密钥不可用，请明确替换或清除";
-            case BINDING_MISMATCH -> "密钥与模型配置或端点不匹配，请明确替换或清除";
+            case UNAVAILABLE -> gemini ? "持久密钥不可用" : "持久密钥不可用，请明确替换或清除";
+            case BINDING_MISMATCH -> gemini ? "密钥与 Gemini 配置不匹配" : "密钥与模型配置或端点不匹配，请明确替换或清除";
         };
     }
     private static String message(AgentConfigurationException.Code code) {

@@ -1,17 +1,27 @@
 package com.datacube.agent.runtime;
 
+import com.datacube.agent.config.AgentConfigurationService;
+import com.datacube.agent.config.AgentSettings;
+import com.datacube.agent.config.SecretChange;
 import com.datacube.agent.protocol.GeminiTextProtocol.TextResponse;
+import com.datacube.agent.protocol.ProtocolCodec;
+import com.datacube.agent.protocol.ProtocolException;
 import com.datacube.agent.protocol.ProtocolData.Event;
+import com.datacube.agent.protocol.ProtocolData.History;
 import com.datacube.agent.protocol.ProtocolData.Limits;
 import com.datacube.agent.protocol.ProtocolData.Outcome;
+import com.datacube.agent.protocol.ProtocolData.Request;
 import com.datacube.agent.protocol.ProtocolData.UserInput;
 import java.io.IOException;
 import java.net.Proxy;
 import java.net.ProxySelector;
 import java.net.SocketAddress;
 import java.net.URI;
+import java.nio.file.Path;
+import java.time.Duration;
 import java.util.List;
 import java.util.Map;
+import java.util.Set;
 import java.util.UUID;
 import java.util.concurrent.CountDownLatch;
 import java.util.concurrent.ExecutionException;
@@ -19,21 +29,71 @@ import java.util.concurrent.FutureTask;
 import java.util.concurrent.TimeUnit;
 import java.util.concurrent.atomic.AtomicInteger;
 import org.junit.jupiter.api.Test;
+import org.junit.jupiter.api.io.TempDir;
 import org.junit.jupiter.params.ParameterizedTest;
 import org.junit.jupiter.params.provider.CsvSource;
 import org.junit.jupiter.params.provider.ValueSource;
 
+import static com.datacube.agent.config.AgentSettings.*;
+import static com.datacube.agent.runtime.RuntimeData.ScopeAuthority;
 import static com.datacube.agent.runtime.RuntimeFailure.Code.*;
 import static com.datacube.agent.runtime.RuntimeFixtures.bytes;
 import static org.junit.jupiter.api.Assertions.*;
 
 class GeminiTextTransportTest {
+    @TempDir Path directory;
     private static final String KEY = "SYNTHETIC-Gemini-ONLY";
     private static final String MODEL = "fixture.Gemini_2-flash";
     private static final String PATH = "/v1beta/models/" + MODEL + ":generateContent";
     private static final UserInput INPUT = new UserInput("fixture 雪");
     private static final String PREFIX = "{\"candidates\":[{\"content\":{\"role\":\"model\",\"parts\":[{\"text\":\"";
     private static final String RESPONSE = PREFIX + "雪😀\"}]},\"finishReason\":\"STOP\"}]}";
+
+    @Test
+    void savedGeminiCannotReachAnyGenericCodecTransportOrHostEntry() throws Exception {
+        var openedRouter = new AtomicInteger();
+        var toolCalls = new AtomicInteger();
+        var tools = RuntimeHarness.search(invocation -> { toolCalls.incrementAndGet(); return RuntimeHarness.output(); });
+        try (var server = LoopbackModels.open(false,(request,ordinal) -> LoopbackModels.Reply.json(RESPONSE));
+             var configuration = new AgentConfigurationService(directory.resolve("gemini.properties"),RuntimeHarness.PROTECTOR);
+             var authority = new ScopeAuthority(RuntimeHarness.BINDING);
+             var runtime = new AgentRuntime(configuration,tools,Duration.ofSeconds(2),
+                     ignored -> { openedRouter.incrementAndGet(); throw new AssertionError("Router must stay closed"); })) {
+            var root=server.base().resolve("/");
+            var model=new ModelConnection("fixture","Synthetic",Protocol.GEMINI_TEXT,root,MODEL,Authentication.GEMINI_API_KEY,3000);
+            var profile=new AgentProfile("fixture",Set.of(),false,false,RuntimeHarness.DEFAULT);
+            try(var change=SecretChange.replace(KEY.toCharArray())) {
+                configuration.save(configuration.view().revision(),new AgentSettings(model,profile,KeyMode.SESSION),change);
+            }
+            var snapshot=configuration.snapshot();
+            var limits=ConversationData.ConversationLimits.defaults();
+            var input=new RuntimeData.Input(INPUT,List.of(),RuntimeHarness.BINDING,authority,false);
+            assertSafe(AUTHORIZATION,assertThrows(RuntimeFailure.class,()->runtime.start(input)));
+            assertSafe(AUTHORIZATION,assertThrows(RuntimeFailure.class,()->runtime.openTextSession(snapshot,limits)));
+            assertSafe(AUTHORIZATION,assertThrows(RuntimeFailure.class,()->runtime.openConversation(RuntimeHarness.BINDING,authority)));
+            assertSafe(AUTHORIZATION,assertThrows(RuntimeFailure.class,()->runtime.openConversation(
+                    snapshot,RuntimeHarness.BINDING,authority,limits,tools,List.of())));
+            var request=new Request(Protocol.GEMINI_TEXT,root,MODEL,INPUT,List.of(),List.of(),History.empty(Protocol.GEMINI_TEXT),false,Limits.defaults());
+            assertEquals(ProtocolException.Code.UNSUPPORTED,assertThrows(ProtocolException.class,()->ProtocolCodec.endpoint(root,Protocol.GEMINI_TEXT)).code());
+            assertEquals(ProtocolException.Code.UNSUPPORTED,assertThrows(ProtocolException.class,()->ProtocolCodec.encode(request)).code());
+            assertEquals(ProtocolException.Code.UNSUPPORTED,assertThrows(ProtocolException.class,()->ProtocolCodec.encodeClaude(request,1)).code());
+            assertEquals(ProtocolException.Code.UNSUPPORTED,assertThrows(ProtocolException.class,()->ProtocolCodec.decoder(
+                    Protocol.GEMINI_TEXT,false,Limits.defaults())).code());
+            var transport=transport();
+            var control=new ObservedBody(1);
+            try {
+                var legacy=new Request(Protocol.RESPONSES,root,MODEL,INPUT,List.of(),List.of(),
+                        History.empty(Protocol.RESPONSES),false,Limits.defaults());
+                var encoded=ProtocolCodec.encode(legacy);
+                assertSafe(AUTHORIZATION,assertThrows(RuntimeFailure.class,()->transport.request(snapshot,request,encoded,deadline(),control)));
+                assertSafe(AUTHORIZATION,assertThrows(RuntimeFailure.class,()->transport.request(snapshot,legacy,encoded,deadline(),control)));
+                assertEquals(0,control.attempts.get());
+            } finally { settle(transport); }
+            assertEquals(0,openedRouter.get());
+            assertEquals(0,toolCalls.get());
+            assertTrue(server.requests().isEmpty());
+        }
+    }
 
     @Test
     void sendsExactNativeWireAndJoinsChunkedUtf8AtExactLimit() throws Exception {

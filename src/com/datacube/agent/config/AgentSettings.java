@@ -3,6 +3,7 @@ package com.datacube.agent.config;
 import java.net.URI;
 import java.util.Locale;
 import java.util.Set;
+import java.util.regex.Pattern;
 
 import static com.datacube.agent.config.AgentConfigurationException.Code.INVALID_CONFIGURATION;
 
@@ -12,7 +13,8 @@ public record AgentSettings(ModelConnection model, AgentProfile profile, KeyMode
         RESPONSES("Responses", "/responses", "input"),
         CHAT_COMPLETIONS("Chat Completions", "/chat/completions", "messages"),
         OLLAMA_TEXT("Ollama", "/api/chat", "messages"),
-        CLAUDE_MESSAGES_TEXT("Claude Messages", "/v1/messages", "messages");
+        CLAUDE_MESSAGES_TEXT("Claude Messages", "/v1/messages", "messages"),
+        GEMINI_TEXT("Gemini", "/v1beta/models", "contents");
 
         private final String displayName;
         private final String endpointSuffix;
@@ -28,7 +30,7 @@ public record AgentSettings(ModelConnection model, AgentProfile profile, KeyMode
         public String endpointSuffix() { return endpointSuffix; }
         public String inputField() { return inputField; }
     }
-    public enum Authentication { NONE, BEARER }
+    public enum Authentication { NONE, BEARER, GEMINI_API_KEY }
     public enum KeyMode { NONE, SESSION, PERSISTENT }
     public enum SyntheticTool {
         SEARCH_CATALOG, DESCRIBE_OBJECTS, GET_METRIC_DEFINITION, PREVIEW_QUERY, GET_JOB_STATUS, PROPOSE_PREVIEW
@@ -37,10 +39,12 @@ public record AgentSettings(ModelConnection model, AgentProfile profile, KeyMode
     public AgentSettings {
         if (model == null || profile == null || keyMode == null
                 || (model.authentication() == Authentication.NONE && keyMode != KeyMode.NONE)) invalid();
-        if ((model.protocol() == Protocol.OLLAMA_TEXT || model.protocol() == Protocol.CLAUDE_MESSAGES_TEXT)
+        if ((model.protocol() == Protocol.OLLAMA_TEXT || model.protocol() == Protocol.CLAUDE_MESSAGES_TEXT
+                || model.protocol() == Protocol.GEMINI_TEXT)
                 && (!profile.tools().isEmpty() || profile.sendMetadata()
                 || profile.sendPreview())) invalid();
-        if (model.protocol() == Protocol.CLAUDE_MESSAGES_TEXT && keyMode == KeyMode.NONE) invalid();
+        if ((model.protocol() == Protocol.CLAUDE_MESSAGES_TEXT || model.protocol() == Protocol.GEMINI_TEXT)
+                && keyMode == KeyMode.NONE) invalid();
     }
 
     public record ModelConnection(String id, String displayName, Protocol protocol,
@@ -57,6 +61,10 @@ public record AgentSettings(ModelConnection model, AgentProfile profile, KeyMode
                 if (!isClaudeLoopbackOrigin(baseUri) || authentication != Authentication.BEARER
                         || maxOutputTokens == null || maxOutputTokens <= 0) invalid();
             } else if (maxOutputTokens != null) invalid();
+            if (protocol == Protocol.GEMINI_TEXT) {
+                if (authentication != Authentication.GEMINI_API_KEY || !isNumericLoopbackRoot(baseUri)
+                        || !isGeminiModelPathSegment(modelName)) invalid();
+            } else if (authentication == Authentication.GEMINI_API_KEY) invalid();
             baseUri = normalizeBaseUri(baseUri);
             if (protocol == Protocol.OLLAMA_TEXT && (authentication != Authentication.NONE || !isOllamaLoopback(baseUri))) invalid();
             range(timeoutMs, 100, 120_000);
@@ -68,6 +76,16 @@ public record AgentSettings(ModelConnection model, AgentProfile profile, KeyMode
     }
 
     public static boolean isClaudeLoopbackOrigin(URI uri) {
+        return isNumericLoopbackRoot(uri);
+    }
+
+    private static final Pattern GEMINI_MODEL = Pattern.compile("[A-Za-z0-9][A-Za-z0-9._-]{0,127}");
+
+    public static boolean isGeminiModelPathSegment(String model) {
+        return model != null && GEMINI_MODEL.matcher(model).matches();
+    }
+
+    private static boolean isNumericLoopbackRoot(URI uri) {
         return isOllamaLoopback(uri) && (uri.getRawPath().isEmpty() || uri.getRawPath().equals("/"))
                 && uri.getRawUserInfo()==null && uri.getRawQuery()==null && uri.getRawFragment()==null
                 && !uri.getRawAuthority().endsWith(":")

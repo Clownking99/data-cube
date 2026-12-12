@@ -440,6 +440,55 @@ class AgentConversationPaneTest {
         }
     }
 
+    @Test void savedGeminiDisablesDesktopAndRetiresPriorConversationUntilExplicitLegacyReopen()throws Exception {
+        try(var legacy=new Model((r,n)->new Reply(nativeAnswer("legacy reply"),false));
+            var gemini=new Model((r,n)->{throw new AssertionError("Configured Gemini must not send");});
+            var h=new Harness(nativeSettings(legacy.uri()))){
+            h.send("initial input");
+            h.settled(1);
+            h.fx(()->h.draft().setText("unsent legacy draft"));
+            var prior=h.session.conversationView().orElseThrow();
+            var geminiSettings=new AgentSettings(new ModelConnection("scene-model","Read-only Gemini",Protocol.GEMINI_TEXT,
+                    gemini.uri().resolve("/"),"fixture-gemini",Authentication.GEMINI_API_KEY,10000),
+                    new AgentProfile("scene-profile",Set.of(),false,false,BUDGET),KeyMode.SESSION);
+            assertTrue(h.session.save(prior.configurationRevision(),geminiSettings,SecretChange.replace(KEY.toCharArray()))
+                    .get(5,TimeUnit.SECONDS).succeeded());
+            h.eventually(()->h.label("agent-chat-status").getText().contains("Gemini 配置仅供查看"));
+            h.fx(()->{
+                assertTrue(h.button("agent-chat-send").isDisabled());
+                assertTrue(h.button("agent-chat-new").isDisabled());
+                assertFalse(h.button("agent-chat-scope-open").isVisible());
+                assertFalse(h.node("agent-chat-stream",CheckBox.class).isVisible());
+                h.button("agent-chat-send").fire();
+            });
+            assertFalse(h.session.conversationView().orElseThrow().current());
+            assertEquals(RuntimeFailure.Code.CONFIG_CHANGED,h.session.sendConversation(prior.conversationId(),prior.configurationRevision(),
+                    prior.draftVersion(),false).get(5,TimeUnit.SECONDS).error());
+            assertEquals(1,legacy.requests.size());
+            assertTrue(gemini.requests.isEmpty());
+
+            var restored=h.session.save(h.service.view().revision(),nativeSettings(legacy.uri()),SecretChange.clear())
+                    .get(5,TimeUnit.SECONDS);
+            assertTrue(restored.succeeded());
+            h.eventually(()->!h.button("agent-chat-new").isDisabled()&&h.label("agent-chat-status").getText().contains("设置已变化"));
+            h.fx(()->{
+                assertTrue(h.button("agent-chat-send").isDisabled());
+                h.button("agent-chat-new").fire();
+            });
+            h.eventually(()->!h.button("agent-chat-new").isDisabled()&&h.session.conversationView().filter(v ->
+                    v.current()&&v.configurationRevision()==restored.view().revision()&&v.attempts().isEmpty()).isPresent());
+            h.fx(()->assertEquals("",h.draft().getText()));
+            assertEquals(1,legacy.requests.size());
+            h.send("explicit restored input");
+            h.settled(1);
+            assertEquals(2,legacy.requests.size());
+            var messages=JSON.readTree(legacy.requests.getLast()).get("messages");
+            assertEquals(1,messages.size());
+            assertEquals("explicit restored input",messages.get(0).get("content").asString());
+            assertTrue(gemini.requests.isEmpty());
+        }
+    }
+
     @ParameterizedTest @EnumSource(value=Protocol.class,names={"OLLAMA_TEXT","CLAUDE_MESSAGES_TEXT"})
     void nativeTextRejectsDuplicateAndStaleRevisionWithoutRetargetingOldInput(Protocol protocol)throws Exception {
         var responding=new CountDownLatch(1);var release=new CountDownLatch(1);

@@ -26,6 +26,52 @@ class AgentModelConfigurationWindowTest {
     private static final String KEY="SYNTHETIC-UI-ONLY-5198";
     @TempDir Path directory;
 
+    @Test void savedGeminiIsReadOnlyAndExcludedFromEditingChoices() throws Exception {
+        var protector=new Protector();
+        var desired=new AgentSettings(new ModelConnection("gemini","Synthetic Gemini",Protocol.GEMINI_TEXT,
+                URI.create("http://127.0.0.1:14444/"),"fixture.gemini",Authentication.GEMINI_API_KEY,3000),
+                new AgentProfile("fixture",Set.of(),false,false,new Budget(10,512,4096,8192,16384,4,2,10000,2048)),
+                KeyMode.PERSISTENT);
+        try(var h=new Harness(protector,false)) {
+            try(var service=new AgentConfigurationService(h.file,protector);var change=SecretChange.replace(KEY.toCharArray())) {
+                service.save(service.view().revision(),desired,change);
+            }
+            byte[] before=Files.readAllBytes(h.file);
+            h.open();
+            h.fx(()->{
+                var protocols=h.node("agent-protocol",ComboBox.class);
+                assertEquals(Protocol.GEMINI_TEXT,protocols.getValue());
+                assertFalse(protocols.getItems().contains(Protocol.GEMINI_TEXT));
+                var auth=h.node("agent-auth",ComboBox.class);
+                assertEquals(Authentication.GEMINI_API_KEY,auth.getValue());
+                assertEquals(java.util.List.of(Authentication.NONE,Authentication.BEARER),auth.getItems());
+                assertEquals(KeyMode.PERSISTENT,h.node("agent-key-mode",ComboBox.class).getValue());
+                assertTrue(h.node("agent-base-url",TextField.class).isDisabled());
+                assertEquals("fixture.gemini",h.node("agent-model-name",TextField.class).getText());
+                assertTrue(h.node("agent-model-name",TextField.class).isDisabled());
+                assertEquals("",h.node("agent-key",PasswordField.class).getText());
+                assertFalse(h.node("agent-max-output-tokens",TextField.class).isVisible());
+                var state=h.node("agent-state",Label.class);
+                assertFalse(state.isDisabled());
+                assertTrue(state.getText().contains("Gemini 配置仅供查看"));
+                var save=h.node("agent-save",Button.class);
+                assertTrue(save.isDisabled());
+                save.getOnAction().handle(new javafx.event.ActionEvent());
+            });
+            assertArrayEquals(before,Files.readAllBytes(h.file));
+            assertEquals(desired,h.service.get().snapshot().settings());
+            protector.failUnprotect=true;
+            h.fx(()->{h.window.confirmReloadWith(()->true);h.node("agent-reload",Button.class).fire();});
+            h.settle();
+            h.fx(()->{
+                assertEquals("持久密钥不可用",h.node("agent-key-status",Label.class).getText());
+                assertTrue(h.node("agent-save",Button.class).isDisabled());
+                assertEquals("",h.node("agent-key",PasswordField.class).getText());
+            });
+            assertArrayEquals(before,Files.readAllBytes(h.file));
+        }
+    }
+
     static class Protector implements SecretProtector {
         volatile boolean failProtect,failUnprotect;
         volatile CountDownLatch entered,release;

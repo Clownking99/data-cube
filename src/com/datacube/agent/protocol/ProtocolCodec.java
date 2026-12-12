@@ -15,6 +15,7 @@ public final class ProtocolCodec {
     private ProtocolCodec() {}
     public static URI endpoint(URI base, Protocol protocol) {
         if (protocol == null) throw new ProtocolException(STATE);
+        if (protocol == Protocol.GEMINI_TEXT) throw new ProtocolException(UNSUPPORTED);
         if (protocol == Protocol.CLAUDE_MESSAGES_TEXT && !AgentSettings.isClaudeLoopbackOrigin(base))
             throw new ProtocolException(STATE);
         try {
@@ -44,7 +45,7 @@ public final class ProtocolCodec {
                 yield body;
             }
             case OLLAMA_TEXT -> throw new ProtocolException(STATE);
-            case CLAUDE_MESSAGES_TEXT -> throw new ProtocolException(UNSUPPORTED);
+            case CLAUDE_MESSAGES_TEXT, GEMINI_TEXT -> throw new ProtocolException(UNSUPPORTED);
         };
         if (!request.tools().isEmpty()) {
             var tools = root.putArray("tools"); var names = new HashSet<String>();
@@ -54,7 +55,7 @@ public final class ProtocolCodec {
                 var definition = switch (request.protocol()) {
                     case RESPONSES -> entry;
                     case CHAT_COMPLETIONS -> entry.putObject("function");
-                    case OLLAMA_TEXT, CLAUDE_MESSAGES_TEXT -> throw new ProtocolException(UNSUPPORTED);
+                    case OLLAMA_TEXT, CLAUDE_MESSAGES_TEXT, GEMINI_TEXT -> throw new ProtocolException(UNSUPPORTED);
                 };
                 definition.put("name",tool.name()).put("description",tool.description()).set("parameters",tool.parameters().node());
             }
@@ -103,7 +104,8 @@ public final class ProtocolCodec {
     }
     /** Append a whole matched round; never trim away calls/results to make a budget fit. */
     public static History historyAfter(Request request, Response response, List<ToolResult> results) {
-        if (request.protocol() == Protocol.OLLAMA_TEXT || request.protocol() == Protocol.CLAUDE_MESSAGES_TEXT)
+        if (request.protocol() == Protocol.OLLAMA_TEXT || request.protocol() == Protocol.CLAUDE_MESSAGES_TEXT
+                || request.protocol() == Protocol.GEMINI_TEXT)
             throw new ProtocolException(UNSUPPORTED);
         if (response.protocol() != request.protocol() || !response.complete()) throw new ProtocolException(STATE);
         var expected = new HashSet<String>(); response.executableCalls().forEach(call -> expected.add(call.callId()));
@@ -120,7 +122,7 @@ public final class ProtocolCodec {
             var resultItem = switch (request.protocol()) {
                 case RESPONSES -> item.put("type","function_call_output").put("call_id",call.callId()).put("output",payload);
                 case CHAT_COMPLETIONS -> item.put("role","tool").put("tool_call_id",call.callId()).put("content",payload);
-                case OLLAMA_TEXT, CLAUDE_MESSAGES_TEXT -> throw new ProtocolException(UNSUPPORTED);
+                case OLLAMA_TEXT, CLAUDE_MESSAGES_TEXT, GEMINI_TEXT -> throw new ProtocolException(UNSUPPORTED);
             };
             bytes = addSent(items,new StrictJson.Value(resultItem),bytes,request.limits().historyBytes());
         }
@@ -196,6 +198,7 @@ public final class ProtocolCodec {
                 case RESPONSES -> new ResponsesProtocol(limits,emit);
                 case CHAT_COMPLETIONS -> new ChatProtocol(limits,emit);
                 case OLLAMA_TEXT, CLAUDE_MESSAGES_TEXT -> null;
+                case GEMINI_TEXT -> throw new ProtocolException(UNSUPPORTED);
             };
             sse = stream ? new SseDecoder(limits.lineBytes(),limits.eventBytes(),limits.responseBytes(),(event,data) -> {
                 if (data.equals("[DONE]")) { if (!event.isEmpty() && !event.equals("message")) throw new ProtocolException(UNSUPPORTED); adapter.doneMarker(); }
@@ -225,6 +228,7 @@ public final class ProtocolCodec {
                         var response=ClaudeMessagesTextProtocol.decode(value);
                         yield textResponse(response.modelText(),response.outcome());
                     }
+                    case GEMINI_TEXT -> throw new ProtocolException(UNSUPPORTED);
                 };
             }
             catch (RuntimeException failure) { failed = true; if (failure instanceof ProtocolException safe) throw safe; throw new ProtocolException(INCONSISTENT); }

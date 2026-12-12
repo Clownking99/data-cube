@@ -102,6 +102,30 @@ class AgentModelScopeTest {
         } finally {session.closeAndAwait();}
     }
 
+    @Test void configuredGeminiRejectsDesktopConversationAndScopesBeforeJdbcAcquisition() throws Exception {
+        var endpoint=URI.create("http://127.0.0.1:1/");
+        var desired=new AgentSettings(new ModelConnection("gemini","Synthetic",Protocol.GEMINI_TEXT,endpoint,
+                "fixture-gemini",Authentication.GEMINI_API_KEY,4000),settings(endpoint,false,false).profile(),KeyMode.SESSION);
+        var service=new AgentConfigurationService(directory.resolve("gemini.properties"),new AgentModelConfigurationWindowTest.Protector());
+        try(var key=SecretChange.replace("SYNTHETIC-GEMINI-SCOPE".toCharArray())) {
+            service.save(service.view().revision(),desired,key);
+        }
+        var session=session(service,2000);
+        try {
+            var consent=session.updateScopeConsent(true,true,true,true);
+            assertEquals(RuntimeFailure.Code.AUTHORIZATION,
+                    session.openConversation(service.view().revision()).get(10,TimeUnit.SECONDS).error());
+            assertEquals(AgentModelSession.ScopeFailure.AUTHORIZATION,
+                    session.beginScope("catalog","s",LIMITS,consent).get(10,TimeUnit.SECONDS).error());
+            assertEquals(AgentModelSession.ScopeFailure.AUTHORIZATION,
+                    session.beginPreviewScope("catalog","s",LIMITS,consent).get(10,TimeUnit.SECONDS).error());
+            assertEquals(0,fixture.opens.get());assertEquals(0,fixture.prepares.get());assertEquals(0,fixture.executes.get());
+            assertTrue(session.conversationView().isEmpty());
+            assertTrue(session.scopeView().isEmpty());
+            assertTrue(session.previewProposalView().isEmpty());
+        } finally {session.closeAndAwait();}
+    }
+
     @Test void nativeOllamaRejectsScopeAndPreviewBeforeJdbcAcquisition() throws Exception {
         var endpoint=URI.create("http://127.0.0.1:1/");
         var existing=settings(endpoint,false,false);

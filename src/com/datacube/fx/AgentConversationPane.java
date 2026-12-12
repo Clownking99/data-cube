@@ -225,7 +225,8 @@ final class AgentConversationPane {
     private static String scopeKey(AgentModelSession.ScopeView scope){
         return scope==null?null:scope.id()+"|"+scope.valid()+"|"+scope.conversationId()+"|"+scope.objects().size()+"|"+scope.observedAt();
     }
-    private boolean ready(){return configuration!=null&&configuration.settings().isPresent()&&configuration.keyAvailable();}
+    private boolean ready(){return configuration!=null&&configuration.settings().isPresent()&&configuration.keyAvailable()&&!geminiUnavailable();}
+    private boolean geminiUnavailable(){return configuration!=null&&configuration.settings().filter(s->s.model().protocol()==Protocol.GEMINI_TEXT).isPresent();}
     private boolean textOnly(){return configuration!=null&&configuration.settings().filter(s->AgentModelSession.isTextOnly(s.model().protocol())).isPresent();}
     private boolean unsettled(){return view!=null&&view.attempts().stream().anyMatch(a -> a.run().settlement()!=Settlement.COMPLETE);}
     private void controls(){
@@ -247,6 +248,7 @@ final class AgentConversationPane {
         else if(view.attempts().isEmpty())status.setText(nativeText?"就绪 · 每次仅发送当前输入":"就绪 · 仅发送本页输入和本会话已接受的历史");
         else status.setText(state(view.attempts().getLast().run(),view.protocol()));
         if(invalidScope)status.setText("范围已失效，请重新授权。");
+        if(geminiUnavailable())status.setText("Gemini 配置仅供查看，桌面暂未开放发送。");
         if(session.state()==AgentModelSession.State.SUSPENDED)status.setText("应用正在关闭，停止接收新消息；正在观察本次收尾。");
         if(closing)status.setText(unsettled()?"正在关闭本页，等待运行物理收尾…":"正在清理本页…");
     }

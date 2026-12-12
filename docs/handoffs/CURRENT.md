@@ -2,6 +2,18 @@
 
 更新日期为 2026-12-13（Asia/Shanghai）。此页是后续会话的首个入口，历史交接中的“当前/最新”均按各自日期理解。
 
+## 2026-12-13 A4 Gemini 配置与密钥绑定
+
+Gemini 沿用 v1 配置文件，使用独立的 API 密钥认证。地址限定为 `http://127.0.0.1[:端口]/`，模型名与回环传输共用单段路径检查。会话密钥在重新加载后失效。持久密钥绑定协议用途、连接 ID、规范化根地址和模型名，任一绑定项变化都不能保留原密钥。保存被拒绝时，旧文件和原运行快照仍有效。[配置与凭据测试](../../test/com/datacube/agent/config/GeminiConfigurationTest.java)
+
+桌面只能查看已保存的 Gemini 配置，密码框保持空白。切换到 Gemini 后，旧对话无法继续发送，数据库和预览范围在申请 JDBC 连接前被拒绝。恢复原协议仍需显式新建会话，旧草稿不会随新消息发出。[对话回归](../../test/com/datacube/fx/AgentConversationPaneTest.java) · [范围回归](../../test/com/datacube/fx/AgentModelScopeTest.java)
+
+用上轮 Windows 镜像写出四种旧协议配置，新镜像重存后交回旧镜像读取。完整设置、预算和密钥状态一致。新镜像还验证了连接 ID、地址或模型名被改写后取不到原密钥，四种宿主调用均被拒绝，监听端收到零次连接。配置窗口在只读状态下关闭后，文件字节保持一致。验收只用合成凭据和模拟保护器，未验证 Windows 系统凭据保护或真实服务。
+
+首次定向编译发现测试跨包调用了不可见的请求构造器，改用现有编码器后通过。独立定向 898 项全部通过，隔离 clean 全量通过 6404 项，跳过真实服务 3 项。buildSrc 强制重跑 8 项通过，1044 项输入验收前后哈希一致。[验收日志、测试与镜像探针](../agent/evidence/a4-gemini-config-2026-12-13.zip) · [上轮主线 665319d7 的 Verify](https://github.com/Clownking99/data-cube/actions/runs/48995997280)
+
+下一项用 Gemini 配置快照验证宿主单轮回环发送。发送前核对地址、模型路径、实际字节和配置版本，检查认证隔离、发送前变更配置、取消和资源回收。桌面编辑与发送、连续对话、数据库工具仍保持关闭。
+
 ## 2026-12-13 A4 Gemini 单轮 HTTP 回环传输
 
 新增合成服务测试入口，直连 `127.0.0.1`。模型名只占一个路径段，首字符为 ASCII 字母或数字，后续还可用点、短横线和下划线，最多 128 个字符。服务端核对了 [generateContent 请求路径](https://ai.google.dev/api/generate-content)、单条用户输入的原始字节和唯一的 [x-goog-api-key 请求头](https://ai.google.dev/gemini-api/docs/api-key)。入口不读取已保存的密钥，也没有接入桌面或数据库。

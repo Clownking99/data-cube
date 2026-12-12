@@ -108,6 +108,8 @@ public final class AgentConfigurationService implements AutoCloseable {
             byte[] protectedBytes=null;
             try {
                 var kind=change.kind();
+                if (kind==SecretChange.Kind.KEEP && (SecretEnvelope.gemini(desired) || SecretEnvelope.gemini(settings))
+                        && !sameKeyBinding(desired,settings)) throw new AgentConfigurationException(KEY_REPLACEMENT_REQUIRED);
                 if (desired.keyMode()==KeyMode.NONE) {
                     if (kind==SecretChange.Kind.REPLACE) throw new AgentConfigurationException(INVALID_CONFIGURATION);
                 } else {
@@ -120,6 +122,7 @@ public final class AgentConfigurationService implements AutoCloseable {
                         candidate=key.clone();
                     }
                 }
+                if (candidate != null) SecretEnvelope.validateKey(desired, candidate);
                 String scheme="";
                 protectedBytes=new byte[0];
                 if (desired.keyMode()==KeyMode.PERSISTENT) {
@@ -181,7 +184,8 @@ public final class AgentConfigurationService implements AutoCloseable {
 
     private static boolean sameKeyBinding(AgentSettings a, AgentSettings b) {
         return b!=null && SecretEnvelope.purpose(a).equals(SecretEnvelope.purpose(b))
-                && a.model().id().equals(b.model().id()) && a.model().baseUri().equals(b.model().baseUri());
+                && a.model().id().equals(b.model().id()) && a.model().baseUri().equals(b.model().baseUri())
+                && (!SecretEnvelope.gemini(a) || a.model().modelName().equals(b.model().modelName()));
     }
 
     private View currentView() {
