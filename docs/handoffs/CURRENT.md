@@ -2,6 +2,16 @@
 
 更新日期为 2026-12-13（Asia/Shanghai）。此页是后续会话的首个入口，历史交接中的“当前/最新”均按各自日期理解。
 
+## 2026-12-13 A4 Gemini 宿主独立文本会话
+
+通过 `AgentRuntime.openTextSession` 可以连续提交不同草稿，每次请求仅包含当前输入。先前的回答和请求证据只在本地查看。重复提交同一版本会被拒绝，提交前取消保留草稿，发送期间新编辑的内容不会被旧请求清空。替换配置或密钥后，须新建会话。桌面编辑与发送、流式、工具和数据库范围仍未开放。[会话回归](../../test/com/datacube/agent/runtime/GeminiRuntimeAdmissionTest.java) · [范围与传输限制](../../test/com/datacube/agent/runtime/GeminiTextTransportTest.java)
+
+在 Windows 打包镜像中，独立合成服务收到同一会话的 8 次请求，逐次核对了路径、认证头、正文及本地证据。截断、空候选、协议错误、重定向、响应超限和取消后，下一条输入仍能得到完整回复。提交时替换密钥和证据预算不足均未产生网络请求。关闭会话后，草稿和历史记录已清空。
+
+定向 926 项通过。首次全量中，既有提案测试的 3 个场景超时。Responses 流式场景在批准后收到首份响应，两项 Chat Completions 场景在生成提案时超时，具体耗时原因未确定。保持源码、断言和预算不变，在独立目录单独复跑 clean 全量，6432 项通过，3 项真实服务测试跳过，buildSrc 强制重跑 8 项通过。1045 项输入哈希一致。[两轮日志、失败 XML 和镜像探针](../agent/evidence/a4-gemini-host-session-2026-12-13.zip)
+
+上轮主线 `f6ac4182` 的 Windows 托管运行器与 GitHub 失联，仅重跑该作业后 [Verify 四项通过](https://github.com/Clownking99/data-cube/actions/runs/49004668173)。下一项开放 Gemini 桌面配置编辑，验证模型名与数字回环地址校验、密钥替换及重载、协议切换、旧预算保持和工具禁用。桌面发送另验。
+
 ## 2026-12-13 A4 Gemini 宿主单轮回环发送
 
 `AgentRuntime.start` 可以通过 Gemini 配置快照向本机数字回环服务发送一条用户输入。发送前重新核对模型路径、根地址、请求和响应预算以及正文原始字节。提交时再次检查配置版本、取消状态和截止时间。只使用 `x-goog-api-key` 认证，拒绝代理、流式、历史消息、上下文与工具。桌面编辑、桌面发送和连续会话暂未开放。[宿主用例](../../test/com/datacube/agent/runtime/GeminiRuntimeAdmissionTest.java) · [协议测试](../../test/com/datacube/agent/protocol/ProtocolCodecTest.java)

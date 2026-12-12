@@ -5,6 +5,7 @@ import com.datacube.agent.config.AgentSettings;
 import com.datacube.agent.config.SecretChange;
 import com.datacube.agent.protocol.ProtocolCodec;
 import com.datacube.agent.protocol.ProtocolData.*;
+import com.datacube.config.AppProxySelector;
 import java.io.IOException;
 import java.net.Proxy;
 import java.net.ProxySelector;
@@ -21,6 +22,7 @@ import java.util.concurrent.CountDownLatch;
 import java.util.concurrent.Executors;
 import java.util.concurrent.TimeUnit;
 import java.util.concurrent.atomic.AtomicInteger;
+import java.util.function.BooleanSupplier;
 import org.junit.jupiter.api.Test;
 import org.junit.jupiter.api.io.TempDir;
 import org.junit.jupiter.params.ParameterizedTest;
@@ -108,6 +110,7 @@ class GeminiRuntimeAdmissionTest {
             var fixture=new Fixture(model.base().resolve("/"),BUDGET,10000,null,()->{});
             var proxied=new Fixture(model.base().resolve("/"),BUDGET,10000,proxy,()->{})) {
             assertCode(AUTHORIZATION,()->proxied.runtime.start(proxied.input(false,List.of())));
+            assertCode(AUTHORIZATION,()->proxied.runtime.openTextSession(proxied.config.snapshot(),ConversationLimits.defaults()));
             assertCode(AUTHORIZATION,()->fixture.runtime.start(fixture.input(true,List.of())));
             var fact=new Context(RuntimeHarness.source(Sensitivity.PUBLIC,Completeness.COMPLETE),RuntimeHarness.json("{}"));
             assertCode(AUTHORIZATION,()->fixture.runtime.start(fixture.input(false,List.of(fact))));
@@ -115,6 +118,209 @@ class GeminiRuntimeAdmissionTest {
             assertEquals(0,proxied.toolEffects.get());
             assertEquals(0,fixture.toolEffects.get());
             assertTrue(model.requests().isEmpty());
+        }
+    }
+
+    @Test void textSessionSendsOnlyCurrentDraftAndRecoversFromTruncationErrorAndCancellation() throws Exception {
+        var release=new CountDownLatch(1);
+        var proxyReads=new AtomicInteger();
+        var appProxy=new AppProxySelector(()->{proxyReads.incrementAndGet();return null;});
+        var prompts=List.of("first 雪","truncated input","failed input","cancelled input","recovered 😀");
+        try(var model=LoopbackModels.open(false,(request,n)->switch(n) {
+                case 2 -> LoopbackModels.Reply.json(REPLY.replace("STOP","MAX_TOKENS"));
+                case 3 -> new LoopbackModels.Reply(503,"application/json",bytes(KEY),Map.of(),8);
+                case 4 -> new LoopbackModels.Reply(200,"application/json",bytes(REPLY),Map.of(),8,
+                        ()->{},()->awaitGate(release),true);
+                default -> LoopbackModels.Reply.json(REPLY);
+            });
+            var fixture=new Fixture(model.base().resolve("/"),BUDGET,10000,appProxy,()->{});
+            var session=fixture.runtime.openTextSession(fixture.config.snapshot(),ConversationLimits.defaults())) {
+            try {
+                assertTrue(session.view().current());
+                assertTrue(model.requests().isEmpty());
+                assertCode(CONTINUATION,session::continuation);
+                assertCode(CONTINUATION,()->session.send(USER,false,null));
+                assertCode(AUTHORIZATION,()->session.send(USER,true));
+                for(int i=0;i<prompts.size();i++) {
+                    var handle=sendDraft(session,prompts.get(i));
+                    if(i==3) {
+                        awaitCondition(()->handle.view().responseBytes()>0);
+                        handle.requestCancel();
+                    }
+                    var view=RuntimeHarness.complete(handle,Duration.ofSeconds(8));
+                    if(i==3)release.countDown();
+                    var failure=switch(i){case 1->INCOMPLETE;case 2->SERVER;case 3->CANCELLED;default->null;};
+                    var end=i==3?State.CANCELLED:failure==null?State.COMPLETED:State.FAILED;
+                    assertEquals(end,view.state());
+                    assertEquals(Optional.ofNullable(failure),view.failure());
+                    if(i==1)assertEquals("风雪😀",view.model().orElseThrow().modelText());
+                    if(i==2||i==3)assertTrue(view.model().isEmpty());
+                    assertTrue(view.facts().isEmpty()&&view.router().isEmpty()&&handle.pollEvents(64).isEmpty());
+                    assertEquals("",session.view().draft());
+                }
+                var page=session.view();
+                assertEquals(GEMINI,page.protocol());
+                assertEquals(0,page.acceptedHistoryBytes());
+                assertEquals(prompts.size(),page.attempts().size());
+                assertEquals(prompts.size(),model.requests().size());
+                for(int i=0;i<prompts.size();i++) {
+                    var attempt=page.attempts().get(i);
+                    var wire=model.requests().get(i);
+                    assertFalse(attempt.historyAccepted());
+                    assertEquals(prompts.get(i),attempt.user().text());
+                    var evidence=attempt.requests().getFirst();
+                    assertEquals(EvidenceStage.RESPONSE_OBSERVED,evidence.stage());
+                    assertEquals(attempt.run().failure(),evidence.failure());
+                    assertEquals(List.of(ContentKind.CONTROLS,ContentKind.USER_INPUT),evidence.parts().stream().map(RequestPart::kind).toList());
+                    assertWire(wire,prompts.get(i),KEY);
+                    assertArrayEquals(wire.body(),evidence.body());
+                }
+                assertEquals(model.requests().stream().mapToLong(r->r.body().length).sum(),page.evidenceBytes());
+                assertEquals(0,proxyReads.get());
+                assertEquals(0,fixture.toolEffects.get());
+            } finally { release.countDown(); }
+        }
+    }
+
+    @Test void duplicateVersionIsRejectedAndSubmissionDoesNotClearNewerDraftOrBlockOnReader() throws Exception {
+        var entered=new CountDownLatch(1);
+        var release=new CountDownLatch(1);
+        var onWire=new CountDownLatch(1);
+        try(var model=LoopbackModels.open(false,(request,n)->{
+                onWire.countDown();
+                return LoopbackModels.Reply.json(REPLY);
+            });
+            var fixture=new Fixture(model.base().resolve("/"),BUDGET,10000,null,()->{entered.countDown();awaitGate(release);});
+            var session=fixture.runtime.openTextSession(fixture.config.snapshot(),ConversationLimits.defaults())) {
+            try {
+                session.draft("original draft");
+                long version=session.view().draftVersion();
+                var handle=session.sendDraft(version,false);
+                assertTrue(entered.await(5,TimeUnit.SECONDS));
+                assertCode(ARGUMENTS,()->session.sendDraft(version,false));
+                assertEquals("original draft",session.view().draft());
+                synchronized(session) {
+                    release.countDown();
+                    assertTrue(onWire.await(5,TimeUnit.SECONDS),"HTTP must submit while the conversation monitor is owned");
+                    session.draft("newer draft 雪");
+                }
+                assertEquals(State.COMPLETED,RuntimeHarness.complete(handle,Duration.ofSeconds(8)).state());
+                assertEquals(version+1,session.view().draftVersion());
+                assertEquals("newer draft 雪",session.view().draft());
+                assertCode(ARGUMENTS,()->session.sendDraft(version,false));
+                assertEquals(State.COMPLETED,RuntimeHarness.complete(session.sendDraft(version+1,false),Duration.ofSeconds(8)).state());
+                assertEquals(2,model.requests().size());
+                assertWire(model.requests().get(0),"original draft",KEY);
+                assertWire(model.requests().get(1),"newer draft 雪",KEY);
+            } finally { release.countDown(); }
+        }
+    }
+
+    @ParameterizedTest @ValueSource(strings={"configuration","credential","cancel","close"})
+    void invalidationOrCancellationBeforeSubmissionCannotSendOrConsumeDraft(String change) throws Exception {
+        var entered=new CountDownLatch(1);
+        var release=new CountDownLatch(1);
+        try(var model=LoopbackModels.open(false,(request,n)->LoopbackModels.Reply.json(REPLY));
+            var fixture=new Fixture(model.base().resolve("/"),BUDGET,10000,null,()->{entered.countDown();awaitGate(release);});
+            var session=fixture.runtime.openTextSession(fixture.config.snapshot(),ConversationLimits.defaults())) {
+            var snapshot=fixture.config.snapshot();
+            var handle=sendDraft(session,"unsent draft");
+            try {
+                assertTrue(entered.await(5,TimeUnit.SECONDS));
+                switch(change) {
+                    case "configuration" -> fixture.save("Updated display",SecretChange.keep());
+                    case "credential" -> fixture.save("Fixture Gemini",SecretChange.replace("SYNTHETIC-GEMINI-session-replacement".toCharArray()));
+                    case "cancel" -> session.requestCancel();
+                    case "close" -> session.close();
+                    default -> throw new AssertionError(change);
+                }
+                assertTrue(model.requests().isEmpty());
+            } finally { release.countDown(); }
+            var view=RuntimeHarness.complete(handle,Duration.ofSeconds(8));
+            boolean invalidated=change.equals("configuration")||change.equals("credential");
+            assertEquals(Optional.of(invalidated?CONFIG_CHANGED:CANCELLED),view.failure());
+            assertEquals(EvidenceStage.PREPARED,handle.requests().getFirst().stage());
+            assertTrue(model.requests().isEmpty());
+            if(change.equals("close")) {
+                assertTrue(session.view().closed());
+                assertTrue(session.view().attempts().isEmpty());
+                assertEquals("",session.view().draft());
+                assertCode(CLOSED,()->session.send(USER,false));
+            } else {
+                assertEquals("unsent draft",session.view().draft());
+                if(invalidated) {
+                    assertFalse(session.view().current());
+                    assertCode(CONFIG_CHANGED,()->session.send(USER,false));
+                    assertCode(CONFIG_CHANGED,()->fixture.runtime.openTextSession(snapshot,ConversationLimits.defaults()));
+                    try(var reopened=fixture.runtime.openTextSession(fixture.config.snapshot(),ConversationLimits.defaults())) {
+                        assertTrue(reopened.view().attempts().isEmpty());
+                        assertEquals("",reopened.view().draft());
+                        assertEquals(State.COMPLETED,RuntimeHarness.complete(sendDraft(reopened,"fresh draft"),Duration.ofSeconds(8)).state());
+                    }
+                    assertEquals(1,model.requests().size());
+                    assertWire(model.requests().getFirst(),"fresh draft",
+                            change.equals("credential")?"SYNTHETIC-GEMINI-session-replacement":KEY);
+                } else {
+                    assertTrue(session.view().current());
+                    assertEquals(State.COMPLETED,RuntimeHarness.complete(sendDraft(session,"after cancel"),Duration.ofSeconds(8)).state());
+                    assertWire(model.requests().getFirst(),"after cancel",KEY);
+                    assertEquals(1,model.requests().size());
+                }
+            }
+        }
+    }
+
+    @ParameterizedTest @ValueSource(strings={"attempts","content","evidence bytes","evidence records"})
+    void textSessionCapsUtf8DraftAttemptsContentAndEvidence(String constraint) throws Exception {
+        String prompt="雪😀";
+        int wireBytes=bytes("""
+                {"contents":[{"role":"user","parts":[{"text":"雪😀"}]}]}""").length;
+        var limits=new ConversationLimits(constraint.equals("attempts")?1:3,7,
+                constraint.equals("evidence bytes")?wireBytes:4096,constraint.equals("evidence records")?1:4,
+                constraint.equals("content")?bytes(REPLY).length+bytes(prompt).length:4096);
+        try(var model=LoopbackModels.open(false,(request,n)->LoopbackModels.Reply.json(REPLY));
+            var fixture=new Fixture(model.base().resolve("/"),BUDGET,10000,null,()->{});
+            var session=fixture.runtime.openTextSession(fixture.config.snapshot(),limits)) {
+            session.draft(prompt);
+            assertCode(REQUEST_LIMIT,()->session.draft(prompt+"x"));
+            assertEquals(prompt,session.view().draft());
+            assertEquals(State.COMPLETED,RuntimeHarness.complete(session.sendDraft(session.view().draftVersion(),false),
+                    Duration.ofSeconds(8)).state());
+            if(constraint.startsWith("evidence")) {
+                var denied=sendDraft(session,"next");
+                RuntimeHarness.failure(RuntimeHarness.complete(denied,Duration.ofSeconds(8)),EVIDENCE_LIMIT);
+                if(constraint.equals("evidence bytes"))assertEquals(EvidenceStage.NOT_PREPARED,denied.requests().getFirst().stage());
+                else assertTrue(denied.requests().isEmpty());
+                assertEquals("next",session.view().draft());
+            } else assertCode(CONVERSATION_LIMIT,()->sendDraft(session,"next"));
+            assertEquals(wireBytes,session.view().evidenceBytes());
+            assertEquals(0,session.view().acceptedHistoryBytes());
+            assertEquals(1,model.requests().size());
+        }
+    }
+
+    @Test void closingOwnerDuringResponseSettlesPhysicalResourcesAndPurgesSession() throws Exception {
+        var release=new CountDownLatch(1);
+        var chunked=new LoopbackModels.Reply(200,"application/json",bytes(REPLY),Map.of(),8,
+                ()->{},()->awaitGate(release),true);
+        try(var model=LoopbackModels.open(false,(r,n)->chunked);
+            var fixture=new Fixture(model.base().resolve("/"),BUDGET,10000,null,()->{});
+            var session=fixture.runtime.openTextSession(fixture.config.snapshot(),ConversationLimits.defaults())) {
+            try {
+                var handle=sendDraft(session,"close in flight");
+                awaitCondition(()->handle.view().responseBytes()>0);
+                fixture.runtime.close();
+                var view=RuntimeHarness.complete(handle,Duration.ofSeconds(8));
+                assertEquals(State.CANCELLED,view.state());
+                assertEquals(Optional.of(CLOSED),view.failure());
+                awaitCondition(fixture.runtime::closedAndSettled);
+                assertTrue(session.view().closed());
+                assertFalse(session.view().current());
+                assertTrue(session.view().attempts().isEmpty());
+                assertEquals("",session.view().draft());
+                assertCode(CLOSED,()->session.send(USER,false));
+                assertEquals(1,model.requests().size());
+            } finally { release.countDown(); }
         }
     }
 
@@ -244,6 +450,41 @@ class GeminiRuntimeAdmissionTest {
                 assertEquals(1,model.requests().size());
             } finally { release.countDown(); }
         }
+    }
+
+    private static AgentRuntime.RunHandle sendDraft(AgentRuntime.Conversation session,String prompt) {
+        session.draft(prompt);
+        return session.sendDraft(session.view().draftVersion(),false);
+    }
+    private static void assertWire(LoopbackModels.Request request,String prompt,String key) {
+        assertEquals("POST",request.method());
+        assertEquals("/v1beta/models/"+MODEL+":generateContent",request.path());
+        assertEquals(key,request.headers().get("x-goog-api-key"));
+        assertFalse(request.headers().containsKey("authorization"));
+        assertFalse(request.headers().containsKey("anthropic-version"));
+        assertFalse(request.headers().containsKey("x-api-key"));
+        byte[] expected=bytes("""
+                {"contents":[{"role":"user","parts":[{"text":"%s"}]}]}""".formatted(prompt));
+        assertArrayEquals(expected,request.body());
+    }
+    private static void awaitCondition(BooleanSupplier condition)throws InterruptedException {
+        long until=deadline();
+        while(!condition.getAsBoolean()&&System.nanoTime()<until)Thread.sleep(5);
+        assertTrue(condition.getAsBoolean(),"Expected bounded session condition");
+    }
+    private static void awaitGate(CountDownLatch latch) {
+        long until=deadline();
+        boolean interrupted=false;
+        try {
+            for(;;) {
+                long left=until-System.nanoTime();
+                assertTrue(left>0,"Expected bounded gate release");
+                try {
+                    assertTrue(latch.await(left,TimeUnit.NANOSECONDS),"Expected bounded gate release");
+                    return;
+                } catch(InterruptedException stopped) {interrupted=true;}
+            }
+        } finally {if(interrupted)Thread.currentThread().interrupt();}
     }
 
     private static Request request(URI root,String model,UserInput input,Limits limits) {

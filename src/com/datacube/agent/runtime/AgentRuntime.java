@@ -63,7 +63,6 @@ public final class AgentRuntime implements AutoCloseable {
         return startBound(input,snapshot,History.empty(snapshot.settings().model().protocol()),null,tools);
     }
     private RunHandle startBound(Input input,RunSnapshot snapshot,History history,Conversation conversation,HostTools runTools){
-        if(conversation!=null)requireConversationProtocol(snapshot.settings().model().protocol());
         var runProxy=nativeText(snapshot.settings().model().protocol())?null:AppProxySelector.forModelRun(proxy);
         Run run=new Run(snapshot,input,history,conversation,runTools,runProxy);
         synchronized(this){if(closed)throw new RuntimeFailure(CLOSED);if(active!=null)throw new RuntimeFailure(BUSY);active=run;}
@@ -77,9 +76,6 @@ public final class AgentRuntime implements AutoCloseable {
     }
     private static boolean nativeText(Protocol protocol) {
         return protocol==Protocol.OLLAMA_TEXT||protocol==Protocol.CLAUDE_MESSAGES_TEXT||protocol==Protocol.GEMINI_TEXT;
-    }
-    private static void requireConversationProtocol(Protocol protocol) {
-        if(protocol==Protocol.GEMINI_TEXT)throw new RuntimeFailure(AUTHORIZATION);
     }
     static Limits requestLimits(Budget budget) {
         return new Limits(budget.maxRequestBytes(),budget.maxResponseBytes(),budget.maxHistoryBytes(),64,
@@ -101,12 +97,16 @@ public final class AgentRuntime implements AutoCloseable {
     public Conversation openTextSession(RunSnapshot snapshot,ConversationLimits limits){
         if(snapshot==null||limits==null)throw new RuntimeFailure(ARGUMENTS);
         var protocol=snapshot.settings().model().protocol();
-        requireConversationProtocol(protocol);
-        if(!nativeText(protocol))throw new RuntimeFailure(CONTINUATION);
+        String scope=switch(protocol){
+            case OLLAMA_TEXT -> "ollama-text";
+            case CLAUDE_MESSAGES_TEXT -> "claude-text";
+            case GEMINI_TEXT -> "gemini-text";
+            case RESPONSES,CHAT_COMPLETIONS -> throw new RuntimeFailure(CONTINUATION);
+        };
         // The desktop shares its app proxy policy with other protocols. Text runs bypass it in startBound.
-        if(protocol==Protocol.CLAUDE_MESSAGES_TEXT&&proxy!=null&&!(proxy instanceof AppProxySelector))
+        if(protocol!=Protocol.OLLAMA_TEXT&&proxy!=null&&!(proxy instanceof AppProxySelector))
             throw new RuntimeFailure(AUTHORIZATION);
-        var binding=new Binding(protocol==Protocol.CLAUDE_MESSAGES_TEXT?"claude-text":"ollama-text",UUID.randomUUID().toString());
+        var binding=new Binding(scope,UUID.randomUUID().toString());
         var authority=new ScopeAuthority(binding);
         try{return publishConversation(snapshot,binding,authority,limits,new HostTools(Map.of(),Set.of()),List.of());}
         catch(RuntimeException failure){authority.close();throw failure;}
@@ -116,7 +116,7 @@ public final class AgentRuntime implements AutoCloseable {
                                          HostTools scopedTools,List<Context> contexts){
         if(snapshot==null||binding==null||authority==null||limits==null||scopedTools==null||contexts==null)throw new RuntimeFailure(ARGUMENTS);
         var protocol=snapshot.settings().model().protocol();
-        requireConversationProtocol(protocol);
+        if(protocol==Protocol.GEMINI_TEXT)throw new RuntimeFailure(AUTHORIZATION);
         if(nativeText(protocol))throw new RuntimeFailure(CONTINUATION);
         if(contexts.size()>64)throw new RuntimeFailure(REQUEST_LIMIT);
         var profile=snapshot.settings().profile();

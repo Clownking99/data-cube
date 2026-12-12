@@ -50,7 +50,7 @@ class GeminiTextTransportTest {
     private static final String RESPONSE = PREFIX + "雪😀\"}]},\"finishReason\":\"STOP\"}]}";
 
     @Test
-    void savedGeminiStillRejectsConversationAndUnboundCalls() throws Exception {
+    void savedGeminiStillRejectsScopedConversationAndUnboundCalls() throws Exception {
         var openedRouter = new AtomicInteger();
         var toolCalls = new AtomicInteger();
         var tools = RuntimeHarness.search(invocation -> { toolCalls.incrementAndGet(); return RuntimeHarness.output(); });
@@ -67,7 +67,6 @@ class GeminiTextTransportTest {
             }
             var snapshot=configuration.snapshot();
             var limits=ConversationData.ConversationLimits.defaults();
-            assertSafe(AUTHORIZATION,assertThrows(RuntimeFailure.class,()->runtime.openTextSession(snapshot,limits)));
             assertSafe(AUTHORIZATION,assertThrows(RuntimeFailure.class,()->runtime.openConversation(RuntimeHarness.BINDING,authority)));
             assertSafe(AUTHORIZATION,assertThrows(RuntimeFailure.class,()->runtime.openConversation(
                     snapshot,RuntimeHarness.BINDING,authority,limits,tools,List.of())));
