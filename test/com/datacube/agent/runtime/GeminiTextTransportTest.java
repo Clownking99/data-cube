@@ -50,7 +50,7 @@ class GeminiTextTransportTest {
     private static final String RESPONSE = PREFIX + "雪😀\"}]},\"finishReason\":\"STOP\"}]}";
 
     @Test
-    void savedGeminiCannotReachAnyGenericCodecTransportOrHostEntry() throws Exception {
+    void savedGeminiStillRejectsConversationAndUnboundCalls() throws Exception {
         var openedRouter = new AtomicInteger();
         var toolCalls = new AtomicInteger();
         var tools = RuntimeHarness.search(invocation -> { toolCalls.incrementAndGet(); return RuntimeHarness.output(); });
@@ -67,8 +67,6 @@ class GeminiTextTransportTest {
             }
             var snapshot=configuration.snapshot();
             var limits=ConversationData.ConversationLimits.defaults();
-            var input=new RuntimeData.Input(INPUT,List.of(),RuntimeHarness.BINDING,authority,false);
-            assertSafe(AUTHORIZATION,assertThrows(RuntimeFailure.class,()->runtime.start(input)));
             assertSafe(AUTHORIZATION,assertThrows(RuntimeFailure.class,()->runtime.openTextSession(snapshot,limits)));
             assertSafe(AUTHORIZATION,assertThrows(RuntimeFailure.class,()->runtime.openConversation(RuntimeHarness.BINDING,authority)));
             assertSafe(AUTHORIZATION,assertThrows(RuntimeFailure.class,()->runtime.openConversation(
@@ -78,7 +76,7 @@ class GeminiTextTransportTest {
             assertEquals(ProtocolException.Code.UNSUPPORTED,assertThrows(ProtocolException.class,()->ProtocolCodec.encode(request)).code());
             assertEquals(ProtocolException.Code.UNSUPPORTED,assertThrows(ProtocolException.class,()->ProtocolCodec.encodeClaude(request,1)).code());
             assertEquals(ProtocolException.Code.UNSUPPORTED,assertThrows(ProtocolException.class,()->ProtocolCodec.decoder(
-                    Protocol.GEMINI_TEXT,false,Limits.defaults())).code());
+                    Protocol.GEMINI_TEXT,true,Limits.defaults())).code());
             var transport=transport();
             var control=new ObservedBody(1);
             try {

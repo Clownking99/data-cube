@@ -72,6 +72,17 @@ public final class ProtocolCodec {
         URI endpoint=endpoint(request.baseUri(),request.protocol());
         return new EncodedRequest(endpoint,ClaudeMessagesTextProtocol.encode(request.model(),maxOutputTokens,request.input(),request.limits()));
     }
+    public static EncodedRequest encodeGemini(Request request) {
+        if (request.protocol()!=Protocol.GEMINI_TEXT || request.stream() || request.isContinuation()
+                || !request.context().isEmpty() || !request.tools().isEmpty() || request.history().itemCount()!=0)
+            throw new ProtocolException(UNSUPPORTED);
+        if (request.history().bytes>request.limits().historyBytes()) throw new ProtocolException(LIMIT);
+        if (!AgentSettings.isNumericLoopbackRoot(request.baseUri()) || !AgentSettings.isGeminiModelPathSegment(request.model()))
+            throw new ProtocolException(STATE);
+        URI endpoint=AgentSettings.normalizeBaseUri(request.baseUri()).resolve(
+                "/v1beta/models/"+request.model()+":generateContent");
+        return new EncodedRequest(endpoint,GeminiTextProtocol.encode(request.input(),request.limits()));
+    }
     private static ObjectNode requestBody(Request request) {
         var body = StrictJson.MAPPER.createObjectNode().put("model",request.model()).put("store",false).put("stream",request.stream());
         var input = body.putArray(request.protocol().inputField());
@@ -190,15 +201,15 @@ public final class ProtocolCodec {
         private boolean ended, failed; private int eventCount;
         private Decoder(Protocol protocol, boolean stream, Limits limits) {
             if (protocol == null || limits == null) throw new ProtocolException(STATE); this.limits = limits; this.protocol = protocol;
-            if ((protocol == Protocol.OLLAMA_TEXT || protocol == Protocol.CLAUDE_MESSAGES_TEXT) && stream)
+            if ((protocol == Protocol.OLLAMA_TEXT || protocol == Protocol.CLAUDE_MESSAGES_TEXT
+                    || protocol == Protocol.GEMINI_TEXT) && stream)
                 throw new ProtocolException(UNSUPPORTED);
             json = stream ? null : new JsonBytes(limits.responseBytes());
             java.util.function.Consumer<Event> emit = event -> { if (++eventCount > limits.events()) throw new ProtocolException(LIMIT); events.add(event); };
             adapter = switch (protocol) {
                 case RESPONSES -> new ResponsesProtocol(limits,emit);
                 case CHAT_COMPLETIONS -> new ChatProtocol(limits,emit);
-                case OLLAMA_TEXT, CLAUDE_MESSAGES_TEXT -> null;
-                case GEMINI_TEXT -> throw new ProtocolException(UNSUPPORTED);
+                case OLLAMA_TEXT, CLAUDE_MESSAGES_TEXT, GEMINI_TEXT -> null;
             };
             sse = stream ? new SseDecoder(limits.lineBytes(),limits.eventBytes(),limits.responseBytes(),(event,data) -> {
                 if (data.equals("[DONE]")) { if (!event.isEmpty() && !event.equals("message")) throw new ProtocolException(UNSUPPORTED); adapter.doneMarker(); }
@@ -228,7 +239,10 @@ public final class ProtocolCodec {
                         var response=ClaudeMessagesTextProtocol.decode(value);
                         yield textResponse(response.modelText(),response.outcome());
                     }
-                    case GEMINI_TEXT -> throw new ProtocolException(UNSUPPORTED);
+                    case GEMINI_TEXT -> {
+                        var response=GeminiTextProtocol.decode(value);
+                        yield textResponse(response.modelText(),response.outcome());
+                    }
                 };
             }
             catch (RuntimeException failure) { failed = true; if (failure instanceof ProtocolException safe) throw safe; throw new ProtocolException(INCONSISTENT); }

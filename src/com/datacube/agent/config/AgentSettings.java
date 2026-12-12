@@ -85,7 +85,7 @@ public record AgentSettings(ModelConnection model, AgentProfile profile, KeyMode
         return model != null && GEMINI_MODEL.matcher(model).matches();
     }
 
-    private static boolean isNumericLoopbackRoot(URI uri) {
+    public static boolean isNumericLoopbackRoot(URI uri) {
         return isOllamaLoopback(uri) && (uri.getRawPath().isEmpty() || uri.getRawPath().equals("/"))
                 && uri.getRawUserInfo()==null && uri.getRawQuery()==null && uri.getRawFragment()==null
                 && !uri.getRawAuthority().endsWith(":")

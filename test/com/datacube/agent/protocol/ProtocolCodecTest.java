@@ -28,6 +28,57 @@ class ProtocolCodecTest {
     }
     static String textFixture(Protocol p,boolean stream) { return p==Protocol.RESPONSES?(stream?responseTextStream():RESPONSE_TEXT):(stream?chatTextStream():CHAT_TEXT); }
     static String toolsFixture(Protocol p,boolean stream) { return p==Protocol.RESPONSES?(stream?responseToolStream():RESPONSE_TOOLS):(stream?chatToolStream():CHAT_TOOLS); }
+
+    @Test void geminiHostCodecEncodesOneTextTurnAndDisallowsOtherRequestShapes() {
+        var protocol=Protocol.GEMINI_TEXT;
+        var base=URI.create("http://127.0.0.1:14444");
+        var model="fixture.gemini_2-flash";
+        var user=new UserInput("合成输入");
+        var limits=Limits.defaults();
+        var history=History.empty(protocol);
+        var request=new Request(protocol,base,model,user,List.of(),List.of(),history,false,limits);
+        var encoded=ProtocolCodec.encodeGemini(request);
+        assertEquals(URI.create("http://127.0.0.1:14444/v1beta/models/"+model+":generateContent"),encoded.endpoint());
+        assertArrayEquals(bytes("""
+                {"contents":[{"role":"user","parts":[{"text":"合成输入"}]}]}"""),encoded.body());
+        assertEquals(UNSUPPORTED,assertThrows(ProtocolException.class,()->ProtocolCodec.encode(request)).code());
+        var context=new Context(new Source("scope","revision",Instant.EPOCH,Sensitivity.PUBLIC,Completeness.COMPLETE),
+                StrictJson.parse(bytes("{}"),256));
+        var tool=new ToolDefinition("lookup","synthetic",StrictJson.parse(bytes("{}"),256));
+        var sentHistory=new History(protocol,List.of(StrictJson.text("earlier input")),32,false);
+        var continuation=new History(protocol,List.of(StrictJson.text("earlier input")),32,true);
+        for(var invalid:List.of(
+                new Request(protocol,base,model,user,List.of(),List.of(),history,true,limits),
+                new Request(protocol,base,model,user,List.of(context),List.of(),history,false,limits),
+                new Request(protocol,base,model,user,List.of(),List.of(tool),history,false,limits),
+                new Request(protocol,base,model,user,List.of(),List.of(),sentHistory,false,limits),
+                Request.continuation(protocol,base,model,List.of(),continuation,false,limits))) {
+            assertEquals(UNSUPPORTED,assertThrows(ProtocolException.class,()->ProtocolCodec.encodeGemini(invalid)).code());
+        }
+        for(var invalid:List.of(
+                new Request(protocol,URI.create("https://127.0.0.1/"),model,user,List.of(),List.of(),history,false,limits),
+                new Request(protocol,URI.create("http://127.0.0.1/path/"),model,user,List.of(),List.of(),history,false,limits),
+                new Request(protocol,base,"fixture%2fother",user,List.of(),List.of(),history,false,limits))) {
+            assertEquals(STATE,assertThrows(ProtocolException.class,()->ProtocolCodec.encodeGemini(invalid)).code());
+        }
+    }
+
+    @Test void geminiHostResponseRemainsTextOnlyAndCannotBecomeHistory() {
+        var protocol=Protocol.GEMINI_TEXT;
+        var reply=decode(protocol,false,"""
+                {"candidates":[{"content":{"parts":[{"text":"可见"}]},"finishReason":"STOP"}]}
+                """);
+        assertTrue(reply.complete());
+        assertEquals("可见",reply.modelText());
+        assertEquals(protocol,reply.usage().provider());
+        assertTrue(reply.executableCalls().isEmpty());
+        assertTrue(reply.nativeContinuation().isEmpty());
+        assertEquals(UNSUPPORTED,assertThrows(ProtocolException.class,()->ProtocolCodec.decoder(protocol,true,Limits.defaults())).code());
+        var request=new Request(protocol,URI.create("http://127.0.0.1/"),"fixture",new UserInput("test"),
+                List.of(),List.of(),History.empty(protocol),false,Limits.defaults());
+        assertEquals(UNSUPPORTED,assertThrows(ProtocolException.class,()->ProtocolCodec.historyAfter(request,reply,List.of())).code());
+    }
+
     @ParameterizedTest @EnumSource(value=Protocol.class,names={"RESPONSES","CHAT_COMPLETIONS"})
     void fullAndStreamingTextPreserveIdentityUsageAndEveryByteSplit(Protocol protocol) {
         for(boolean stream:List.of(false,true)) {

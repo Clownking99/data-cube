@@ -31,7 +31,11 @@ public final class GeminiTextProtocol {
 
     public static TextResponse decode(byte[] bytes, Limits limits) {
         if (limits == null) throw new ProtocolException(STATE);
-        var response = JsonFields.object(StrictJson.read(bytes, limits.responseBytes()));
+        return decode(StrictJson.read(bytes, limits.responseBytes()));
+    }
+
+    static TextResponse decode(JsonNode value) {
+        var response = JsonFields.object(value);
         requireFields(response, RESPONSE_FIELDS);
         var promptFeedback = response.get("promptFeedback");
         if (promptFeedback != null) {

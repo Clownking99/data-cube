@@ -55,9 +55,12 @@ final class JdkModelTransport {
     Response request(RunSnapshot snapshot,Request request,EncodedRequest encoded,long deadline,Control control) {
         if(snapshot==null)throw new RuntimeFailure(AUTHORIZATION);
         var settings=snapshot.settings().model();
-        if(settings.protocol()==Protocol.GEMINI_TEXT || request.protocol()==Protocol.GEMINI_TEXT)
-            throw new RuntimeFailure(AUTHORIZATION);
         if(settings.protocol()!=request.protocol())throw new RuntimeFailure(AUTHORIZATION);
+        if(request.protocol()==Protocol.GEMINI_TEXT) {
+            validateGemini(snapshot,request,encoded);
+            return exchange(encoded.endpoint(),encoded::body,false,request.limits().responseBytes(),deadline,control,
+                    snapshot::copyKey,CredentialHeader.GEMINI,snapshot,ProtocolCodec.decoder(Protocol.GEMINI_TEXT,false,request.limits()));
+        }
         if(request.protocol()==Protocol.OLLAMA_TEXT && (settings.authentication()!=Authentication.NONE || !directOllama(encoded.endpoint())
                 || !ProtocolCodec.endpoint(settings.baseUri(),settings.protocol()).equals(encoded.endpoint())))throw new RuntimeFailure(AUTHORIZATION);
         boolean claude=request.protocol()==Protocol.CLAUDE_MESSAGES_TEXT;
@@ -66,6 +69,21 @@ final class JdkModelTransport {
         return exchange(encoded.endpoint(),encoded::body,request.stream(),request.limits().responseBytes(),deadline,control,keySource,
                 claude?CredentialHeader.CLAUDE:CredentialHeader.BEARER,claude?snapshot:null,
                 ProtocolCodec.decoder(request.protocol(),request.stream(),request.limits()));
+    }
+
+    private void validateGemini(RunSnapshot snapshot,Request request,EncodedRequest encoded) {
+        var settings=snapshot.settings().model();
+        if(encoded==null || settings.authentication()!=Authentication.GEMINI_API_KEY || client.proxy().orElse(null)!=DIRECT
+                || !AgentSettings.isNumericLoopbackRoot(settings.baseUri()) || !settings.baseUri().equals(request.baseUri())
+                || !settings.modelName().equals(request.model())
+                || !AgentRuntime.requestLimits(snapshot.settings().profile().budget()).equals(request.limits()))
+            throw new RuntimeFailure(AUTHORIZATION);
+        if(!snapshot.isCurrent())throw new RuntimeFailure(CONFIG_CHANGED);
+        EncodedRequest expected;
+        try{expected=ProtocolCodec.encodeGemini(request);}
+        catch(ProtocolException invalid){throw new RuntimeFailure(invalid.code()==ProtocolException.Code.LIMIT?REQUEST_LIMIT:AUTHORIZATION);}
+        if(!expected.endpoint().equals(encoded.endpoint())||!Arrays.equals(expected.body(),encoded.body()))
+            throw new RuntimeFailure(AUTHORIZATION);
     }
 
     private void validateClaude(RunSnapshot snapshot,Request request,EncodedRequest encoded) {
@@ -104,16 +122,20 @@ final class JdkModelTransport {
         if(port<1||port>65535||client.proxy().orElse(null)!=DIRECT)throw new RuntimeFailure(AUTHORIZATION);
         if(!AgentSettings.isGeminiModelPathSegment(model))throw new RuntimeFailure(ARGUMENTS);
         if(credential==null||credential.length==0||credential.length>8192)throw new RuntimeFailure(AUTHENTICATION);
-        byte[] payload;
-        try{payload=GeminiTextProtocol.encode(input,limits);}
+        EncodedRequest encoded;
+        try{
+            var root=URI.create("http://127.0.0.1:"+port+"/");
+            var request=new Request(Protocol.GEMINI_TEXT,root,model,input,List.of(),List.of(),
+                    History.empty(Protocol.GEMINI_TEXT),false,limits);
+            encoded=ProtocolCodec.encodeGemini(request);
+        }
         catch(ProtocolException invalid){throw new RuntimeFailure(invalid.code()==ProtocolException.Code.LIMIT?REQUEST_LIMIT:ARGUMENTS);}
-        URI endpoint=URI.create("http://127.0.0.1:"+port+"/v1beta/models/"+model+":generateContent");
-        return exchange(endpoint,()->payload,false,limits.responseBytes(),deadline,control,credential::clone,
+        return exchange(encoded.endpoint(),encoded::body,false,limits.responseBytes(),deadline,control,credential::clone,
                 CredentialHeader.GEMINI,null,ProtocolCodec.geminiTextDecoder(limits));
     }
 
     private <T> T exchange(URI endpoint,Supplier<byte[]> payload,boolean stream,int limit,long deadline,Control control,
-                           Supplier<char[]> keySource,CredentialHeader credentialHeader,RunSnapshot claudeSnapshot,
+                           Supplier<char[]> keySource,CredentialHeader credentialHeader,RunSnapshot boundSnapshot,
                            ProtocolCodec.BodyDecoder<T> decoder) {
         control.check();checkAbort();char[] key=null;
         try {
@@ -132,7 +154,7 @@ final class JdkModelTransport {
             var message=builder.build();control.check();
             CompletableFuture<HttpResponse<T>> future=control.submit(()->{
                 checkAbort();remaining(deadline);
-                if(claudeSnapshot!=null&&!claudeSnapshot.isCurrent())throw new RuntimeFailure(CONFIG_CHANGED);
+                if(boundSnapshot!=null&&!boundSnapshot.isCurrent())throw new RuntimeFailure(CONFIG_CHANGED);
                 control.transportAttempted();
                 return client.sendAsync(message,info->{
                     callbacks.incrementAndGet();try{
