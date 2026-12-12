@@ -4,6 +4,7 @@ import com.datacube.agent.config.*;
 import com.datacube.agent.runtime.*;
 import com.datacube.agent.protocol.*;
 import com.datacube.agent.protocol.ProtocolData.*;
+import com.datacube.config.AppProxySelector;
 import com.sun.net.httpserver.HttpServer;
 import javafx.application.Platform;
 import javafx.event.Event;
@@ -47,13 +48,16 @@ class AgentConversationPaneTest {
     record Reply(String body,boolean stream,int status,Runnable gate){Reply(String body,boolean stream){this(body,stream,200,()->{});}}
     @FunctionalInterface interface Answer {Reply answer(byte[] body,int number)throws Exception;}
     static final class Model implements AutoCloseable {
-        record Wire(String method,String path,boolean authorization) {}
+        record Wire(String method,String path,String authorization,String version) {}
         final HttpServer server;final ExecutorService executor=Executors.newVirtualThreadPerTaskExecutor();
         final List<byte[]> requests=new CopyOnWriteArrayList<>();final List<Wire> wire=new CopyOnWriteArrayList<>();final List<Throwable> failures=new CopyOnWriteArrayList<>();
         Model(Answer answer)throws Exception{
             server=HttpServer.create(new InetSocketAddress(InetAddress.getByName("127.0.0.1"),0),8);server.setExecutor(executor);
             server.createContext("/",e -> {try(e){byte[] request=e.getRequestBody().readNBytes(1048577);assertTrue(request.length<=1048576);
-                wire.add(new Wire(e.getRequestMethod(),e.getRequestURI().getRawPath(),e.getRequestHeaders().containsKey("Authorization")));requests.add(request);
+                var headers=e.getRequestHeaders();
+                wire.add(new Wire(e.getRequestMethod(),e.getRequestURI().getRawPath(),
+                        headers.getFirst("Authorization"),headers.getFirst("anthropic-version")));
+                requests.add(request);
                 Reply reply=answer.answer(request,requests.size());byte[] raw=bytes(reply.body());e.getResponseHeaders().set("Content-Type",reply.stream()?"text/event-stream":"application/json");e.sendResponseHeaders(reply.status(),raw.length);reply.gate().run();e.getResponseBody().write(raw);
             }catch(Throwable failure){if(!(failure instanceof java.io.IOException))failures.add(failure);}});server.start();
         }
@@ -62,6 +66,11 @@ class AgentConversationPaneTest {
     }
     AgentSettings settings(URI base,Protocol protocol,boolean tools){return new AgentSettings(new ModelConnection("scene-model","Scene model",protocol,base,"synthetic-scene",Authentication.BEARER,10000),new AgentProfile("scene-profile",tools?Set.of(SyntheticTool.SEARCH_CATALOG):Set.of(),tools,false,BUDGET),KeyMode.SESSION);}
     AgentSettings nativeSettings(URI base){return new AgentSettings(new ModelConnection("scene-model","Scene model",Protocol.OLLAMA_TEXT,base,"synthetic-scene",Authentication.NONE,10000),new AgentProfile("scene-profile",Set.of(),false,false,BUDGET),KeyMode.NONE);}
+    AgentSettings textSettings(URI base,Protocol protocol){
+        if(protocol==Protocol.OLLAMA_TEXT)return nativeSettings(base);
+        return new AgentSettings(new ModelConnection("scene-model","Scene model",protocol,base.resolve("/"),
+                "synthetic-scene",Authentication.BEARER,10000,47),new AgentProfile("scene-profile",Set.of(),false,false,BUDGET),KeyMode.SESSION);
+    }
     final class Harness implements AutoCloseable {
         final boolean expectConfigured;
         final AgentModelSession session;final AtomicInteger loads=new AtomicInteger(),configure=new AtomicInteger();
@@ -108,6 +117,14 @@ class AgentConversationPaneTest {
     }
     static Reply answer(Protocol protocol,boolean stream,String text){return new Reply(SceneReplies.answer(protocol,stream,false,"","",text,false),stream);}
     static String nativeAnswer(String text){return "{\"message\":{\"role\":\"assistant\",\"content\":\""+text+"\"},\"done\":true,\"done_reason\":\"stop\"}";}
+    static String claudeAnswer(String first,String second,String stop){
+        return """
+                {"type":"message","role":"assistant","content":[{"type":"text","text":"%s"},{"type":"text","text":"%s"}],"stop_reason":"%s"}
+                """.formatted(first,second,stop);
+    }
+    static String textAnswer(Protocol protocol,String text){
+        return protocol==Protocol.OLLAMA_TEXT?nativeAnswer(text):claudeAnswer(text,"","end_turn");
+    }
     static Reply tool(Protocol protocol,byte[] request,boolean stream){var tree=JSON.readTree(request);var schema=tree.get("tools").get(0);if(protocol==Protocol.CHAT_COMPLETIONS)schema=schema.get("function");var properties=schema.get("parameters").get("properties");return new Reply(SceneReplies.answer(protocol,stream,true,properties.get("scope").get("const").asString(),properties.get("revision").get("const").asString(),"before-tool",false),stream);}
     static ToolOutput output(HostTools.Invocation invocation,FactStatus status){return new ToolOutput(new Source(invocation.binding().scope(),invocation.binding().revision(),Instant.parse("2026-10-11T00:00:00Z"),Sensitivity.METADATA,Completeness.COMPLETE),status,StrictJson.parse(bytes("{\"hostFact\":true}"),256),List.of());}
 
@@ -147,7 +164,7 @@ class AgentConversationPaneTest {
                     &&h.label("agent-chat-status").getText().contains("就绪"));
             assertTrue(model.requests.isEmpty());
             h.send("仅发送当前文本");h.settled(1);
-            assertEquals(List.of(new Model.Wire("POST","/api/chat",false)),model.wire);
+            assertEquals(List.of(new Model.Wire("POST","/api/chat",null,null)),model.wire);
             assertEquals(1,model.requests.size());
             assertEquals(JSON.readTree("""
                     {"model":"synthetic:tag","stream":false,"messages":[{"role":"user","content":"仅发送当前文本"}]}
@@ -174,7 +191,7 @@ class AgentConversationPaneTest {
             h.send("second user");h.settled(2);
             assertEquals(0,selections.get());
             assertEquals(2,model.requests.size());
-            assertEquals(List.of(new Model.Wire("POST","/synthetic/api/chat",false),new Model.Wire("POST","/synthetic/api/chat",false)),model.wire);
+            assertEquals(Collections.nCopies(2,new Model.Wire("POST","/synthetic/api/chat",null,null)),model.wire);
             var sent=h.session.conversationView().orElseThrow();
             assertEquals(0,sent.acceptedHistoryBytes());
             for(int i=0;i<2;i++){
@@ -190,10 +207,102 @@ class AgentConversationPaneTest {
         }
     }
 
-    @Test void nativeOllamaCancelsOpenReplyThenAllowsIndependentSendAfterSettlement()throws Exception {
+    @Test void savedClaudeConfigurationSendsCompleteTruncatedAndIndependentRepliesFromDesktop()throws Exception {
+        List<String> prompts=List.of("首条消息雪", "截断测试", "重新发送😀");
+        List<String> replies=List.of("合成完整答复😀", "合成截断片段", "重新发送成功");
+        var proxyReads=new AtomicInteger();
+        var proxy=new AppProxySelector(()->{proxyReads.incrementAndGet();return null;});
+        try(var model=new Model((request,n)->new Reply(switch(n){
+            case 1 -> claudeAnswer("合成","完整答复😀","end_turn");
+            case 2 -> claudeAnswer("合成","截断片段","max_tokens");
+            case 3 -> claudeAnswer("重新发送","成功","end_turn");
+            default -> throw new AssertionError("Unexpected Claude request");
+        },false));
+            var h=new Harness(null,new HostTools(Map.of(),Set.of()),null,proxy,true)){
+            h.fx(()->h.button("agent-chat-config").fire());
+            h.eventually(()->h.configs.window()!=null&&!h.config("agent-save",Button.class).isDisabled());
+            var saved=FxUiTestSupport.call(()->{
+                @SuppressWarnings("unchecked") var protocols=(ComboBox<Protocol>)h.config("agent-protocol",ComboBox.class);
+                protocols.setValue(Protocol.CLAUDE_MESSAGES_TEXT);
+                h.config("agent-display-name",TextField.class).setText("本机 Claude");
+                h.config("agent-base-url",TextField.class).setText(model.uri().resolve("/").toString());
+                h.config("agent-model-name",TextField.class).setText("synthetic:claude");
+                h.config("agent-max-output-tokens",TextField.class).setText("47");
+                h.config("agent-key",PasswordField.class).setText(KEY);
+                h.config("agent-save",Button.class).fire();
+                return h.configs.window().operation();
+            }).get(5,TimeUnit.SECONDS);
+            assertTrue(saved.succeeded());
+            assertTrue(model.requests.isEmpty());
+            h.eventually(()->!h.config("agent-save",Button.class).isDisabled());
+            h.fx(()->h.config("agent-close",Button.class).fire());
+            h.eventually(()->!h.button("agent-chat-new").isDisabled());
+            h.fx(()->h.button("agent-chat-new").fire());
+            h.eventually(()->h.label("agent-chat-status").getText().contains("就绪")
+                    &&!h.draft().isDisabled()&&!h.button("agent-chat-new").isDisabled());
+            var initial=h.session.conversationView().orElseThrow();
+            assertEquals(Protocol.CLAUDE_MESSAGES_TEXT,initial.protocol());
+            assertEquals(saved.view().revision(),initial.configurationRevision());
+            h.fx(()->{
+                assertEquals("synthetic:claude · Claude Messages",h.label("agent-chat-model").getText());
+                assertFalse(h.node("agent-chat-stream",CheckBox.class).isVisible());
+                assertTrue(h.node("agent-chat-stream",CheckBox.class).isDisabled());
+                assertFalse(h.button("agent-chat-scope-open").isVisible());
+                assertTrue(h.button("agent-chat-scope-open").isDisabled());
+                assertFalse(h.node("agent-context-details",TitledPane.class).isVisible());
+                assertFalse(h.node("agent-proposal",TitledPane.class).isVisible());
+                assertFalse(h.node("agent-preview-results",TitledPane.class).isVisible());
+                h.draft().setText(prompts.getFirst());
+                h.draft().positionCaret(prompts.getFirst().length());
+                Event.fireEvent(h.draft(),new KeyEvent(KeyEvent.KEY_PRESSED,"","",KeyCode.ENTER,false,false,false,false));
+                assertEquals(prompts.getFirst()+"\n",h.draft().getText());
+            });
+            assertTrue(model.requests.isEmpty());
+
+            for(int i=0;i<prompts.size();i++){
+                int index=i;
+                h.send(prompts.get(i));
+                h.settled(i+1);
+                h.eventually(()->h.visible().contains(replies.get(index)));
+                var view=h.session.conversationView().orElseThrow();
+                assertEquals(initial.conversationId(),view.conversationId());
+                assertEquals(0,view.acceptedHistoryBytes());
+                assertTrue(h.session.scopeView().isEmpty());
+                var attempt=view.attempts().get(i);
+                assertFalse(attempt.historyAccepted());
+                assertTrue(attempt.run().router().isEmpty());
+                assertTrue(attempt.run().facts().isEmpty());
+                assertTrue(attempt.run().clientTerminated());
+                assertTrue(attempt.run().executorTerminated());
+                assertEquals(i==1?Optional.of(RuntimeFailure.Code.INCOMPLETE):Optional.empty(),attempt.run().failure());
+                assertEquals(JSON.readTree("""
+                        {"model":"synthetic:claude","max_tokens":47,"stream":false,"messages":[{"role":"user","content":"%s"}]}
+                        """.formatted(prompts.get(i))),JSON.readTree(model.requests.get(i)));
+                assertArrayEquals(model.requests.get(i),attempt.requests().getFirst().body());
+                if(i==1)h.fx(()->{
+                    assertTrue(h.label("agent-chat-status").getText().contains("模型没有返回完整回答"));
+                    assertTrue(h.visible().contains("截断/未完成"));
+                });
+            }
+            assertEquals(Collections.nCopies(3,new Model.Wire("POST","/v1/messages","Bearer "+KEY,"2026-10-21")),model.wire);
+            assertEquals(0,proxyReads.get());
+            h.fx(()->{
+                assertTrue(h.label("agent-chat-status").getText().contains("完整回答"));
+                assertTrue(h.visible().contains("本次请求仅发送当前输入"));
+                h.node("agent-request-details",TitledPane.class).setExpanded(true);
+                h.node("agent-request-select",ComboBox.class).getSelectionModel().selectLast();
+                assertArrayEquals(model.requests.getLast(),bytes(h.node("agent-request-body",TextArea.class).getText()));
+                assertTrue(h.node("agent-request-source",TextArea.class).getText().contains("CLAUDE_MESSAGES_TEXT"));
+                assertFalse(h.visible().contains(KEY));
+            });
+        }
+    }
+
+    @ParameterizedTest @EnumSource(value=Protocol.class,names={"OLLAMA_TEXT","CLAUDE_MESSAGES_TEXT"})
+    void nativeTextCancelsOpenReplyThenAllowsIndependentSendAfterSettlement(Protocol protocol)throws Exception {
         var responding=new CountDownLatch(1);var release=new CountDownLatch(1);
-        try(var model=new Model((r,n)->new Reply(nativeAnswer(n==1?"cancelled reply":"independent reply"),false,200,
-                n==1?()->{responding.countDown();uninterruptible(release);}:()->{}));var h=new Harness(nativeSettings(model.uri()))){
+        try(var model=new Model((r,n)->new Reply(textAnswer(protocol,n==1?"cancelled reply":"independent reply"),false,200,
+                n==1?()->{responding.countDown();uninterruptible(release);}:()->{}));var h=new Harness(textSettings(model.uri(),protocol))){
             try{
                 h.send("abandoned prompt");gate(responding);
                 h.eventually(()->!h.button("agent-chat-cancel").isDisabled());
@@ -252,7 +361,7 @@ class AgentConversationPaneTest {
             assertEquals(State.COMPLETED,attempts.getLast().run().state());
             assertFalse(attempts.getLast().historyAccepted());assertEquals(0,h.session.conversationView().orElseThrow().acceptedHistoryBytes());
             assertEquals(2,model.requests.size());
-            var wire=new Model.Wire("POST","/synthetic/api/chat",false);
+            var wire=new Model.Wire("POST","/synthetic/api/chat",null,null);
             assertEquals(List.of(wire,wire),model.wire);
             for(int i=0;i<2;i++){
                 String prompt=i==0?"首轮合成输入":"用户显式新输入";
@@ -263,10 +372,11 @@ class AgentConversationPaneTest {
         }
     }
 
-    @Test void nativeOllamaManagedTabCloseRetiresBusyOwnerAndReopensEmpty()throws Exception {
+    @ParameterizedTest @EnumSource(value=Protocol.class,names={"OLLAMA_TEXT","CLAUDE_MESSAGES_TEXT"})
+    void nativeTextManagedTabCloseRetiresBusyOwnerAndReopensEmpty(Protocol protocol)throws Exception {
         var responding=new CountDownLatch(1);var release=new CountDownLatch(1);
-        try(var model=new Model((r,n)->new Reply(nativeAnswer("unpublished old reply"),false,200,
-                ()->{responding.countDown();uninterruptible(release);}));var h=new Harness(nativeSettings(model.uri()))){
+        try(var model=new Model((r,n)->new Reply(textAnswer(protocol,"unpublished old reply"),false,200,
+                ()->{responding.countDown();uninterruptible(release);}));var h=new Harness(textSettings(model.uri(),protocol))){
             try{
                 h.send("close in flight");gate(responding);
                 var old=h.session.conversationView().orElseThrow().conversationId();
@@ -283,12 +393,13 @@ class AgentConversationPaneTest {
         }
     }
 
-    @Test void nativeOllamaRejectsDuplicateAndStaleRevisionWithoutRetargetingOldInput()throws Exception {
+    @ParameterizedTest @EnumSource(value=Protocol.class,names={"OLLAMA_TEXT","CLAUDE_MESSAGES_TEXT"})
+    void nativeTextRejectsDuplicateAndStaleRevisionWithoutRetargetingOldInput(Protocol protocol)throws Exception {
         var responding=new CountDownLatch(1);var release=new CountDownLatch(1);
-        try(var first=new Model((r,n)->new Reply(nativeAnswer("old reply"),false,200,
+        try(var first=new Model((r,n)->new Reply(textAnswer(protocol,"old reply"),false,200,
                 ()->{responding.countDown();uninterruptible(release);}));
             var replacement=new Model((r,n)->new Reply(nativeAnswer("new reply"),false));
-            var h=new Harness(nativeSettings(first.uri()))){
+            var h=new Harness(textSettings(first.uri(),protocol))){
             try{
                 var page=h.session.conversationView().orElseThrow();
                 h.session.draft(page.conversationId(),"old private text");
@@ -299,7 +410,7 @@ class AgentConversationPaneTest {
                 assertFalse(duplicate.get(5,TimeUnit.SECONDS).succeeded());
                 gate(responding);
                 h.fx(()->h.draft().setText("unsent old draft"));
-                var saved=h.session.save(draft.configurationRevision(),nativeSettings(replacement.uri()),SecretChange.keep()).get(5,TimeUnit.SECONDS);
+                var saved=h.session.save(draft.configurationRevision(),nativeSettings(replacement.uri()),SecretChange.clear()).get(5,TimeUnit.SECONDS);
                 assertTrue(saved.succeeded());
                 h.settled(1);
                 var retired=h.session.conversationView().orElseThrow();
@@ -323,6 +434,7 @@ class AgentConversationPaneTest {
                 assertTrue(replacement.requests.isEmpty());
                 h.send("explicit new text");h.settled(1);
                 assertEquals(1,replacement.requests.size());
+                assertEquals(List.of(new Model.Wire("POST","/synthetic/api/chat",null,null)),replacement.wire);
                 var messages=JSON.readTree(replacement.requests.getFirst()).get("messages");
                 assertEquals(1,messages.size());assertEquals("explicit new text",messages.get(0).get("content").asString());
             }finally{release.countDown();}

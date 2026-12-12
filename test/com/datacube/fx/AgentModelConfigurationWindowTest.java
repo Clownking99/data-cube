@@ -109,7 +109,7 @@ class AgentModelConfigurationWindowTest {
                 assertEquals("http://127.0.0.1/",h.node("agent-base-url",TextField.class).getText());
                 assertEquals(Authentication.BEARER,h.node("agent-auth",ComboBox.class).getValue());
                 assertTrue(h.node("agent-auth",ComboBox.class).isDisabled());
-                assertTrue(h.node("agent-key-action",Label.class).getText().contains("尚未开放 Claude 桌面对话"));
+                assertTrue(h.node("agent-key-action",Label.class).getText().contains("每次只提交当前输入"));
                 assertEquals(java.util.List.of(AgentModelConfigurationWindow.Intent.KEEP,AgentModelConfigurationWindow.Intent.REPLACE),
                         h.node("agent-key-intent",ComboBox.class).getItems());
                 assertTrue(h.node("agent-profile-tool-SEARCH_CATALOG",CheckBox.class).isDisabled());

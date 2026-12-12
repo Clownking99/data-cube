@@ -94,7 +94,9 @@ public final class AgentRuntime implements AutoCloseable {
         if(snapshot==null||limits==null)throw new RuntimeFailure(ARGUMENTS);
         var protocol=snapshot.settings().model().protocol();
         if(!nativeText(protocol))throw new RuntimeFailure(CONTINUATION);
-        if(protocol==Protocol.CLAUDE_MESSAGES_TEXT&&proxy!=null)throw new RuntimeFailure(AUTHORIZATION);
+        // The desktop shares its app proxy policy with other protocols. Text runs bypass it in startBound.
+        if(protocol==Protocol.CLAUDE_MESSAGES_TEXT&&proxy!=null&&!(proxy instanceof AppProxySelector))
+            throw new RuntimeFailure(AUTHORIZATION);
         var binding=new Binding(protocol==Protocol.CLAUDE_MESSAGES_TEXT?"claude-text":"ollama-text",UUID.randomUUID().toString());
         var authority=new ScopeAuthority(binding);
         try{return publishConversation(snapshot,binding,authority,limits,new HostTools(Map.of(),Set.of()),List.of());}

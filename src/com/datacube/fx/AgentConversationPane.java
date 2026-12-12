@@ -127,6 +127,7 @@ final class AgentConversationPane {
         }else if(result instanceof AgentModelSession.ConversationResult<?> conversation&&conversation.succeeded()){
             if(kind==Operation.OPEN){
                 clearPresentation();view=(ConversationView)conversation.value();draftVersion=-1;
+                if(AgentModelSession.isTextOnly(view.protocol()))databasePresentation=false;
                 if(clearOnOpen)setDraft("");
                 if(!draft.getText().isEmpty())try{session.draft(ownedId,draft.getText());draftVersion=session.conversationView().orElseThrow().draftVersion();}catch(RuntimeFailure ignored){ }
                 error.setText("");
@@ -224,9 +225,8 @@ final class AgentConversationPane {
     private static String scopeKey(AgentModelSession.ScopeView scope){
         return scope==null?null:scope.id()+"|"+scope.valid()+"|"+scope.conversationId()+"|"+scope.objects().size()+"|"+scope.observedAt();
     }
-    private boolean ready(){return configuration!=null&&configuration.settings().isPresent()&&configuration.keyAvailable()&&!claudeUnavailable();}
-    private boolean claudeUnavailable(){return configuration!=null&&configuration.settings().filter(s->s.model().protocol()==Protocol.CLAUDE_MESSAGES_TEXT).isPresent();}
-    private boolean textOnly(){return configuration!=null&&configuration.settings().filter(s->s.model().protocol()==Protocol.OLLAMA_TEXT).isPresent();}
+    private boolean ready(){return configuration!=null&&configuration.settings().isPresent()&&configuration.keyAvailable();}
+    private boolean textOnly(){return configuration!=null&&configuration.settings().filter(s->AgentModelSession.isTextOnly(s.model().protocol())).isPresent();}
     private boolean unsettled(){return view!=null&&view.attempts().stream().anyMatch(a -> a.run().settlement()!=Settlement.COMPLETE);}
     private void controls(){
         boolean active=!closing&&!disposed&&session.state()==AgentModelSession.State.ACTIVE;
@@ -241,13 +241,12 @@ final class AgentConversationPane {
         send.setDisable(!active||busy||invalidScope||!ready()||view==null||!view.current()||draft.getText().isBlank()||view.attempts().size()>=20);
         cancel.setDisable(!unsettled()||disposed);
         fresh.setDisable(!active||busy||invalidScope||!ready());settings.setDisable(!active||operation!=null);
-        scopeOpen.setDisable(!active||nativeText||claudeUnavailable());draft.setDisable(!active||(operation!=null&&operationKind==Operation.OPEN));
+        scopeOpen.setDisable(!active||nativeText);draft.setDisable(!active||(operation!=null&&operationKind==Operation.OPEN));
         if(view==null)status.setText(ready()?(operation==null?"请点击新对话开始。":"准备本地对话…"):"请先配置模型和密钥。不会自动连接服务。");
         else if(!view.current()&&!closing)status.setText("模型设置已变化。请新建对话；旧内容不会自动发送到新服务。");
         else if(view.attempts().isEmpty())status.setText(nativeText?"就绪 · 每次仅发送当前输入":"就绪 · 仅发送本页输入和本会话已接受的历史");
         else status.setText(state(view.attempts().getLast().run(),view.protocol()));
         if(invalidScope)status.setText("范围已失效，请重新授权。");
-        if(claudeUnavailable())status.setText("当前版本尚未开放 Claude 对话。");
         if(session.state()==AgentModelSession.State.SUSPENDED)status.setText("应用正在关闭，停止接收新消息；正在观察本次收尾。");
         if(closing)status.setText(unsettled()?"正在关闭本页，等待运行物理收尾…":"正在清理本页…");
     }
@@ -300,7 +299,7 @@ final class AgentConversationPane {
             }
             for(var fact:run.facts())tools.computeIfAbsent(fact.callId(),id -> {var node=new ToolNodes();facts.getChildren().add(node.box);return node;}).update(fact,previewCurrent(run));
             boolean settled=run.settlement()==Settlement.COMPLETE;
-            boolean nativeText=view.protocol()==Protocol.OLLAMA_TEXT;
+            boolean nativeText=AgentModelSession.isTextOnly(view.protocol());
             history.setText(nativeText?"本次请求仅发送当前输入。":attempt.historyAccepted()?"已纳入后续对话历史。":settled?"本次未纳入后续历史。失败、取消、拒答、截断或等待补充的半轮不会续接。"+(run.state()==State.NEEDS_CLARIFICATION?"请以新请求补充说明；不会恢复本次工具执行。":""):"尚未纳入后续历史，等待完整结果与物理收尾。");
             String reported=run.usages().isEmpty()?"未知":String.join("；",run.usages().stream().map(u -> "输入 "+u.inputTokens().map(Object::toString).orElse("未知")+" / 输出 "+u.outputTokens().map(Object::toString).orElse("未知")+" / 总计 "+u.totalTokens().map(Object::toString).orElse("未知")).toList());
             usage.setText("服务商 token："+reported+"\n本地估算："+run.estimate().tokens()+" / "+run.budget().maxEstimatedTokens()+" tokens（本次运行累计请求/响应估算，非账单或模型输出上限）");
@@ -349,7 +348,7 @@ final class AgentConversationPane {
     }
     private static String state(View run,Protocol protocol){return switch(run.state()){case REQUESTING->"请求中";case TOOL_RUNNING->"工具执行中";case NEEDS_CLARIFICATION->"等待补充";case COMPLETED->completed(run);case FAILED->"失败";case CANCELLING->"取消中";case CANCELLED->"已取消";case SETTLEMENT_UNKNOWN->"收尾未确认，等待物理完成；暂不能发送或新建对话";}+run.failure().map(c -> " · "+runMessage(c,protocol)).orElse("");}
     private static String runMessage(RuntimeFailure.Code code,Protocol protocol){
-        if(protocol!=Protocol.OLLAMA_TEXT)return message(code);
+        if(!AgentModelSession.isTextOnly(protocol))return message(code);
         return switch(code){
         case SERVER->"模型服务返回服务器错误。";
         case INCOMPLETE->"模型没有返回完整回答。";

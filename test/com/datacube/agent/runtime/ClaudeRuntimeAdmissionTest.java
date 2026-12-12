@@ -143,6 +143,8 @@ class ClaudeRuntimeAdmissionTest {
             var proxied=new AgentRuntime(fixture.config,RuntimeHarness.search(invocation->{throw new AssertionError("Unexpected tool");}),
                     Duration.ofSeconds(1),DirectToolRouter.FACTORY,proxy)) {
             assertEquals(AUTHORIZATION,assertThrows(RuntimeFailure.class,()->proxied.start(fixture.input(false,List.of()))).code());
+            assertEquals(AUTHORIZATION,assertThrows(RuntimeFailure.class,()->proxied.openTextSession(
+                    fixture.config.snapshot(),ConversationLimits.defaults())).code());
             assertEquals(0,selections.get());assertTrue(model.requests().isEmpty());
         }
     }

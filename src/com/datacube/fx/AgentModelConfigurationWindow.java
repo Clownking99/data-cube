@@ -256,7 +256,7 @@ final class AgentModelConfigurationWindow {
         mode.setDisable(clear); intent.setDisable(nativeText || auth.getValue()==Authentication.NONE);
         key.setDisable(clear || intent.getValue()!=Intent.REPLACE);
         keyAction.setText(nativeText ? "Ollama 仅直连本机 127.0.0.1 的 HTTP 服务，每次只发送当前文本。保存时将清除已有密钥。"
-                : claude ? "Claude 仅接受本机回环 HTTP 根地址与 Bearer 密钥，当前尚未开放 Claude 桌面对话。"
+                : claude ? "Claude 仅接受本机回环 HTTP 根地址与 Bearer 密钥。在 Agent 对话页发送时，每次只提交当前输入。"
                 : clear ? "保存时将清除已有密钥。" : "已有密钥不会显示在输入框中。");
         if (closeRequested && busy) state.setText("正在等待保存或加载的实际结果，完成后关闭…");
         else if (busy) state.setText("正在后台处理…");

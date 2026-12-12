@@ -76,13 +76,15 @@ class AgentModelScopeTest {
     }
     private static final AgentCatalogService.Limits LIMITS=new AgentCatalogService.Limits(200,1048576,1048576,30000);
 
-    @Test void configuredClaudeRejectsDesktopScopeAndConversationWithoutToolWork() throws Exception {
+    @Test void configuredClaudeAllowsTextConversationAndRejectsDesktopScopeWithoutToolWork() throws Exception {
         var endpoint=URI.create("http://127.0.0.1:1/");
         var profile=settings(endpoint,false,false).profile();
         var service=new AgentConfigurationService(directory.resolve("claude.properties"),new AgentModelConfigurationWindowTest.Protector());
         var nativeText=new AgentSettings(new ModelConnection("claude","Synthetic",Protocol.CLAUDE_MESSAGES_TEXT,endpoint,
                 "synthetic:tag",Authentication.BEARER,4000,90),profile,KeyMode.SESSION);
-        try(var keep=SecretChange.keep()){service.save(service.view().revision(),nativeText,keep);}
+        try(var key=SecretChange.replace("SYNTHETIC-CLAUDE-SCOPE".toCharArray())){
+            service.save(service.view().revision(),nativeText,key);
+        }
         var session=session(service,2000);
         try {
             var consent=session.updateScopeConsent(true,true,true,true);
@@ -90,10 +92,13 @@ class AgentModelScopeTest {
                     session.beginScope("catalog","s",LIMITS,consent).get(10,TimeUnit.SECONDS).error());
             assertEquals(AgentModelSession.ScopeFailure.AUTHORIZATION,
                     session.beginPreviewScope("catalog","s",LIMITS,consent).get(10,TimeUnit.SECONDS).error());
-            assertEquals(RuntimeFailure.Code.AUTHORIZATION,
-                    session.openConversation(service.view().revision()).get(10,TimeUnit.SECONDS).error());
+            var opened=session.openConversation(service.view().revision()).get(10,TimeUnit.SECONDS);
+            assertTrue(opened.succeeded());
+            assertEquals(Protocol.CLAUDE_MESSAGES_TEXT,opened.value().protocol());
+            assertTrue(opened.value().attempts().isEmpty());
             assertEquals(0,fixture.opens.get());assertEquals(0,fixture.prepares.get());assertEquals(0,fixture.executes.get());
-            assertTrue(session.scopeView().isEmpty());assertTrue(session.conversationView().isEmpty());
+            assertTrue(session.scopeView().isEmpty());
+            assertTrue(session.previewProposalView().isEmpty());
         } finally {session.closeAndAwait();}
     }
 

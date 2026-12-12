@@ -292,13 +292,15 @@ final class AgentModelSession {
         return routerFactory==null ? new AgentRuntime(service(),tools)
                 : new AgentRuntime(service(),tools,Duration.ofSeconds(2),routerFactory,proxy);
     }
+    static boolean isTextOnly(AgentSettings.Protocol protocol) {
+        return protocol==AgentSettings.Protocol.OLLAMA_TEXT||protocol==AgentSettings.Protocol.CLAUDE_MESSAGES_TEXT;
+    }
     CompletableFuture<ConversationResult<ConversationView>> openConversation(long expectedRevision){
         return submitConversation(epoch->{
             if(scopeOperationPending())throw new RuntimeFailure(RuntimeFailure.Code.BUSY);
             var snapshot=service().snapshot();if(snapshot.revision()!=expectedRevision)throw new RuntimeFailure(RuntimeFailure.Code.CONFIG_CHANGED);
             checkAdmission(epoch);
-            if(snapshot.settings().model().protocol()==AgentSettings.Protocol.CLAUDE_MESSAGES_TEXT)throw new RuntimeFailure(RuntimeFailure.Code.AUTHORIZATION);
-            if(snapshot.settings().model().protocol()==AgentSettings.Protocol.OLLAMA_TEXT)return openTextSession(snapshot,epoch);
+            if(isTextOnly(snapshot.settings().model().protocol()))return openTextSession(snapshot,epoch);
             var activeScope=scope;
             if(activeScope!=null) {
                 if(!activeScope.valid())throw new RuntimeFailure(RuntimeFailure.Code.SCOPE_CHANGED);
@@ -383,8 +385,7 @@ final class AgentModelSession {
     private ScopeCandidate loadCandidate(ScopeWork work,String connectionId,String schema,AgentCatalogService.Limits limits,boolean preview) {
         checkScope(work);
         var model=service().snapshot();
-        var protocol=model.settings().model().protocol();
-        if(protocol==AgentSettings.Protocol.OLLAMA_TEXT||protocol==AgentSettings.Protocol.CLAUDE_MESSAGES_TEXT)
+        if(isTextOnly(model.settings().model().protocol()))
             throw new RuntimeFailure(RuntimeFailure.Code.AUTHORIZATION);
         if(preview){if(!work.consent.previewAllowed())throw new RuntimeFailure(RuntimeFailure.Code.AUTHORIZATION);requirePreviewProfile(model.settings().profile());}
         previewDraft=null;previewReview=null;
