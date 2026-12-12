@@ -2,6 +2,14 @@
 
 更新日期为 2026-12-12（Asia/Shanghai）。此页是后续会话的首个入口，历史交接中的“当前/最新”均按各自日期理解。
 
+## 2026-12-12 A4 Gemini 单轮文本协议
+
+本轮按 [Google generateContent 参考](https://ai.google.dev/api/generate-content) 验证非流式纯文本报文。正文只放一条用户输入，模型名由调用方放在请求路径中。只有单个候选以 `STOP` 结束且含非空白回答才算完整。按顺序拼接可见文本，保留空格和换行。`MAX_TOKENS` 保留片段并标记未完成，缺少候选或回答为空也标记未完成。若已给候选却缺少结束原因，或出现拦截、工具调用、思考内容、多候选及非法序号，整份响应都会被拒绝。[编解码器](../../src/com/datacube/agent/protocol/GeminiTextProtocol.java) · [固定报文测试](../../test/com/datacube/agent/protocol/GeminiTextProtocolTest.java)
+
+首次定向编译因测试参数缺少引号失败。修正时首轮全量仍在运行，未将其计入验收。重新冻结 1035 项工程输入，在新目录复跑，前后哈希一致。协议包 182 项通过，其中 Gemini 39 项。隔离 clean 全量通过 6338 项，3 项真实服务测试跳过，buildSrc 强制重跑 8 项通过。Windows 打包镜像加载自身的协议类，独立探针检查 12 份合成响应和 76 字节请求。[初次失败、复验记录和镜像探针](../agent/evidence/a4-gemini-text-protocol-2026-12-12.zip) · [上轮主线 eb683f18 的 Verify](https://github.com/Clownking99/data-cube/actions/runs/48987066500)
+
+当前没有开放 Gemini 桌面配置或发送。下一项在数字回环地址上用合成服务验收 `POST /v1beta/models/{model}:generateContent`，限制模型名为单个路径段，核对实收正文和仅经 [x-goog-api-key 请求头](https://ai.google.dev/gemini-api/docs/api-key) 发送的合成密钥。覆盖代理、重定向、超限、超时和取消，回归其他协议的认证隔离。真实模型与真实数据库另验。
+
 ## 2026-12-12 A4 Claude 桌面故障恢复
 
 在同一对话中，合成服务先返回 HTTP 503，再在合法响应后附加第二段 JSON。两种失败分别显示服务错误和响应格式错误，页面与请求查看器都未展示错误正文中的标记或合成凭据。编辑新草稿后请求数维持原值，点击发送后服务只收到新输入。两次重发均取得完整回答，关闭标签后会话已回收。
