@@ -326,21 +326,30 @@ class AgentConversationPaneTest {
     private static final String NATIVE_ERROR_BODY="合成错误报文不应显示";
     static Stream<Arguments> nativeFailures(){
         String partial="首轮合成截断片段雪";
+        String claudeErrorBody=claudeAnswer(NATIVE_ERROR_BODY,KEY,"end_turn");
         return Stream.of(
-                Arguments.of(RuntimeFailure.Code.SERVER,new Reply(nativeAnswer(NATIVE_ERROR_BODY),false,503,()->{}),
+                Arguments.of(Protocol.OLLAMA_TEXT,RuntimeFailure.Code.SERVER,new Reply(nativeAnswer(NATIVE_ERROR_BODY),false,503,()->{}),
                         "模型服务返回服务器错误",null),
-                Arguments.of(RuntimeFailure.Code.INCOMPLETE,new Reply(nativeAnswer(partial).replace("\"stop\"","\"length\""),false),
+                Arguments.of(Protocol.OLLAMA_TEXT,RuntimeFailure.Code.INCOMPLETE,new Reply(nativeAnswer(partial).replace("\"stop\"","\"length\""),false),
                         "模型没有返回完整回答",partial),
-                Arguments.of(RuntimeFailure.Code.PROTOCOL,new Reply(nativeAnswer(NATIVE_ERROR_BODY)+"{}",false),
+                Arguments.of(Protocol.OLLAMA_TEXT,RuntimeFailure.Code.PROTOCOL,new Reply(nativeAnswer(NATIVE_ERROR_BODY)+"{}",false),
+                        "模型响应格式无效或不受支持",null),
+                Arguments.of(Protocol.CLAUDE_MESSAGES_TEXT,RuntimeFailure.Code.SERVER,new Reply(claudeErrorBody,false,503,()->{}),
+                        "模型服务返回服务器错误",null),
+                Arguments.of(Protocol.CLAUDE_MESSAGES_TEXT,RuntimeFailure.Code.PROTOCOL,new Reply(claudeErrorBody+"{}",false),
                         "模型响应格式无效或不受支持",null));
     }
 
-    @ParameterizedTest(name="{0}") @MethodSource("nativeFailures")
-    void nativeOllamaFailureSettlesAndRequiresExplicitIndependentSend(RuntimeFailure.Code expectedCode,Reply firstReply,
-                                                                     String status,String partial)throws Exception {
-        try(var model=new Model((request,n)->n==1?firstReply:new Reply(nativeAnswer("第二次合成完整回复😀"),false));
-            var h=new Harness(nativeSettings(model.uri()))){
-            h.send("首轮合成输入");h.settled(1);
+    @ParameterizedTest(name="{0} · {1}") @MethodSource("nativeFailures")
+    void nativeTextFailureSettlesAndRequiresExplicitIndependentSend(Protocol protocol,RuntimeFailure.Code expectedCode,
+                                                                   Reply firstReply,String status,String partial)throws Exception {
+        String firstPrompt="首轮合成输入";
+        String secondPrompt="用户显式新输入";
+        String answer="第二次合成完整回复😀";
+        boolean claude=protocol==Protocol.CLAUDE_MESSAGES_TEXT;
+        try(var model=new Model((request,n)->n==1?firstReply:new Reply(textAnswer(protocol,answer),false));
+            var h=new Harness(textSettings(model.uri(),protocol))){
+            h.send(firstPrompt);h.settled(1);
             h.eventually(()->h.label("agent-chat-status").getText().contains(status));
             var first=h.session.conversationView().orElseThrow().attempts().getFirst();
             assertEquals(State.FAILED,first.run().state());
@@ -353,22 +362,60 @@ class AgentConversationPaneTest {
                 assertEquals(Outcome.INCOMPLETE,response.outcome());assertEquals(partial,response.modelText());
                 h.eventually(()->h.visible().contains(partial)&&h.visible().contains("截断/未完成"));
             }else assertTrue(first.run().model().isEmpty());
-            h.fx(()->assertFalse(h.visible().contains(NATIVE_ERROR_BODY)));
+            h.fx(()->{
+                assertFalse(h.visible().contains(NATIVE_ERROR_BODY));
+                assertFalse(h.visible().contains(KEY));
+                h.draft().setText(secondPrompt);
+            });
+            h.eventually(()->!h.button("agent-chat-send").isDisabled());
+            h.fx(()->{
+                assertEquals(1,model.requests.size(),"editing after failure must not send");
+                h.button("agent-chat-send").fire();
+            });
 
-            h.send("用户显式新输入");h.settled(2);
-            h.eventually(()->h.visible().contains("第二次合成完整回复😀")&&h.label("agent-chat-status").getText().equals("完整回答"));
+            h.settled(2);
+            h.eventually(()->h.visible().contains(answer)&&h.label("agent-chat-status").getText().equals("完整回答"));
             var attempts=h.session.conversationView().orElseThrow().attempts();
             assertEquals(State.COMPLETED,attempts.getLast().run().state());
             assertFalse(attempts.getLast().historyAccepted());assertEquals(0,h.session.conversationView().orElseThrow().acceptedHistoryBytes());
             assertEquals(2,model.requests.size());
-            var wire=new Model.Wire("POST","/synthetic/api/chat",null,null);
+            var wire=claude?new Model.Wire("POST","/v1/messages","Bearer "+KEY,"2026-10-21")
+                    :new Model.Wire("POST","/synthetic/api/chat",null,null);
             assertEquals(List.of(wire,wire),model.wire);
             for(int i=0;i<2;i++){
-                String prompt=i==0?"首轮合成输入":"用户显式新输入";
-                assertEquals(JSON.readTree("{\"model\":\"synthetic-scene\",\"stream\":false,\"messages\":[{\"role\":\"user\",\"content\":\""+prompt+"\"}]}"),JSON.readTree(model.requests.get(i)));
-                assertEquals(1,attempts.get(i).requests().size());
-                assertArrayEquals(model.requests.get(i),attempts.get(i).requests().getFirst().body());
+                String prompt=i==0?firstPrompt:secondPrompt;
+                var expected=JSON.readTree("""
+                        {"model":"synthetic-scene",%s"stream":false,"messages":[{"role":"user","content":"%s"}]}
+                        """.formatted(claude?"\"max_tokens\":47,":"",prompt));
+                var attempt=attempts.get(i);
+                var run=attempt.run();
+                assertEquals(Settlement.COMPLETE,run.settlement());
+                assertTrue(run.taskEnded());assertTrue(run.clientTerminated());assertTrue(run.executorTerminated());
+                assertTrue(run.router().isEmpty());assertTrue(run.facts().isEmpty());
+                assertEquals(expected,JSON.readTree(model.requests.get(i)));
+                assertEquals(1,attempt.requests().size());
+                var evidence=attempt.requests().getFirst();
+                assertEquals(protocol,evidence.protocol());
+                assertEquals(ConversationData.EvidenceStage.RESPONSE_OBSERVED,evidence.stage());
+                assertEquals(i==0?Optional.of(expectedCode):Optional.empty(),evidence.failure());
+                assertArrayEquals(model.requests.get(i),evidence.body());
             }
+            h.fx(()->{
+                h.node("agent-request-details",TitledPane.class).setExpanded(true);
+                var selection=h.node("agent-request-select",ComboBox.class).getSelectionModel();
+                for(int i=0;i<2;i++){
+                    selection.select(i);
+                    assertArrayEquals(model.requests.get(i),bytes(h.node("agent-request-body",TextArea.class).getText()));
+                    assertFalse(h.visible().contains(NATIVE_ERROR_BODY));
+                    assertFalse(h.visible().contains(KEY));
+                }
+                h.pane.confirmCloseWith(()->true);
+                Event.fireEvent(h.tab,new Event(Tab.TAB_CLOSE_REQUEST_EVENT));
+            });
+            h.eventually(()->h.pane.disposed());
+            assertTrue(h.session.conversationView().isEmpty());
+            assertFalse(FxUiTestSupport.call(()->((TabPane)h.tabs.getNode()).getTabs().contains(h.tab)));
+            assertEquals(2,model.requests.size());
         }
     }
 
