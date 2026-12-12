@@ -50,7 +50,7 @@ final class AgentModelConfigurationWindow {
     private final PasswordField key=new PasswordField();
     private final Label keyStatus=new Label(), error=new Label(), state=new Label();
     private final Label keyAction=new Label();
-    private final Label geminiNotice=new Label("Gemini 可保存配置，桌面暂未开放发送。");
+    private final Label geminiNotice=new Label("保存后，在 Agent 对话页点击“新对话”，再手动发送当前消息。");
     private final Button save=new Button("保存"), reload=new Button("从磁盘重新加载…"), close=new Button("关闭");
     private final VBox fields=new VBox(8);
     private final AgentProfileControls profileControls=new AgentProfileControls();

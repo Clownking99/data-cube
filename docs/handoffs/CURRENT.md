@@ -2,6 +2,16 @@
 
 更新日期为 2026-12-13（Asia/Shanghai）。此页是后续会话的首个入口，历史交接中的“当前/最新”均按各自日期理解。
 
+## 2026-12-13 A4 Gemini 桌面文本对话
+
+在“工具 → Agent 对话…”中保存 Gemini 配置，点击“新对话”后即可手动发送。每次只提交当前输入，历史记录留在本地。桌面不启用流式、数据库范围、工具或结果预览。显式重载导致会话密钥失效时，新建和发送均停用。补充密钥后须重新建立会话，旧草稿不会自动带入。[对话说明](../agent/conversation.md) · [配置说明](../agent/model-configuration.md)
+
+Windows 打包镜像从主窗口完成了 5 次手动发送，依次验证完整回复、截断片段、接收中取消、取消后恢复和替换密钥后重新发送。独立回环服务逐次核对了请求路径、唯一的 `x-goog-api-key`、单条用户输入和页面展示的原始字节。主窗口正常完成关闭。JavaFX 测试还覆盖了在途重载、切换协议、关闭标签和重复提交，数据库范围与预览范围均在获取 JDBC 连接前被拒绝。[页面测试](../../test/com/datacube/fx/AgentConversationPaneTest.java) · [范围测试](../../test/com/datacube/fx/AgentModelScopeTest.java)
+
+定向 606 项通过，隔离 clean 全量通过 6440 项，跳过 3 项真实服务测试，buildSrc 强制重跑 8 项通过。1045 项工程输入哈希前后一致。仅使用合成回环服务和 mock JDBC，不代表真实模型服务兼容性。[验收日志、请求校验和镜像探针](../agent/evidence/a4-gemini-desktop-chat-2026-12-13.zip) · [上轮主线 680f3fbd 的 Verify](https://github.com/Clownking99/data-cube/actions/runs/49018279263)
+
+下一项验证 Gemini 桌面故障恢复。在合成服务中覆盖 HTTP 503、格式错误、拦截响应和空候选，确认页面不展示错误正文或密钥，不自动重试，收尾后仅发送新的手动输入。
+
 ## 2026-12-13 A4 Gemini 桌面配置
 
 “工具 → Agent 模型配置…”现在可以新建、编辑、保存和重载 Gemini 配置。地址只接受 `http://127.0.0.1[:端口]/`，模型名只填单段名称。切换到其他协议或更改 Gemini 地址、模型时，窗口清空尚未保存的密钥。只有当前配置与原绑定一致且密钥可用时才能保留已有密钥。配置窗口和对话页均提示桌面暂未开放发送。[配置说明](../agent/model-configuration.md) · [窗口回归](../../test/com/datacube/fx/AgentModelConfigurationWindowTest.java)

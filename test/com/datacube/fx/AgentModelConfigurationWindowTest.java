@@ -47,7 +47,7 @@ class AgentModelConfigurationWindowTest {
                 assertFalse(h.node("agent-base-url",TextField.class).isDisabled());
                 assertFalse(h.node("agent-max-output-tokens",TextField.class).isVisible());
                 var notice=h.node("agent-gemini-notice",Label.class);
-                assertTrue(notice.isVisible());assertTrue(notice.getText().contains("桌面暂未开放发送"));
+                assertTrue(notice.isVisible());assertTrue(notice.getText().contains("点击“新对话”"));
                 assertTrue(h.node("agent-key-action",Label.class).getText().contains("http://127.0.0.1[:端口]/"));
                 for(var tool:SyntheticTool.values())assertTrue(h.node("agent-profile-tool-"+tool.name(),CheckBox.class).isDisabled());
                 assertTrue(h.node("agent-profile-send-metadata",CheckBox.class).isDisabled());

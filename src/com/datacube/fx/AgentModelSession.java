@@ -302,7 +302,8 @@ final class AgentModelSession {
             var snapshot=service().snapshot();if(snapshot.revision()!=expectedRevision)throw new RuntimeFailure(RuntimeFailure.Code.CONFIG_CHANGED);
             checkAdmission(epoch);
             var protocol=snapshot.settings().model().protocol();
-            if(protocol==AgentSettings.Protocol.GEMINI_TEXT)throw new RuntimeFailure(RuntimeFailure.Code.AUTHORIZATION);
+            if(protocol==AgentSettings.Protocol.GEMINI_TEXT&&!service().view().keyAvailable())
+                throw new RuntimeFailure(RuntimeFailure.Code.AUTHENTICATION);
             if(isTextOnly(protocol))return openTextSession(snapshot,epoch);
             var activeScope=scope;
             if(activeScope!=null) {

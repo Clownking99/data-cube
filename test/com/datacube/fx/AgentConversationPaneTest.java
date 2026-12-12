@@ -48,7 +48,9 @@ class AgentConversationPaneTest {
     record Reply(String body,boolean stream,int status,Runnable gate){Reply(String body,boolean stream){this(body,stream,200,()->{});}}
     @FunctionalInterface interface Answer {Reply answer(byte[] body,int number)throws Exception;}
     static final class Model implements AutoCloseable {
-        record Wire(String method,String path,String authorization,String version) {}
+        record Wire(String method,String path,String authorization,String version,List<String> googleKeys,boolean hasXApiKey) {
+            Wire(String method,String path,String authorization,String version){this(method,path,authorization,version,List.of(),false);}
+        }
         final HttpServer server;final ExecutorService executor=Executors.newVirtualThreadPerTaskExecutor();
         final List<byte[]> requests=new CopyOnWriteArrayList<>();final List<Wire> wire=new CopyOnWriteArrayList<>();final List<Throwable> failures=new CopyOnWriteArrayList<>();
         Model(Answer answer)throws Exception{
@@ -56,7 +58,8 @@ class AgentConversationPaneTest {
             server.createContext("/",e -> {try(e){byte[] request=e.getRequestBody().readNBytes(1048577);assertTrue(request.length<=1048576);
                 var headers=e.getRequestHeaders();
                 wire.add(new Wire(e.getRequestMethod(),e.getRequestURI().getRawPath(),
-                        headers.getFirst("Authorization"),headers.getFirst("anthropic-version")));
+                        headers.getFirst("Authorization"),headers.getFirst("anthropic-version"),
+                        List.copyOf(headers.getOrDefault("x-goog-api-key",List.of())),headers.containsKey("x-api-key")));
                 requests.add(request);
                 Reply reply=answer.answer(request,requests.size());byte[] raw=bytes(reply.body());e.getResponseHeaders().set("Content-Type",reply.stream()?"text/event-stream":"application/json");e.sendResponseHeaders(reply.status(),raw.length);reply.gate().run();e.getResponseBody().write(raw);
             }catch(Throwable failure){if(!(failure instanceof java.io.IOException))failures.add(failure);}});server.start();
@@ -68,11 +71,14 @@ class AgentConversationPaneTest {
     AgentSettings nativeSettings(URI base){return new AgentSettings(new ModelConnection("scene-model","Scene model",Protocol.OLLAMA_TEXT,base,"synthetic-scene",Authentication.NONE,10000),new AgentProfile("scene-profile",Set.of(),false,false,BUDGET),KeyMode.NONE);}
     AgentSettings textSettings(URI base,Protocol protocol){
         if(protocol==Protocol.OLLAMA_TEXT)return nativeSettings(base);
+        if(protocol==Protocol.GEMINI_TEXT)return new AgentSettings(new ModelConnection("scene-model","Scene model",protocol,
+                base.resolve("/"),"synthetic-scene",Authentication.GEMINI_API_KEY,10000),
+                new AgentProfile("scene-profile",Set.of(),false,false,BUDGET),KeyMode.SESSION);
         return new AgentSettings(new ModelConnection("scene-model","Scene model",protocol,base.resolve("/"),
                 "synthetic-scene",Authentication.BEARER,10000,47),new AgentProfile("scene-profile",Set.of(),false,false,BUDGET),KeyMode.SESSION);
     }
     final class Harness implements AutoCloseable {
-        final boolean expectConfigured;
+        final boolean expectConfigured, expectExplicitNew;
         final AgentModelSession session;final AtomicInteger loads=new AtomicInteger(),configure=new AtomicInteger();
         final AgentModelConfigurations configs;
         final ContentTabPane tabs;final AgentConversationTabs agent;final Scene scene;final CountDownLatch release=new CountDownLatch(1);
@@ -85,6 +91,7 @@ class AgentConversationPaneTest {
         }
         Harness(AgentSettings seed,HostTools tools,ExecutorService worker,ProxySelector proxy,boolean openConfigWindow)throws Exception{
             expectConfigured=seed!=null;
+            expectExplicitNew=expectConfigured&&seed.model().protocol()==Protocol.GEMINI_TEXT;
             Supplier<AgentConfigurationService> factory=() -> {assertFalse(Platform.isFxApplicationThread());loads.incrementAndGet();service=new AgentConfigurationService(directory.resolve(UUID.randomUUID()+".properties"),PROTECTOR);if(seed!=null)try(var change=seed.keyMode()==KeyMode.NONE?SecretChange.keep():SecretChange.replace(KEY.toCharArray())){service.save(service.view().revision(),seed,change);}return service;};
             if(proxy!=null)session=new AgentModelSession(factory,tools,request->{throw new AssertionError("Native text must not open gateway");},null,null,proxy);
             else session=worker==null?new AgentModelSession(factory,tools):new AgentModelSession(factory,tools,worker);
@@ -96,7 +103,17 @@ class AgentConversationPaneTest {
             open();
         }
         Harness(AgentSettings seed)throws Exception{this(seed,new HostTools(Map.of(),Set.of()),null);}
-        void open()throws Exception{fx(() -> {tab=agent.open();pane=agent.pane();scene.getRoot().applyCss();scene.getRoot().layout();});eventually(() -> loads.get()==1&&session.configurationView().isPresent()&&(expectConfigured?seedReady()&&session.conversationView().isPresent()&&!button("agent-chat-new").isDisabled():label("agent-chat-model").getText().contains("尚未配置")));}
+        void open()throws Exception{
+            fx(() -> {tab=agent.open();pane=agent.pane();scene.getRoot().applyCss();scene.getRoot().layout();});
+            if(expectExplicitNew){
+                eventually(()->seedReady()&&label("agent-chat-status").getText().contains("请点击新对话开始"));
+                assertTrue(session.conversationView().isEmpty());
+                fx(()->button("agent-chat-new").fire());
+            }
+            eventually(() -> loads.get()==1&&session.configurationView().isPresent()&&(expectConfigured?
+                    seedReady()&&session.conversationView().isPresent()&&!button("agent-chat-new").isDisabled():
+                    label("agent-chat-model").getText().contains("尚未配置")));
+        }
         boolean seedReady(){return service!=null&&session.configurationView().map(v -> v.settings().isPresent()).orElse(false);}
         void fx(Runnable action)throws Exception{FxUiTestSupport.call(() -> {action.run();return null;});}
         <T> T node(String id,Class<T> type){scene.getRoot().applyCss();scene.getRoot().layout();return type.cast(scene.lookup("#"+id));}
@@ -123,7 +140,27 @@ class AgentConversationPaneTest {
                 """.formatted(first,second,stop);
     }
     static String textAnswer(Protocol protocol,String text){
-        return protocol==Protocol.OLLAMA_TEXT?nativeAnswer(text):claudeAnswer(text,"","end_turn");
+        return textAnswer(protocol,text,"",false);
+    }
+    static String textAnswer(Protocol protocol,String first,String second,boolean truncated){
+        if(protocol==Protocol.GEMINI_TEXT)return """
+                {"candidates":[{"content":{"role":"model","parts":[{"text":"%s"},{"text":"%s"}]},"finishReason":"%s"}]}
+                """.formatted(first,second,truncated?"MAX_TOKENS":"STOP");
+        return protocol==Protocol.OLLAMA_TEXT?nativeAnswer(first):claudeAnswer(first,second,truncated?"max_tokens":"end_turn");
+    }
+    static Model.Wire geminiWire(String model,String key){
+        return new Model.Wire("POST","/v1beta/models/"+model+":generateContent",null,null,List.of(key),false);
+    }
+    static void assertTextPrompt(Protocol protocol,byte[] request,String prompt){
+        if(protocol==Protocol.GEMINI_TEXT){
+            assertEquals(JSON.readTree("""
+                    {"contents":[{"role":"user","parts":[{"text":"%s"}]}]}
+                    """.formatted(prompt)),JSON.readTree(request));
+        }else{
+            var messages=JSON.readTree(request).get("messages");
+            assertEquals(1,messages.size());
+            assertEquals(prompt,messages.get(0).get("content").asString());
+        }
     }
     static Reply tool(Protocol protocol,byte[] request,boolean stream){var tree=JSON.readTree(request);var schema=tree.get("tools").get(0);if(protocol==Protocol.CHAT_COMPLETIONS)schema=schema.get("function");var properties=schema.get("parameters").get("properties");return new Reply(SceneReplies.answer(protocol,stream,true,properties.get("scope").get("const").asString(),properties.get("revision").get("const").asString(),"before-tool",false),stream);}
     static ToolOutput output(HostTools.Invocation invocation,FactStatus status){return new ToolOutput(new Source(invocation.binding().scope(),invocation.binding().revision(),Instant.parse("2026-10-11T00:00:00Z"),Sensitivity.METADATA,Completeness.COMPLETE),status,StrictJson.parse(bytes("{\"hostFact\":true}"),256),List.of());}
@@ -207,27 +244,30 @@ class AgentConversationPaneTest {
         }
     }
 
-    @Test void savedClaudeConfigurationSendsCompleteTruncatedAndIndependentRepliesFromDesktop()throws Exception {
+    @ParameterizedTest @EnumSource(value=Protocol.class,names={"CLAUDE_MESSAGES_TEXT","GEMINI_TEXT"})
+    void savedConfigurationSendsCompleteTruncatedAndIndependentRepliesFromDesktop(Protocol protocol)throws Exception {
         List<String> prompts=List.of("首条消息雪", "截断测试", "重新发送😀");
         List<String> replies=List.of("合成完整答复😀", "合成截断片段", "重新发送成功");
+        boolean gemini=protocol==Protocol.GEMINI_TEXT;
+        String modelName=gemini?"synthetic.gemini":"synthetic:claude";
         var proxyReads=new AtomicInteger();
         var proxy=new AppProxySelector(()->{proxyReads.incrementAndGet();return null;});
         try(var model=new Model((request,n)->new Reply(switch(n){
-            case 1 -> claudeAnswer("合成","完整答复😀","end_turn");
-            case 2 -> claudeAnswer("合成","截断片段","max_tokens");
-            case 3 -> claudeAnswer("重新发送","成功","end_turn");
-            default -> throw new AssertionError("Unexpected Claude request");
+            case 1 -> textAnswer(protocol,"合成","完整答复😀",false);
+            case 2 -> textAnswer(protocol,"合成","截断片段",true);
+            case 3 -> textAnswer(protocol,"重新发送","成功",false);
+            default -> throw new AssertionError("Unexpected text request");
         },false));
             var h=new Harness(null,new HostTools(Map.of(),Set.of()),null,proxy,true)){
             h.fx(()->h.button("agent-chat-config").fire());
             h.eventually(()->h.configs.window()!=null&&!h.config("agent-save",Button.class).isDisabled());
             var saved=FxUiTestSupport.call(()->{
                 @SuppressWarnings("unchecked") var protocols=(ComboBox<Protocol>)h.config("agent-protocol",ComboBox.class);
-                protocols.setValue(Protocol.CLAUDE_MESSAGES_TEXT);
-                h.config("agent-display-name",TextField.class).setText("本机 Claude");
+                protocols.setValue(protocol);
+                h.config("agent-display-name",TextField.class).setText("本机 "+protocol.displayName());
                 h.config("agent-base-url",TextField.class).setText(model.uri().resolve("/").toString());
-                h.config("agent-model-name",TextField.class).setText("synthetic:claude");
-                h.config("agent-max-output-tokens",TextField.class).setText("47");
+                h.config("agent-model-name",TextField.class).setText(modelName);
+                if(!gemini)h.config("agent-max-output-tokens",TextField.class).setText("47");
                 h.config("agent-key",PasswordField.class).setText(KEY);
                 h.config("agent-save",Button.class).fire();
                 return h.configs.window().operation();
@@ -237,14 +277,15 @@ class AgentConversationPaneTest {
             h.eventually(()->!h.config("agent-save",Button.class).isDisabled());
             h.fx(()->h.config("agent-close",Button.class).fire());
             h.eventually(()->!h.button("agent-chat-new").isDisabled());
+            assertTrue(h.session.conversationView().isEmpty());
             h.fx(()->h.button("agent-chat-new").fire());
             h.eventually(()->h.label("agent-chat-status").getText().contains("就绪")
                     &&!h.draft().isDisabled()&&!h.button("agent-chat-new").isDisabled());
             var initial=h.session.conversationView().orElseThrow();
-            assertEquals(Protocol.CLAUDE_MESSAGES_TEXT,initial.protocol());
+            assertEquals(protocol,initial.protocol());
             assertEquals(saved.view().revision(),initial.configurationRevision());
             h.fx(()->{
-                assertEquals("synthetic:claude · Claude Messages",h.label("agent-chat-model").getText());
+                assertEquals(modelName+" · "+protocol.displayName(),h.label("agent-chat-model").getText());
                 assertFalse(h.node("agent-chat-stream",CheckBox.class).isVisible());
                 assertTrue(h.node("agent-chat-stream",CheckBox.class).isDisabled());
                 assertFalse(h.button("agent-chat-scope-open").isVisible());
@@ -275,7 +316,8 @@ class AgentConversationPaneTest {
                 assertTrue(attempt.run().clientTerminated());
                 assertTrue(attempt.run().executorTerminated());
                 assertEquals(i==1?Optional.of(RuntimeFailure.Code.INCOMPLETE):Optional.empty(),attempt.run().failure());
-                assertEquals(JSON.readTree("""
+                if(gemini)assertTextPrompt(protocol,model.requests.get(i),prompts.get(i));
+                else assertEquals(JSON.readTree("""
                         {"model":"synthetic:claude","max_tokens":47,"stream":false,"messages":[{"role":"user","content":"%s"}]}
                         """.formatted(prompts.get(i))),JSON.readTree(model.requests.get(i)));
                 assertArrayEquals(model.requests.get(i),attempt.requests().getFirst().body());
@@ -284,21 +326,25 @@ class AgentConversationPaneTest {
                     assertTrue(h.visible().contains("截断/未完成"));
                 });
             }
-            assertEquals(Collections.nCopies(3,new Model.Wire("POST","/v1/messages","Bearer "+KEY,"2026-10-21")),model.wire);
+            var expectedWire=gemini?geminiWire(modelName,KEY):new Model.Wire("POST","/v1/messages","Bearer "+KEY,"2026-10-21");
+            assertEquals(Collections.nCopies(3,expectedWire),model.wire);
             assertEquals(0,proxyReads.get());
             h.fx(()->{
                 assertTrue(h.label("agent-chat-status").getText().contains("完整回答"));
                 assertTrue(h.visible().contains("本次请求仅发送当前输入"));
                 h.node("agent-request-details",TitledPane.class).setExpanded(true);
-                h.node("agent-request-select",ComboBox.class).getSelectionModel().selectLast();
-                assertArrayEquals(model.requests.getLast(),bytes(h.node("agent-request-body",TextArea.class).getText()));
-                assertTrue(h.node("agent-request-source",TextArea.class).getText().contains("CLAUDE_MESSAGES_TEXT"));
-                assertFalse(h.visible().contains(KEY));
+                var selection=h.node("agent-request-select",ComboBox.class).getSelectionModel();
+                for(int i=0;i<prompts.size();i++){
+                    selection.select(i);
+                    assertArrayEquals(model.requests.get(i),bytes(h.node("agent-request-body",TextArea.class).getText()));
+                    assertTrue(h.node("agent-request-source",TextArea.class).getText().contains(protocol.name()));
+                    assertFalse(h.visible().contains(KEY));
+                }
             });
         }
     }
 
-    @ParameterizedTest @EnumSource(value=Protocol.class,names={"OLLAMA_TEXT","CLAUDE_MESSAGES_TEXT"})
+    @ParameterizedTest @EnumSource(value=Protocol.class,names={"OLLAMA_TEXT","CLAUDE_MESSAGES_TEXT","GEMINI_TEXT"})
     void nativeTextCancelsOpenReplyThenAllowsIndependentSendAfterSettlement(Protocol protocol)throws Exception {
         var responding=new CountDownLatch(1);var release=new CountDownLatch(1);
         try(var model=new Model((r,n)->new Reply(textAnswer(protocol,n==1?"cancelled reply":"independent reply"),false,200,
@@ -317,8 +363,8 @@ class AgentConversationPaneTest {
                 release.countDown();
                 h.send("after cancellation");h.settled(2);
                 assertEquals(2,model.requests.size());
-                var messages=JSON.readTree(model.requests.getLast()).get("messages");
-                assertEquals(1,messages.size());assertEquals("after cancellation",messages.get(0).get("content").asString());
+                assertTextPrompt(protocol,model.requests.getLast(),"after cancellation");
+                if(protocol==Protocol.GEMINI_TEXT)assertEquals(Collections.nCopies(2,geminiWire("synthetic-scene",KEY)),model.wire);
             }finally{release.countDown();}
         }
     }
@@ -419,7 +465,7 @@ class AgentConversationPaneTest {
         }
     }
 
-    @ParameterizedTest @EnumSource(value=Protocol.class,names={"OLLAMA_TEXT","CLAUDE_MESSAGES_TEXT"})
+    @ParameterizedTest @EnumSource(value=Protocol.class,names={"OLLAMA_TEXT","CLAUDE_MESSAGES_TEXT","GEMINI_TEXT"})
     void nativeTextManagedTabCloseRetiresBusyOwnerAndReopensEmpty(Protocol protocol)throws Exception {
         var responding=new CountDownLatch(1);var release=new CountDownLatch(1);
         try(var model=new Model((r,n)->new Reply(textAnswer(protocol,"unpublished old reply"),false,200,
@@ -440,23 +486,22 @@ class AgentConversationPaneTest {
         }
     }
 
-    @Test void savedGeminiDisablesDesktopAndRetiresPriorConversationUntilExplicitLegacyReopen()throws Exception {
+    @Test void switchingToGeminiAndBackRequiresNewConversationAndNeverSendsThePriorDraft()throws Exception {
         try(var legacy=new Model((r,n)->new Reply(nativeAnswer("legacy reply"),false));
-            var gemini=new Model((r,n)->{throw new AssertionError("Configured Gemini must not send");});
+            var gemini=new Model((r,n)->new Reply(textAnswer(Protocol.GEMINI_TEXT,"Gemini reply"),false));
             var h=new Harness(nativeSettings(legacy.uri()))){
             h.send("initial input");
             h.settled(1);
             h.fx(()->h.draft().setText("unsent legacy draft"));
             var prior=h.session.conversationView().orElseThrow();
-            var geminiSettings=new AgentSettings(new ModelConnection("scene-model","Read-only Gemini",Protocol.GEMINI_TEXT,
-                    gemini.uri().resolve("/"),"fixture-gemini",Authentication.GEMINI_API_KEY,10000),
-                    new AgentProfile("scene-profile",Set.of(),false,false,BUDGET),KeyMode.SESSION);
-            assertTrue(h.session.save(prior.configurationRevision(),geminiSettings,SecretChange.replace(KEY.toCharArray()))
-                    .get(5,TimeUnit.SECONDS).succeeded());
-            h.eventually(()->h.label("agent-chat-status").getText().contains("Gemini 可保存配置，桌面暂未开放发送"));
+            var configured=h.session.save(prior.configurationRevision(),textSettings(gemini.uri(),Protocol.GEMINI_TEXT),
+                    SecretChange.replace(KEY.toCharArray())).get(5,TimeUnit.SECONDS);
+            assertTrue(configured.succeeded());
+            h.eventually(()->h.label("agent-chat-model").getText().endsWith(" · Gemini")
+                    &&h.label("agent-chat-status").getText().contains("设置已变化"));
             h.fx(()->{
                 assertTrue(h.button("agent-chat-send").isDisabled());
-                assertTrue(h.button("agent-chat-new").isDisabled());
+                assertFalse(h.button("agent-chat-new").isDisabled());
                 assertFalse(h.button("agent-chat-scope-open").isVisible());
                 assertFalse(h.node("agent-chat-stream",CheckBox.class).isVisible());
                 h.button("agent-chat-send").fire();
@@ -466,6 +511,16 @@ class AgentConversationPaneTest {
                     prior.draftVersion(),false).get(5,TimeUnit.SECONDS).error());
             assertEquals(1,legacy.requests.size());
             assertTrue(gemini.requests.isEmpty());
+            h.fx(()->h.button("agent-chat-new").fire());
+            h.eventually(()->h.session.conversationView().filter(v->v.current()&&v.protocol()==Protocol.GEMINI_TEXT
+                    &&v.configurationRevision()==configured.view().revision()).isPresent()&&!h.button("agent-chat-new").isDisabled());
+            h.fx(()->assertEquals("",h.draft().getText()));
+            assertTrue(gemini.requests.isEmpty());
+            h.send("explicit Gemini input");
+            h.settled(1);
+            assertTextPrompt(Protocol.GEMINI_TEXT,gemini.requests.getFirst(),"explicit Gemini input");
+            assertEquals(List.of(geminiWire("synthetic-scene",KEY)),gemini.wire);
+            h.fx(()->h.draft().setText("unsent Gemini draft"));
 
             var restored=h.session.save(h.service.view().revision(),nativeSettings(legacy.uri()),SecretChange.clear())
                     .get(5,TimeUnit.SECONDS);
@@ -485,16 +540,19 @@ class AgentConversationPaneTest {
             var messages=JSON.readTree(legacy.requests.getLast()).get("messages");
             assertEquals(1,messages.size());
             assertEquals("explicit restored input",messages.get(0).get("content").asString());
-            assertTrue(gemini.requests.isEmpty());
+            assertEquals(1,gemini.requests.size());
         }
     }
 
-    @ParameterizedTest @EnumSource(value=Protocol.class,names={"OLLAMA_TEXT","CLAUDE_MESSAGES_TEXT"})
+    @ParameterizedTest @EnumSource(value=Protocol.class,names={"OLLAMA_TEXT","CLAUDE_MESSAGES_TEXT","GEMINI_TEXT"})
     void nativeTextRejectsDuplicateAndStaleRevisionWithoutRetargetingOldInput(Protocol protocol)throws Exception {
         var responding=new CountDownLatch(1);var release=new CountDownLatch(1);
+        boolean gemini=protocol==Protocol.GEMINI_TEXT;
+        var replacementProtocol=gemini?protocol:Protocol.OLLAMA_TEXT;
+        String replacementKey="SYNTHETIC-NEW-GEMINI-SESSION-KEY";
         try(var first=new Model((r,n)->new Reply(textAnswer(protocol,"old reply"),false,200,
                 ()->{responding.countDown();uninterruptible(release);}));
-            var replacement=new Model((r,n)->new Reply(nativeAnswer("new reply"),false));
+            var replacement=new Model((r,n)->new Reply(textAnswer(replacementProtocol,"new reply"),false));
             var h=new Harness(textSettings(first.uri(),protocol))){
             try{
                 var page=h.session.conversationView().orElseThrow();
@@ -506,7 +564,8 @@ class AgentConversationPaneTest {
                 assertFalse(duplicate.get(5,TimeUnit.SECONDS).succeeded());
                 gate(responding);
                 h.fx(()->h.draft().setText("unsent old draft"));
-                var saved=h.session.save(draft.configurationRevision(),nativeSettings(replacement.uri()),SecretChange.clear()).get(5,TimeUnit.SECONDS);
+                var saved=h.session.save(draft.configurationRevision(),textSettings(replacement.uri(),replacementProtocol),
+                        gemini?SecretChange.replace(replacementKey.toCharArray()):SecretChange.clear()).get(5,TimeUnit.SECONDS);
                 assertTrue(saved.succeeded());
                 h.settled(1);
                 var retired=h.session.conversationView().orElseThrow();
@@ -530,10 +589,80 @@ class AgentConversationPaneTest {
                 assertTrue(replacement.requests.isEmpty());
                 h.send("explicit new text");h.settled(1);
                 assertEquals(1,replacement.requests.size());
-                assertEquals(List.of(new Model.Wire("POST","/synthetic/api/chat",null,null)),replacement.wire);
-                var messages=JSON.readTree(replacement.requests.getFirst()).get("messages");
-                assertEquals(1,messages.size());assertEquals("explicit new text",messages.get(0).get("content").asString());
+                if(gemini)assertEquals(List.of(geminiWire("synthetic-scene",KEY)),first.wire);
+                assertEquals(List.of(gemini?geminiWire("synthetic-scene",replacementKey)
+                        :new Model.Wire("POST","/synthetic/api/chat",null,null)),replacement.wire);
+                assertTextPrompt(replacementProtocol,replacement.requests.getFirst(),"explicit new text");
             }finally{release.countDown();}
+        }
+    }
+
+    @Test void reloadingGeminiSessionKeyWhileReceivingPreventsSendingUntilKeyReplacementAndNewConversation()throws Exception {
+        var responding=new CountDownLatch(1);
+        var release=new CountDownLatch(1);
+        String replacement="SYNTHETIC-GEMINI-RELOADED-KEY";
+        try(var model=new Model((r,n)->new Reply(textAnswer(Protocol.GEMINI_TEXT,n==1?"discarded reply":"replacement reply"),false,200,
+                n==1?()->{responding.countDown();uninterruptible(release);}:()->{}));
+            var h=new Harness(textSettings(model.uri(),Protocol.GEMINI_TEXT),new HostTools(Map.of(),Set.of()),null,null,true)){
+            try {
+                h.send("first admitted input");
+                gate(responding);
+                var prior=h.session.conversationView().orElseThrow();
+                h.eventually(()->!h.button("agent-chat-config").isDisabled());
+                h.fx(()->{
+                    h.draft().setText("unsent old draft");
+                    h.button("agent-chat-config").fire();
+                });
+                h.eventually(()->h.configs.window()!=null&&!h.config("agent-reload",Button.class).isDisabled());
+                h.fx(()->{
+                    h.configs.window().confirmReloadWith(()->true);
+                    h.config("agent-reload",Button.class).fire();
+                });
+                h.eventually(()->!h.config("agent-reload",Button.class).isDisabled()
+                        &&h.label("agent-chat-status").getText().contains("Gemini API 密钥不可用"));
+                h.eventually(()->h.session.conversationView().filter(v->!v.current()&&v.attempts().size()==1
+                        &&v.attempts().getFirst().run().settlement()==Settlement.COMPLETE).isPresent());
+                var retired=h.session.conversationView().orElseThrow().attempts().getFirst().run();
+                assertEquals(Optional.of(RuntimeFailure.Code.CONFIG_CHANGED),retired.failure());
+                assertTrue(retired.clientTerminated());assertTrue(retired.executorTerminated());
+                assertEquals(RuntimeFailure.Code.AUTHENTICATION,h.session.openConversation(h.service.view().revision())
+                        .get(5,TimeUnit.SECONDS).error());
+                assertEquals(RuntimeFailure.Code.CONFIG_CHANGED,h.session.sendConversation(prior.conversationId(),
+                        prior.configurationRevision(),prior.draftVersion(),false).get(5,TimeUnit.SECONDS).error());
+                h.fx(()->{
+                    assertEquals("unsent old draft",h.draft().getText());
+                    assertTrue(h.button("agent-chat-new").isDisabled());
+                    assertTrue(h.button("agent-chat-send").isDisabled());
+                    h.button("agent-chat-new").fire();
+                    h.button("agent-chat-send").fire();
+                });
+                assertEquals(List.of(geminiWire("synthetic-scene",KEY)),model.wire);
+                release.countDown();
+
+                h.fx(()->{
+                    assertEquals("",h.config("agent-key",PasswordField.class).getText());
+                    h.config("agent-key",PasswordField.class).setText(replacement);
+                    h.config("agent-save",Button.class).fire();
+                });
+                h.eventually(()->!h.config("agent-save",Button.class).isDisabled()
+                        &&h.config("agent-state",Label.class).getText().contains("已保存"));
+                h.fx(()->h.config("agent-close",Button.class).fire());
+                h.eventually(()->!h.button("agent-chat-new").isDisabled());
+                h.fx(()->{
+                    assertTrue(h.button("agent-chat-send").isDisabled());
+                    h.button("agent-chat-new").fire();
+                });
+                h.eventually(()->h.session.conversationView().filter(v->v.current()&&!v.conversationId().equals(prior.conversationId())
+                        &&v.attempts().isEmpty()).isPresent()&&!h.button("agent-chat-new").isDisabled());
+                h.fx(()->assertEquals("",h.draft().getText()));
+                assertEquals(1,model.requests.size());
+                h.send("explicit input after replacement");
+                h.settled(1);
+                h.eventually(()->h.visible().contains("replacement reply"));
+                assertEquals(List.of(geminiWire("synthetic-scene",KEY),geminiWire("synthetic-scene",replacement)),model.wire);
+                assertTextPrompt(Protocol.GEMINI_TEXT,model.requests.getLast(),"explicit input after replacement");
+                h.fx(()->assertFalse(h.visible().contains(KEY)||h.visible().contains(replacement)));
+            } finally { release.countDown(); }
         }
     }
 
