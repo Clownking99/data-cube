@@ -453,7 +453,7 @@ class AgentConversationPaneTest {
                     new AgentProfile("scene-profile",Set.of(),false,false,BUDGET),KeyMode.SESSION);
             assertTrue(h.session.save(prior.configurationRevision(),geminiSettings,SecretChange.replace(KEY.toCharArray()))
                     .get(5,TimeUnit.SECONDS).succeeded());
-            h.eventually(()->h.label("agent-chat-status").getText().contains("Gemini 配置仅供查看"));
+            h.eventually(()->h.label("agent-chat-status").getText().contains("Gemini 可保存配置，桌面暂未开放发送"));
             h.fx(()->{
                 assertTrue(h.button("agent-chat-send").isDisabled());
                 assertTrue(h.button("agent-chat-new").isDisabled());

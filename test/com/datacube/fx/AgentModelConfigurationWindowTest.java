@@ -11,6 +11,7 @@ import java.net.URI;
 import java.nio.file.Files;
 import java.nio.file.Path;
 import java.util.Arrays;
+import java.util.List;
 import java.util.Set;
 import java.util.concurrent.*;
 import java.util.concurrent.atomic.AtomicInteger;
@@ -26,50 +27,280 @@ class AgentModelConfigurationWindowTest {
     private static final String KEY="SYNTHETIC-UI-ONLY-5198";
     @TempDir Path directory;
 
-    @Test void savedGeminiIsReadOnlyAndExcludedFromEditingChoices() throws Exception {
+    @Test void createsGeminiFromEmptyConfigurationReopensAndReplacesSessionKeyWithoutSending() throws Exception {
         var protector=new Protector();
-        var desired=new AgentSettings(new ModelConnection("gemini","Synthetic Gemini",Protocol.GEMINI_TEXT,
-                URI.create("http://127.0.0.1:14444/"),"fixture.gemini",Authentication.GEMINI_API_KEY,3000),
-                new AgentProfile("fixture",Set.of(),false,false,new Budget(10,512,4096,8192,16384,4,2,10000,2048)),
-                KeyMode.PERSISTENT);
-        try(var h=new Harness(protector,false)) {
-            try(var service=new AgentConfigurationService(h.file,protector);var change=SecretChange.replace(KEY.toCharArray())) {
-                service.save(service.view().revision(),desired,change);
+        String replacement="SYNTHETIC-GEMINI-SESSION-REPLACEMENT";
+        try(var model=new AgentConversationPaneTest.Model((body,n)->new AgentConversationPaneTest.Reply("{}",false));
+            var h=new Harness(protector,false)) {
+            h.open();assertFalse(Files.exists(h.file));
+            h.fx(()->{
+                var protocols=h.node("agent-protocol",ComboBox.class);
+                assertTrue(protocols.getItems().contains(Protocol.GEMINI_TEXT));
+                assertEquals(List.of(Authentication.NONE,Authentication.BEARER),h.node("agent-auth",ComboBox.class).getItems());
+                h.select("agent-protocol",Protocol.GEMINI_TEXT);
+                var auth=h.node("agent-auth",ComboBox.class);
+                assertEquals(Authentication.GEMINI_API_KEY,auth.getValue());
+                assertEquals(List.of(Authentication.GEMINI_API_KEY),auth.getItems());assertTrue(auth.isDisabled());
+                assertEquals(List.of(KeyMode.SESSION),h.node("agent-key-mode",ComboBox.class).getItems());
+                assertEquals(List.of(AgentModelConfigurationWindow.Intent.REPLACE),h.node("agent-key-intent",ComboBox.class).getItems());
+                assertEquals("http://127.0.0.1/",h.node("agent-base-url",TextField.class).getText());
+                assertFalse(h.node("agent-base-url",TextField.class).isDisabled());
+                assertFalse(h.node("agent-max-output-tokens",TextField.class).isVisible());
+                var notice=h.node("agent-gemini-notice",Label.class);
+                assertTrue(notice.isVisible());assertTrue(notice.getText().contains("桌面暂未开放发送"));
+                assertTrue(h.node("agent-key-action",Label.class).getText().contains("http://127.0.0.1[:端口]/"));
+                for(var tool:SyntheticTool.values())assertTrue(h.node("agent-profile-tool-"+tool.name(),CheckBox.class).isDisabled());
+                assertTrue(h.node("agent-profile-send-metadata",CheckBox.class).isDisabled());
+                assertTrue(h.node("agent-profile-send-preview",CheckBox.class).isDisabled());
+                geminiFields(h,model.uri().resolve("/").toString(),"fixture.gemini_2-flash");
+                h.node("agent-key",PasswordField.class).setText(KEY);
+            });
+            h.save();
+            var saved=h.service.get().snapshot().settings();
+            assertEquals(Protocol.GEMINI_TEXT,saved.model().protocol());assertEquals(Authentication.GEMINI_API_KEY,saved.model().authentication());
+            assertEquals(KeyMode.SESSION,saved.keyMode());assertNull(saved.model().maxOutputTokens());
+            assertEquals(12288,saved.profile().budget().maxEstimatedTokens());assertGeminiProfile(saved.profile());
+            assertStoredKey(h,KEY);
+            h.fx(()->{
+                h.select("agent-key-intent",AgentModelConfigurationWindow.Intent.REPLACE);
+                h.node("agent-key",PasswordField.class).setText(replacement);
+                h.node("agent-close",Button.class).fire();
+            });
+            h.window.disposal().get(5,TimeUnit.SECONDS);
+            assertTrue(h.window.isDisposed());
+            h.fx(()->assertEquals("",h.node("agent-key",PasswordField.class).getText()));
+            assertStoredKey(h,KEY);
+            h.open();
+            h.fx(()->{
+                assertEquals(saved.model().modelName(),h.node("agent-model-name",TextField.class).getText());
+                assertEquals("",h.node("agent-key",PasswordField.class).getText());
+                assertEquals(AgentModelConfigurationWindow.Intent.KEEP,h.node("agent-key-intent",ComboBox.class).getValue());
+                h.node("agent-display-name",TextField.class).setText("Edited Gemini");
+            });
+            h.save();assertStoredKey(h,KEY);
+            reload(h);
+            assertEquals(AgentConfigurationService.KeyStatus.INPUT_REQUIRED,h.service.get().view().keyStatus());
+            h.fx(()->{
+                assertEquals(AgentModelConfigurationWindow.Intent.REPLACE,h.node("agent-key-intent",ComboBox.class).getValue());
+                assertEquals("",h.node("agent-key",PasswordField.class).getText());
+                h.node("agent-key",PasswordField.class).setText(replacement);
+            });
+            h.save();assertStoredKey(h,replacement);
+            assertEquals("Edited Gemini",h.service.get().snapshot().settings().model().displayName());
+            assertTrue(model.requests.isEmpty());assertEquals(0,protector.calls.get());
+        }
+    }
+
+    @Test void geminiRejectsInvalidBindingsAndRequiresReplacementForChangedAddressAndModel() throws Exception {
+        var protector=new Protector();
+        String replacement="SYNTHETIC-GEMINI-PERSISTENT-REPLACEMENT";
+        try(var oldModel=new AgentConversationPaneTest.Model((body,n)->new AgentConversationPaneTest.Reply("{}",false));
+            var newModel=new AgentConversationPaneTest.Model((body,n)->new AgentConversationPaneTest.Reply("{}",false));
+            var h=new Harness(protector,true)) {
+            var original=geminiSettings(oldModel.uri().resolve("/"));
+            seedConfiguration(h,original);
+            h.open();
+            byte[] before=Files.readAllBytes(h.file);long revision=h.service.get().view().revision();
+            for(String invalid:List.of("http://localhost/","http://127.0.0.1:0/","http://127.0.0.1/%2F",
+                    newModel.uri().toString(),"https://127.0.0.1/")) {
+                h.fx(()->h.node("agent-base-url",TextField.class).setText(invalid));h.save();
+                h.fx(()->assertTrue(h.node("agent-error",Label.class).getText().contains("Gemini 地址")));
+                assertEquals(revision,h.service.get().view().revision());assertArrayEquals(before,Files.readAllBytes(h.file));
             }
+            h.fx(()->h.node("agent-base-url",TextField.class).setText(original.model().baseUri().toString()));
+            for(String invalid:List.of("","../fixture","fixture%2Fother","fixture:generateContent","雪")) {
+                h.fx(()->h.node("agent-model-name",TextField.class).setText(invalid));h.save();
+                h.fx(()->assertTrue(h.node("agent-error",Label.class).getText().contains("Gemini 模型名")));
+                assertEquals(revision,h.service.get().view().revision());assertArrayEquals(before,Files.readAllBytes(h.file));
+            }
+            h.fx(()->{
+                h.node("agent-model-name",TextField.class).setText(original.model().modelName());
+                h.node("agent-base-url",TextField.class).setText(original.model().baseUri().toString().replace("http:","HTTP:"));
+                h.select("agent-key-intent",AgentModelConfigurationWindow.Intent.KEEP);
+                h.node("agent-timeout",TextField.class).setText("4000");
+            });
+            h.save();assertStoredKey(h,KEY);
+            assertEquals(4000,h.service.get().snapshot().settings().model().timeoutMs());
+            assertEquals(original.model().baseUri(),h.service.get().snapshot().settings().model().baseUri());
+            before=Files.readAllBytes(h.file);revision=h.service.get().view().revision();
+            h.fx(()->{
+                h.select("agent-key-intent",AgentModelConfigurationWindow.Intent.REPLACE);
+                h.node("agent-key",PasswordField.class).setText(KEY);
+                h.node("agent-base-url",TextField.class).setText(newModel.uri().resolve("/").toString());
+                assertEquals("",h.node("agent-key",PasswordField.class).getText());
+                h.node("agent-key",PasswordField.class).setText(KEY);
+                h.node("agent-model-name",TextField.class).setText("fixture.other-model");
+                assertEquals("",h.node("agent-key",PasswordField.class).getText());
+                assertEquals(List.of(AgentModelConfigurationWindow.Intent.REPLACE),h.node("agent-key-intent",ComboBox.class).getItems());
+                h.select("agent-key-intent",AgentModelConfigurationWindow.Intent.KEEP);
+            });
+            h.save();
+            h.fx(()->assertTrue(h.node("agent-error",Label.class).getText().contains("对应的新密钥")));
+            assertEquals(revision,h.service.get().view().revision());assertArrayEquals(before,Files.readAllBytes(h.file));assertStoredKey(h,KEY);
+            h.fx(()->{
+                h.select("agent-key-intent",AgentModelConfigurationWindow.Intent.REPLACE);
+                h.node("agent-key",PasswordField.class).setText(replacement);
+            });
+            protector.failProtect=true;
+            h.save();
+            h.fx(()->{
+                String error=h.node("agent-error",Label.class).getText();
+                assertTrue(error.contains("密钥保护失败"));assertFalse(error.contains(KEY));assertFalse(error.contains(replacement));
+            });
+            assertEquals(revision,h.service.get().view().revision());assertArrayEquals(before,Files.readAllBytes(h.file));assertStoredKey(h,KEY);
+            protector.failProtect=false;
+            h.save();reload(h);
+            assertEquals(AgentConfigurationService.KeyStatus.READY,h.service.get().view().keyStatus());assertStoredKey(h,replacement);
+            assertEquals(KeyMode.PERSISTENT,h.service.get().snapshot().settings().keyMode());
+            assertEquals("fixture.other-model",h.service.get().snapshot().settings().model().modelName());
+            assertEquals(newModel.uri().resolve("/"),h.service.get().snapshot().settings().model().baseUri());
+            assertEquals(original.profile(),h.service.get().snapshot().settings().profile());
+            h.fx(()->assertEquals("",h.node("agent-key",PasswordField.class).getText()));
+            protector.failUnprotect=true;
+            reload(h);
+            h.fx(()->{
+                assertTrue(h.node("agent-key-status",Label.class).getText().contains("持久密钥不可用"));
+                assertEquals(List.of(AgentModelConfigurationWindow.Intent.REPLACE),h.node("agent-key-intent",ComboBox.class).getItems());
+            });
+            protector.failUnprotect=false;
+            reload(h);assertStoredKey(h,replacement);
+            assertTrue(oldModel.requests.isEmpty()&&newModel.requests.isEmpty());
+        }
+    }
+
+    @Test void existingGeminiPersistentModeRequiresExplicitSessionChoiceWhenProtectionUnavailable() throws Exception {
+        try(var h=new Harness(new Protector(),false)) {
+            var desired=geminiSettings(URI.create("http://127.0.0.1:14444/"));
+            seedConfiguration(h,desired);
             byte[] before=Files.readAllBytes(h.file);
             h.open();
             h.fx(()->{
-                var protocols=h.node("agent-protocol",ComboBox.class);
-                assertEquals(Protocol.GEMINI_TEXT,protocols.getValue());
-                assertFalse(protocols.getItems().contains(Protocol.GEMINI_TEXT));
-                var auth=h.node("agent-auth",ComboBox.class);
-                assertEquals(Authentication.GEMINI_API_KEY,auth.getValue());
-                assertEquals(java.util.List.of(Authentication.NONE,Authentication.BEARER),auth.getItems());
-                assertEquals(KeyMode.PERSISTENT,h.node("agent-key-mode",ComboBox.class).getValue());
-                assertTrue(h.node("agent-base-url",TextField.class).isDisabled());
-                assertEquals("fixture.gemini",h.node("agent-model-name",TextField.class).getText());
-                assertTrue(h.node("agent-model-name",TextField.class).isDisabled());
-                assertEquals("",h.node("agent-key",PasswordField.class).getText());
-                assertFalse(h.node("agent-max-output-tokens",TextField.class).isVisible());
-                var state=h.node("agent-state",Label.class);
-                assertFalse(state.isDisabled());
-                assertTrue(state.getText().contains("Gemini 配置仅供查看"));
-                var save=h.node("agent-save",Button.class);
-                assertTrue(save.isDisabled());
-                save.getOnAction().handle(new javafx.event.ActionEvent());
+                var mode=h.node("agent-key-mode",ComboBox.class);
+                assertEquals(KeyMode.PERSISTENT,mode.getValue());
+                assertEquals(List.of(KeyMode.SESSION),mode.getItems());
+                h.node("agent-display-name",TextField.class).setText("Changed display name");
             });
+            h.save();
+            h.fx(()->assertTrue(h.node("agent-error",Label.class).getText().contains("明确选择仅本次应用会话")));
             assertArrayEquals(before,Files.readAllBytes(h.file));
             assertEquals(desired,h.service.get().snapshot().settings());
-            protector.failUnprotect=true;
-            h.fx(()->{h.window.confirmReloadWith(()->true);h.node("agent-reload",Button.class).fire();});
-            h.settle();
-            h.fx(()->{
-                assertEquals("持久密钥不可用",h.node("agent-key-status",Label.class).getText());
-                assertTrue(h.node("agent-save",Button.class).isDisabled());
-                assertEquals("",h.node("agent-key",PasswordField.class).getText());
-            });
-            assertArrayEquals(before,Files.readAllBytes(h.file));
+            h.fx(()->h.select("agent-key-mode",KeyMode.SESSION));
+            h.save();assertStoredKey(h,KEY);
+            assertEquals(KeyMode.SESSION,h.service.get().snapshot().settings().keyMode());
         }
+    }
+
+    @Test void geminiProtocolDraftsAndCredentialsStayIsolatedAndPreserveLegacy512Budget() throws Exception {
+        var profile=new AgentProfile("legacy-512",Set.of(SyntheticTool.SEARCH_CATALOG),true,true,
+                new Budget(20,8192,16384,16384,65536,8,4,10000,512));
+        String replacement="SYNTHETIC-GEMINI-SWITCH";
+        try(var model=new AgentConversationPaneTest.Model((body,n)->new AgentConversationPaneTest.Reply("{}",false));
+            var h=new Harness(new Protector(),true)) {
+            var original=new AgentSettings(new ModelConnection("fixture","Legacy 512",Protocol.RESPONSES,model.uri(),"legacy-original",
+                    Authentication.BEARER,10000),profile,KeyMode.PERSISTENT);
+            seedConfiguration(h,original);h.open();
+            assertStoredKey(h,KEY);
+            byte[] before=Files.readAllBytes(h.file);long revision=h.service.get().view().revision();
+            h.fx(()->{
+                h.node("agent-model-name",TextField.class).setText("legacy-draft");
+                h.select("agent-key-intent",AgentModelConfigurationWindow.Intent.REPLACE);
+                h.node("agent-key",PasswordField.class).setText(KEY);
+                h.select("agent-protocol",Protocol.GEMINI_TEXT);
+                assertEquals("",h.node("agent-key",PasswordField.class).getText());
+                geminiFields(h,model.uri().resolve("/").toString(),"gemini-draft");
+                h.select("agent-key-mode",KeyMode.PERSISTENT);
+                h.node("agent-key",PasswordField.class).setText(replacement);
+                h.select("agent-protocol",Protocol.CLAUDE_MESSAGES_TEXT);
+                assertEquals("",h.node("agent-key",PasswordField.class).getText());
+                assertEquals(List.of(Authentication.NONE,Authentication.BEARER),h.node("agent-auth",ComboBox.class).getItems());
+                h.node("agent-model-name",TextField.class).setText("claude:draft");
+                h.node("agent-max-output-tokens",TextField.class).setText("73");
+                h.node("agent-key",PasswordField.class).setText(KEY);
+                h.select("agent-protocol",Protocol.OLLAMA_TEXT);
+                assertEquals("",h.node("agent-key",PasswordField.class).getText());
+                h.node("agent-model-name",TextField.class).setText("ollama:draft");
+                h.select("agent-protocol",Protocol.CHAT_COMPLETIONS);
+                assertEquals("legacy-draft",h.node("agent-model-name",TextField.class).getText());
+                assertEquals("",h.node("agent-key",PasswordField.class).getText());
+                assertTrue(h.node("agent-profile-tool-SEARCH_CATALOG",CheckBox.class).isSelected());
+                h.select("agent-protocol",Protocol.CLAUDE_MESSAGES_TEXT);
+                assertEquals("claude:draft",h.node("agent-model-name",TextField.class).getText());
+                assertEquals("73",h.node("agent-max-output-tokens",TextField.class).getText());
+                h.select("agent-protocol",Protocol.OLLAMA_TEXT);
+                assertEquals("ollama:draft",h.node("agent-model-name",TextField.class).getText());
+                h.select("agent-protocol",Protocol.GEMINI_TEXT);
+                assertEquals("gemini-draft",h.node("agent-model-name",TextField.class).getText());
+                assertEquals(model.uri().resolve("/").toString(),h.node("agent-base-url",TextField.class).getText());
+                assertEquals(KeyMode.PERSISTENT,h.node("agent-key-mode",ComboBox.class).getValue());
+                assertEquals("",h.node("agent-key",PasswordField.class).getText());
+                assertFalse(h.node("agent-max-output-tokens",TextField.class).isVisible());
+                assertTrue(h.node("agent-profile-budget",Label.class).getText().contains("累计估算 512 tokens"));
+                assertFalse(h.node("agent-profile-tool-SEARCH_CATALOG",CheckBox.class).isSelected());
+                assertFalse(h.node("agent-profile-send-preview",CheckBox.class).isSelected());
+                h.select("agent-key-intent",AgentModelConfigurationWindow.Intent.KEEP);
+            });
+            h.save();
+            assertEquals(revision,h.service.get().view().revision());assertArrayEquals(before,Files.readAllBytes(h.file));
+            assertStoredKey(h,KEY);
+            h.fx(()->{
+                h.select("agent-key-intent",AgentModelConfigurationWindow.Intent.REPLACE);
+                h.node("agent-key",PasswordField.class).setText(replacement);
+            });
+            h.save();assertStoredKey(h,replacement);
+            var gemini=h.service.get().snapshot().settings();
+            assertEquals(profile.id(),gemini.profile().id());assertEquals(profile.budget(),gemini.profile().budget());
+            assertGeminiProfile(gemini.profile());
+            before=Files.readAllBytes(h.file);revision=h.service.get().view().revision();
+            h.fx(()->{
+                h.select("agent-protocol",Protocol.CLAUDE_MESSAGES_TEXT);
+                assertTrue(h.node("agent-key-status",Label.class).getText().contains("新 Bearer"));
+                h.select("agent-protocol",Protocol.OLLAMA_TEXT);
+                assertTrue(h.node("agent-key-status",Label.class).getText().contains("将清除已有 Gemini"));
+                h.select("agent-protocol",Protocol.RESPONSES);
+                h.select("agent-auth",Authentication.NONE);
+                assertTrue(h.node("agent-key-status",Label.class).getText().contains("将清除已有 Gemini"));
+                h.select("agent-auth",Authentication.BEARER);
+                assertTrue(h.node("agent-key-status",Label.class).getText().contains("新 Bearer"));
+                h.node("agent-base-url",TextField.class).setText(model.uri().toString());
+                h.node("agent-model-name",TextField.class).setText("legacy-new");
+                assertFalse(h.node("agent-key-intent",ComboBox.class).getItems().contains(AgentModelConfigurationWindow.Intent.KEEP));
+                h.select("agent-key-intent",AgentModelConfigurationWindow.Intent.KEEP);
+            });
+            h.save();
+            assertEquals(revision,h.service.get().view().revision());assertArrayEquals(before,Files.readAllBytes(h.file));
+            assertStoredKey(h,replacement);
+            h.fx(()->{
+                h.select("agent-key-intent",AgentModelConfigurationWindow.Intent.REPLACE);
+                h.node("agent-key",PasswordField.class).setText(KEY);
+            });
+            h.save();assertStoredKey(h,KEY);
+            assertEquals(Protocol.RESPONSES,h.service.get().snapshot().settings().model().protocol());
+            assertEquals(profile.budget(),h.service.get().snapshot().settings().profile().budget());
+            assertTrue(model.requests.isEmpty());
+        }
+    }
+
+    private static void geminiFields(Harness h,String base,String model) {
+        h.node("agent-display-name",TextField.class).setText("Synthetic Gemini");
+        h.node("agent-base-url",TextField.class).setText(base);
+        h.node("agent-model-name",TextField.class).setText(model);
+    }
+
+    private static AgentSettings geminiSettings(URI base) {
+        return new AgentSettings(new ModelConnection("gemini","Synthetic Gemini",Protocol.GEMINI_TEXT,base,
+                "fixture.gemini",Authentication.GEMINI_API_KEY,3000),
+                new AgentProfile("fixture",Set.of(),false,false,new Budget(10,512,4096,8192,16384,4,2,10000,2048)),KeyMode.PERSISTENT);
+    }
+
+    private static void assertGeminiProfile(AgentProfile profile) {
+        assertTrue(profile.tools().isEmpty());
+        assertFalse(profile.sendMetadata());
+        assertFalse(profile.sendPreview());
+    }
+
+    private static void reload(Harness h) throws Exception {
+        h.fx(()->{h.window.confirmReloadWith(()->true);h.node("agent-reload",Button.class).fire();});
+        h.settle();
     }
 
     static class Protector implements SecretProtector {
@@ -190,7 +421,7 @@ class AgentModelConfigurationWindowTest {
         var protector=new Protector();
         var original=claudeSettings(KeyMode.PERSISTENT);
         try(var h=new Harness(protector,true)) {
-            seedClaude(h,original);h.open();
+            seedConfiguration(h,original);h.open();
             byte[] saved=Files.readAllBytes(h.file);long revision=h.service.get().view().revision();
             for(String invalid:java.util.List.of("","0","2147483648")) {
                 h.fx(()->h.node("agent-max-output-tokens",TextField.class).setText(invalid));h.save();
@@ -247,7 +478,7 @@ class AgentModelConfigurationWindowTest {
                 new AgentProfile("text",Set.of(),false,false,settings(mode).profile().budget()),mode);
     }
 
-    private static void seedClaude(Harness h,AgentSettings desired) {
+    private static void seedConfiguration(Harness h,AgentSettings desired) {
         try(var service=new AgentConfigurationService(h.file,h.protector);var replace=SecretChange.replace(KEY.toCharArray())) {
             service.save(service.view().revision(),desired,replace);
         }
@@ -262,7 +493,7 @@ class AgentModelConfigurationWindowTest {
         var protector=new Protector();var original=claudeSettings(KeyMode.PERSISTENT);
         String address=original.model().baseUri().toString();
         try(var h=new Harness(protector,true)) {
-            seedClaude(h,original);h.open();
+            seedConfiguration(h,original);h.open();
             byte[] disk=Files.readAllBytes(h.file);long revision=h.service.get().view().revision();
             h.fx(()->{
                 h.node("agent-max-output-tokens",TextField.class).setText("343");

@@ -2,6 +2,16 @@
 
 更新日期为 2026-12-13（Asia/Shanghai）。此页是后续会话的首个入口，历史交接中的“当前/最新”均按各自日期理解。
 
+## 2026-12-13 A4 Gemini 桌面配置
+
+“工具 → Agent 模型配置…”现在可以新建、编辑、保存和重载 Gemini 配置。地址只接受 `http://127.0.0.1[:端口]/`，模型名只填单段名称。切换到其他协议或更改 Gemini 地址、模型时，窗口清空尚未保存的密钥。只有当前配置与原绑定一致且密钥可用时才能保留已有密钥。配置窗口和对话页均提示桌面暂未开放发送。[配置说明](../agent/model-configuration.md) · [窗口回归](../../test/com/datacube/fx/AgentModelConfigurationWindowTest.java)
+
+Windows 打包镜像验证了空白新建和从 Responses 切换两条路径。旧配置保留连接与 profile 标识、13 行上限和 512 tokens 预算，新配置保持当前默认的 20 行和 12288 tokens。保存 Gemini 时关闭工具、元数据和预览许可。会话密钥在窗口重开后仍可用，显式重载后须重新输入。模拟持久密钥重载后仍可用。全程独立回环监听器收到零次连接。未验证真实模型、数据库或 Windows 系统凭据保护。
+
+首次定向有 1 项失败，原因是测试在另一个配置服务中创建会话密钥，关掉该服务后仍期望读到它。改用模拟持久保护器并在切换前检查初始密钥后，定向 200 项全部通过。隔离 clean 全量 6435 项通过，3 项真实服务测试跳过，buildSrc 强制重跑 8 项通过。复验前后 1045 项工程输入哈希一致。[首次失败、复验和镜像探针](../agent/evidence/a4-gemini-desktop-config-2026-12-13.zip) · [上轮主线 55033ffa 的 Verify](https://github.com/Clownking99/data-cube/actions/runs/49013224512)
+
+下一项开放 Gemini 桌面文本对话。检查显式新建会话和手动发送、逐次实收与本地证据、截断及取消后的恢复、配置失效和关闭回收。仍只用合成服务，保留数据库范围、工具、预览和流式限制。
+
 ## 2026-12-13 A4 Gemini 宿主独立文本会话
 
 通过 `AgentRuntime.openTextSession` 可以连续提交不同草稿，每次请求仅包含当前输入。先前的回答和请求证据只在本地查看。重复提交同一版本会被拒绝，提交前取消保留草稿，发送期间新编辑的内容不会被旧请求清空。替换配置或密钥后，须新建会话。桌面编辑与发送、流式、工具和数据库范围仍未开放。[会话回归](../../test/com/datacube/agent/runtime/GeminiRuntimeAdmissionTest.java) · [范围与传输限制](../../test/com/datacube/agent/runtime/GeminiTextTransportTest.java)
