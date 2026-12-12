@@ -2,6 +2,16 @@
 
 更新日期为 2026-12-13（Asia/Shanghai）。此页是后续会话的首个入口，历史交接中的“当前/最新”均按各自日期理解。
 
+## 2026-12-13 MCP 桥接测试时序修复
+
+Gemini 桌面对话提交 `c4588984` 的 [Verify 首轮 Ubuntu 单测](https://github.com/Clownking99/data-cube/actions/runs/49023212691/job/150789526996) 在 `McpBridgeTest` 中遇到 `BUSY`。客户端收到响应时，服务端可能还没在 `finally` 里清除旧调用。仅重跑该失败作业后，[原提交的四项检查均通过](https://github.com/Clownking99/data-cube/actions/runs/49023212691/attempts/2)。
+
+[桥接测试](../../test/com/datacube/agent/runtime/McpBridgeTest.java) 现在通过同一串行处理器重放旧请求，确认旧调用已清理且宿主执行次数不变，再申请下一次调用。同时验证执行期间拒绝并发申请、旧调用重复收尾不会清掉新调用。生产代码未改动。
+
+MCP 定向 45 项全部通过，桥接测试另用 12 个独立测试进程各跑 5 项，全部通过。隔离 clean 全量通过 6441 项，跳过 3 项真实服务测试，buildSrc 强制重跑 8 项通过。1045 项工程输入哈希前后一致。[首次失败日志、复跑结果和本地验收记录](../agent/evidence/a4-mcp-bridge-ci-2026-12-13.zip)
+
+下一项继续验证下文的 Gemini 桌面故障恢复，沿用合成回环服务和 mock JDBC。
+
 ## 2026-12-13 A4 Gemini 桌面文本对话
 
 在“工具 → Agent 对话…”中保存 Gemini 配置，点击“新对话”后即可手动发送。每次只提交当前输入，历史记录留在本地。桌面不启用流式、数据库范围、工具或结果预览。显式重载导致会话密钥失效时，新建和发送均停用。补充密钥后须重新建立会话，旧草稿不会自动带入。[对话说明](../agent/conversation.md) · [配置说明](../agent/model-configuration.md)
