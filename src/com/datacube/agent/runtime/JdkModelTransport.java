@@ -16,6 +16,7 @@ import java.util.*;
 import java.util.concurrent.*;
 import java.util.concurrent.atomic.AtomicInteger;
 import java.util.function.Supplier;
+import java.util.regex.Pattern;
 import static com.datacube.agent.runtime.RuntimeFailure.Code.*;
 
 /** One run owns this client and bounded executor. No stream is handed to unowned readers. */
@@ -26,6 +27,14 @@ final class JdkModelTransport {
         default void transportSubmitted() {}
     }
     private static final String CLAUDE_VERSION="2026-10-21";
+    private static final Pattern GEMINI_MODEL=Pattern.compile("[A-Za-z0-9][A-Za-z0-9._-]{0,127}");
+    private enum CredentialHeader {
+        BEARER("Authorization","Bearer "), CLAUDE("Authorization","Bearer "), GEMINI("x-goog-api-key","");
+
+        final String headerName;
+        final String prefix;
+        CredentialHeader(String headerName,String prefix){this.headerName=headerName;this.prefix=prefix;}
+    }
     private static final ProxySelector DIRECT=new ProxySelector() {
         @Override public List<Proxy> select(URI uri) { return List.of(Proxy.NO_PROXY); }
         @Override public void connectFailed(URI uri,SocketAddress address,IOException failure) { }
@@ -34,7 +43,7 @@ final class JdkModelTransport {
     private final HttpClient client;
     private final AtomicInteger callbacks=new AtomicInteger();
     private volatile CompletableFuture<?> pending;
-    private volatile Body body;
+    private volatile Body<?> body;
     private volatile RuntimeFailure abortReason;
     JdkModelTransport(int timeoutMs,UUID runId) { this(timeoutMs,runId,DIRECT); }
     JdkModelTransport(int timeoutMs,UUID runId,ProxySelector proxy) {
@@ -55,7 +64,8 @@ final class JdkModelTransport {
         if(claude)validateClaude(snapshot,request,encoded);
         Supplier<char[]> keySource=settings.authentication()==Authentication.BEARER?snapshot::copyKey:null;
         return exchange(encoded.endpoint(),encoded::body,request.stream(),request.limits().responseBytes(),deadline,control,keySource,
-                claude?CLAUDE_VERSION:null,claude?snapshot:null,ProtocolCodec.decoder(request.protocol(),request.stream(),request.limits()));
+                claude?CredentialHeader.CLAUDE:CredentialHeader.BEARER,claude?snapshot:null,
+                ProtocolCodec.decoder(request.protocol(),request.stream(),request.limits()));
     }
 
     private void validateClaude(RunSnapshot snapshot,Request request,EncodedRequest encoded) {
@@ -81,35 +91,52 @@ final class JdkModelTransport {
         try{payload=ClaudeMessagesTextProtocol.encode(model,maxTokens,input,limits);}
         catch(ProtocolException invalid){throw new RuntimeFailure(invalid.code()==ProtocolException.Code.LIMIT?REQUEST_LIMIT:ARGUMENTS);}
         URI endpoint=URI.create("http://127.0.0.1:"+port+"/v1/messages");
-        var response=exchange(endpoint,()->payload,false,limits.responseBytes(),deadline,control,credential::clone,CLAUDE_VERSION,null,
-                ProtocolCodec.decoder(Protocol.CLAUDE_MESSAGES_TEXT,false,limits));
+        var response=exchange(endpoint,()->payload,false,limits.responseBytes(),deadline,control,credential::clone,
+                CredentialHeader.CLAUDE,null,ProtocolCodec.decoder(Protocol.CLAUDE_MESSAGES_TEXT,false,limits));
         return new ClaudeMessagesTextProtocol.TextResponse(response.modelText(),response.outcome());
     }
 
-    private Response exchange(URI endpoint,Supplier<byte[]> payload,boolean stream,int limit,long deadline,Control control,
-                              Supplier<char[]> keySource,String anthropicVersion,RunSnapshot claudeSnapshot,ProtocolCodec.Decoder decoder) {
+    /** Synthetic Gemini exchange with no access to saved configuration or a remote destination. */
+    GeminiTextProtocol.TextResponse requestGeminiLoopback(int port,String model,UserInput input,char[] credential,
+                                                          Limits limits,long deadline,Control control) {
+        if(control==null)throw new RuntimeFailure(ARGUMENTS);
+        control.check();checkAbort();
+        if(port<1||port>65535||client.proxy().orElse(null)!=DIRECT)throw new RuntimeFailure(AUTHORIZATION);
+        if(model==null||!GEMINI_MODEL.matcher(model).matches())throw new RuntimeFailure(ARGUMENTS);
+        if(credential==null||credential.length==0||credential.length>8192)throw new RuntimeFailure(AUTHENTICATION);
+        byte[] payload;
+        try{payload=GeminiTextProtocol.encode(input,limits);}
+        catch(ProtocolException invalid){throw new RuntimeFailure(invalid.code()==ProtocolException.Code.LIMIT?REQUEST_LIMIT:ARGUMENTS);}
+        URI endpoint=URI.create("http://127.0.0.1:"+port+"/v1beta/models/"+model+":generateContent");
+        return exchange(endpoint,()->payload,false,limits.responseBytes(),deadline,control,credential::clone,
+                CredentialHeader.GEMINI,null,ProtocolCodec.geminiTextDecoder(limits));
+    }
+
+    private <T> T exchange(URI endpoint,Supplier<byte[]> payload,boolean stream,int limit,long deadline,Control control,
+                           Supplier<char[]> keySource,CredentialHeader credentialHeader,RunSnapshot claudeSnapshot,
+                           ProtocolCodec.BodyDecoder<T> decoder) {
         control.check();checkAbort();char[] key=null;
         try {
             var builder=HttpRequest.newBuilder(endpoint).timeout(Duration.ofNanos(remaining(deadline)))
                     .header("Content-Type","application/json").header("Accept",stream?"text/event-stream":"application/json")
                     .header("Accept-Encoding","identity").POST(HttpRequest.BodyPublishers.ofByteArray(payload.get()));
-            if(anthropicVersion!=null)builder.header("anthropic-version",anthropicVersion);
+            if(credentialHeader==CredentialHeader.CLAUDE)builder.header("anthropic-version",CLAUDE_VERSION);
             if(keySource!=null) {
                 key=keySource.get();
                 try{
                     if(key.length==0 || key.length>8192)throw new RuntimeFailure(AUTHENTICATION);
                     for(char c:key)if(c<33 || c>126)throw new RuntimeFailure(AUTHENTICATION);
-                    builder.header("Authorization","Bearer "+new String(key));
+                    builder.header(credentialHeader.headerName,credentialHeader.prefix+new String(key));
                 }finally{Arrays.fill(key,'\0');key=null;}
             }
             var message=builder.build();control.check();
-            CompletableFuture<HttpResponse<Response>> future=control.submit(()->{
+            CompletableFuture<HttpResponse<T>> future=control.submit(()->{
                 checkAbort();remaining(deadline);
                 if(claudeSnapshot!=null&&!claudeSnapshot.isCurrent())throw new RuntimeFailure(CONFIG_CHANGED);
                 control.transportAttempted();
                 return client.sendAsync(message,info->{
                     callbacks.incrementAndGet();try{
-                        control.responseObserved();control.check();var subscriber=new Body(decoder,control,limit);body=subscriber;
+                        control.responseObserved();control.check();var subscriber=new Body<>(decoder,control,limit);body=subscriber;
                         var stopped=abortReason;if(stopped!=null)subscriber.abort(stopped);
                         try{headers(info,stream,limit);}catch(RuntimeFailure safe){subscriber.abort(safe);}
                         return subscriber;
@@ -147,11 +174,11 @@ final class JdkModelTransport {
         var lengths=headers.allValues("Content-Length");if(lengths.size()>1)throw new RuntimeFailure(RESPONSE_LIMIT);
         if(!lengths.isEmpty())try{long n=Long.parseLong(lengths.getFirst());if(n<0 || n>limit)throw new RuntimeFailure(RESPONSE_LIMIT);}catch(NumberFormatException invalid){throw new RuntimeFailure(RESPONSE_LIMIT);}
     }
-    private final class Body implements HttpResponse.BodySubscriber<Response> {
-        private final CompletableFuture<Response> result=new CompletableFuture<>();private final ProtocolCodec.Decoder decoder;
+    private final class Body<T> implements HttpResponse.BodySubscriber<T> {
+        private final CompletableFuture<T> result=new CompletableFuture<>();private final ProtocolCodec.BodyDecoder<T> decoder;
         private final Control control;private final int limit;private int bytes;private volatile Flow.Subscription subscription;
-        Body(ProtocolCodec.Decoder decoder,Control control,int limit){this.control=control;this.limit=limit;this.decoder=decoder;}
-        @Override public CompletionStage<Response> getBody(){return result;}
+        Body(ProtocolCodec.BodyDecoder<T> decoder,Control control,int limit){this.control=control;this.limit=limit;this.decoder=decoder;}
+        @Override public CompletionStage<T> getBody(){return result;}
         @Override public void onSubscribe(Flow.Subscription value){subscription=value;if(result.isDone())value.cancel();else value.request(1);}
         @Override public void onNext(List<ByteBuffer> buffers){
             callbacks.incrementAndGet();try{

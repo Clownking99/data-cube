@@ -63,6 +63,7 @@ class ClaudeMessagesTransportTest {
                 assertEquals("2026-10-21",request.headers().get("anthropic-version"));
                 assertEquals("Bearer "+KEY,request.headers().get("authorization"));
                 assertFalse(request.headers().containsKey("x-api-key"));
+                assertFalse(request.headers().containsKey("x-goog-api-key"));
                 assertArrayEquals(bytes("""
                         {"model":"synthetic-claude","max_tokens":73,"stream":false,"messages":[{"role":"user","content":"fixture 雪"}]}"""),request.body());
             } finally { settle(transport); }

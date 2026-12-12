@@ -133,17 +133,64 @@ public final class ProtocolCodec {
         void doneMarker();
     }
     public static Decoder decoder(Protocol protocol, boolean stream, Limits limits) { return new Decoder(protocol,stream,limits); }
+    public interface BodyDecoder<T> {
+        List<Event> accept(byte[] bytes, int offset, int length);
+        T finish();
+    }
+
+    /** A synthetic non-streaming decoder with no registered runtime protocol. */
+    public static BodyDecoder<GeminiTextProtocol.TextResponse> geminiTextDecoder(Limits limits) {
+        if (limits == null) throw new ProtocolException(STATE);
+        return new BodyDecoder<>() {
+            private final JsonBytes json = new JsonBytes(limits.responseBytes());
+
+            @Override public List<Event> accept(byte[] bytes, int offset, int length) {
+                json.accept(bytes, offset, length);
+                return List.of();
+            }
+            @Override public GeminiTextProtocol.TextResponse finish() {
+                return GeminiTextProtocol.decode(json.finish(), limits);
+            }
+        };
+    }
+
+    private static final class JsonBytes {
+        private final ByteArrayOutputStream json = new ByteArrayOutputStream();
+        private final int limit;
+        private boolean ended;
+
+        JsonBytes(int limit) { this.limit = limit; }
+        void accept(byte[] bytes, int offset, int length) {
+            if (ended) throw new ProtocolException(STATE);
+            if (bytes == null || offset < 0 || length < 0 || offset > bytes.length - length) {
+                ended = true;
+                throw new ProtocolException(STATE);
+            }
+            if (length > limit - json.size()) {
+                ended = true;
+                throw new ProtocolException(LIMIT);
+            }
+            json.write(bytes, offset, length);
+        }
+        byte[] finish() {
+            if (ended) throw new ProtocolException(STATE);
+            ended = true;
+            return json.toByteArray();
+        }
+    }
+
     /** Single-owner incremental decoder. Events are drafts; executable calls exist only in finish(). */
-    public static final class Decoder {
+    public static final class Decoder implements BodyDecoder<Response> {
         private final Adapter adapter; private final SseDecoder sse; private final Limits limits;
         private final Protocol protocol;
-        private final ByteArrayOutputStream json = new ByteArrayOutputStream();
+        private final JsonBytes json;
         private final ArrayList<Event> events = new ArrayList<>();
         private boolean ended, failed; private int eventCount;
         private Decoder(Protocol protocol, boolean stream, Limits limits) {
             if (protocol == null || limits == null) throw new ProtocolException(STATE); this.limits = limits; this.protocol = protocol;
             if ((protocol == Protocol.OLLAMA_TEXT || protocol == Protocol.CLAUDE_MESSAGES_TEXT) && stream)
                 throw new ProtocolException(UNSUPPORTED);
+            json = stream ? null : new JsonBytes(limits.responseBytes());
             java.util.function.Consumer<Event> emit = event -> { if (++eventCount > limits.events()) throw new ProtocolException(LIMIT); events.add(event); };
             adapter = switch (protocol) {
                 case RESPONSES -> new ResponsesProtocol(limits,emit);
@@ -155,23 +202,19 @@ public final class ProtocolCodec {
                 else adapter.event(event,StrictJson.read(data.getBytes(java.nio.charset.StandardCharsets.UTF_8),limits.responseBytes()));
             }) : null;
         }
-        public List<Event> accept(byte[] bytes, int offset, int length) {
+        @Override public List<Event> accept(byte[] bytes, int offset, int length) {
             if (ended || failed) throw new ProtocolException(STATE); events.clear();
             try {
                 if (sse != null) sse.accept(bytes,offset,length);
-                else {
-                    if (bytes == null || offset < 0 || length < 0 || offset > bytes.length - length) throw new ProtocolException(STATE);
-                    if (length > limits.responseBytes() - json.size()) throw new ProtocolException(LIMIT);
-                    json.write(bytes,offset,length);
-                }
+                else json.accept(bytes, offset, length);
                 return List.copyOf(events);
             } catch (RuntimeException failure) { failed = true; if (failure instanceof ProtocolException safe) throw safe; throw new ProtocolException(INCONSISTENT); }
         }
-        public Response finish() {
+        @Override public Response finish() {
             if (ended || failed) throw new ProtocolException(STATE); ended = true;
             try {
                 if (sse != null) { sse.finish(); return adapter.finish(); }
-                var value = StrictJson.read(json.toByteArray(),limits.responseBytes());
+                var value = StrictJson.read(json.finish(),limits.responseBytes());
                 return switch (protocol) {
                     case RESPONSES, CHAT_COMPLETIONS -> adapter.full(value);
                     case OLLAMA_TEXT -> {

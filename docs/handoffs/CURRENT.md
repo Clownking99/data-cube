@@ -1,6 +1,16 @@
 # DataCube 当前状态
 
-更新日期为 2026-12-12（Asia/Shanghai）。此页是后续会话的首个入口，历史交接中的“当前/最新”均按各自日期理解。
+更新日期为 2026-12-13（Asia/Shanghai）。此页是后续会话的首个入口，历史交接中的“当前/最新”均按各自日期理解。
+
+## 2026-12-13 A4 Gemini 单轮 HTTP 回环传输
+
+新增合成服务测试入口，直连 `127.0.0.1`。模型名只占一个路径段，首字符为 ASCII 字母或数字，后续还可用点、短横线和下划线，最多 128 个字符。服务端核对了 [generateContent 请求路径](https://ai.google.dev/api/generate-content)、单条用户输入的原始字节和唯一的 [x-goog-api-key 请求头](https://ai.google.dev/gemini-api/docs/api-key)。入口不读取已保存的密钥，也没有接入桌面或数据库。
+
+协议、运行时、配置定向共 628 项通过，零跳过。21 项 Gemini 传输用例覆盖 UTF-8 拆包、完整和截断回复、空候选、拒绝响应、固定长度和分块超限、代理、重定向、超时和取消。另加 9 项解码用例，核对成功、超限或非法切片后，解码器都拒绝继续接收或再次完成。[传输测试](../../test/com/datacube/agent/runtime/GeminiTextTransportTest.java) · [解码测试](../../test/com/datacube/agent/protocol/GeminiTextProtocolTest.java)
+
+独立服务实收 Windows 打包镜像的 12 个请求。同一客户端在 Gemini 和 Claude 之间切换时，各自只携带对应认证头。另有 10 个无效输入或预算不足的场景，均未尝试发送。隔离 clean 全量通过 6368 项，跳过真实服务 3 项，buildSrc 强制复跑 8 项通过。1043 项输入在验收前后哈希一致。[原始日志、镜像探针和验收记录](../agent/evidence/a4-gemini-http-loopback-2026-12-13.zip) · [上轮主线 99118c6c 的 Verify](https://github.com/Clownking99/data-cube/actions/runs/48991971780)
+
+下一项验证 Gemini 配置和密钥绑定。沿用数字回环根地址和单段模型名限制，区分 API 密钥与 Bearer 认证，核对旧四协议配置兼容、协议或目标切换时拒绝沿用旧凭据、原有预算不变。配置阶段保持发送和数据库工具关闭，真实模型另验。
 
 ## 2026-12-12 A4 Gemini 单轮文本协议
 

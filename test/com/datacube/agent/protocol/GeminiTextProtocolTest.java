@@ -2,6 +2,7 @@ package com.datacube.agent.protocol;
 
 import org.junit.jupiter.api.Test;
 import org.junit.jupiter.params.ParameterizedTest;
+import org.junit.jupiter.params.provider.CsvSource;
 import org.junit.jupiter.params.provider.ValueSource;
 
 import static com.datacube.agent.protocol.ProtocolData.*;
@@ -44,6 +45,40 @@ class GeminiTextProtocolTest {
         assertTrue(body.length > StrictJson.utf8(body).length());
         assertEquals(LIMIT, assertThrows(ProtocolException.class,
                 () -> GeminiTextProtocol.decode(body, limits(256, body.length - 1))).code());
+    }
+
+    @ParameterizedTest
+    @ValueSource(booleans = {false, true})
+    void incrementalDecoderAcceptsExactWireLimitAndFinishesOnce(boolean split) {
+        byte[] body = bytes(STOP);
+        var decoder = ProtocolCodec.geminiTextDecoder(limits(256, body.length));
+        int boundary = split ? bytes(STOP.substring(0, STOP.indexOf('雪'))).length + 1 : 0;
+        if (split) assertTrue(decoder.accept(body, 0, boundary).isEmpty());
+        assertTrue(decoder.accept(body, boundary, body.length - boundary).isEmpty());
+        assertEquals(new GeminiTextProtocol.TextResponse("  雪😀 tail\n", Outcome.COMPLETED), decoder.finish());
+        assertDecoderTerminal(decoder);
+    }
+
+    @ParameterizedTest
+    @ValueSource(booleans = {false, true})
+    void incrementalDecoderIsTerminalAfterExceedingTheWireLimit(boolean split) {
+        byte[] body = bytes(STOP);
+        int budget = body.length - 1;
+        var decoder = ProtocolCodec.geminiTextDecoder(limits(256, budget));
+        int offset = split ? budget : 0;
+        if (split) assertTrue(decoder.accept(body, 0, offset).isEmpty());
+        assertEquals(LIMIT, assertThrows(ProtocolException.class,
+                () -> decoder.accept(body, offset, body.length - offset)).code());
+        assertDecoderTerminal(decoder);
+    }
+
+    @ParameterizedTest
+    @CsvSource({"-1,1", "0,-1", "1,1", "2147483647,1", "1,2147483647"})
+    void invalidSliceLeavesIncrementalDecoderTerminal(int offset, int length) {
+        var decoder = ProtocolCodec.geminiTextDecoder(limits(256, 256));
+        assertEquals(STATE, assertThrows(ProtocolException.class,
+                () -> decoder.accept(new byte[1], offset, length)).code());
+        assertDecoderTerminal(decoder);
     }
 
     @Test
@@ -166,6 +201,11 @@ class GeminiTextProtocolTest {
         assertEquals(code, failure.code());
         assertFalse(failure.toString().contains(HIDDEN));
         assertNull(failure.getCause());
+    }
+
+    private static void assertDecoderTerminal(ProtocolCodec.BodyDecoder<GeminiTextProtocol.TextResponse> decoder) {
+        assertEquals(STATE, assertThrows(ProtocolException.class, () -> decoder.accept(bytes(" "), 0, 1)).code());
+        assertEquals(STATE, assertThrows(ProtocolException.class, decoder::finish).code());
     }
 
     private static Limits limits(int requestBytes, int responseBytes) {
