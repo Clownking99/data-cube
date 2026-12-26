@@ -15,7 +15,7 @@ import static com.datacube.fx.OpsUi.*;
 /** Explicit transfers only. No clipboard reads on entry, no log following, no telemetry. */
 final class OpsUtilitiesPane extends OpsPage {
     private final int initial;
-    private final String source;
+    private String source;
     private ApiMessageEditor before,after;
     private final TextArea output = view("ops-evidence","仅显示摘要，不会打开或上传原始日志。",10);
 
@@ -27,6 +27,7 @@ final class OpsUtilitiesPane extends OpsPage {
 
     @Override void init() {
         var pane = tabs("ops-util-tabs",tab("JSON 与报文",messages()),tab("时间戳",time()),tab("日志与配置",logs()));
+        source = "";
         pane.getSelectionModel().select(initial);
         pane.disableProperty().bind(busyProperty());
         setCenter(pane);
@@ -37,7 +38,7 @@ final class OpsUtilitiesPane extends OpsPage {
         Runnable changed = () -> status("按原始 UTF-8 字节比对，包括空格与换行");
         before = new ApiMessageEditor(this,"ops-left",changed);
         after = new ApiMessageEditor(this,"ops-right",changed);
-        before.load(source);
+        if (initial == 0) before.load(source);
         var check = button("ops-json-check","校验左侧 JSON",() -> attempt(() -> {
             JsonMessage.parse(before.raw());
             status("JSON 有效 · " + JsonMessage.describe(before.raw()));
@@ -52,6 +53,7 @@ final class OpsUtilitiesPane extends OpsPage {
 
     private Node time() {
         var stamp = input("ops-stamp","整数时间戳");
+        if (initial == 1) stamp.setText(source);
         var unit = choice("ops-unit", SignatureRule.Unit.SECONDS,SignatureRule.Unit.values(),
                 item -> item == SignatureRule.Unit.SECONDS ? "秒" : "毫秒");
         var zone = input("ops-zone","Asia/Shanghai");
@@ -74,6 +76,8 @@ final class OpsUtilitiesPane extends OpsPage {
 
     private Node logs() {
         var trace = input("ops-trace","Trace ID 或已知关联标识");
+        if (initial == 2) trace.setText(source);
+        trace.textProperty().addListener((o,a,b) -> output.clear());
         return column(title("定位本机日志"),row(fill(trace),primary("ops-log-open","选择日志并查找…",() -> attempt(() -> {
             var path = choose(this,"选择一个 UTF-8 日志文件",null);
             var id = trace.getText();

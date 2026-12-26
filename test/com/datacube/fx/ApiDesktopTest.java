@@ -179,6 +179,131 @@ class ApiDesktopTest {
         } finally { fx(() -> { page.finalizeOnFx(); return null; }); }
     }
 
+    @ParameterizedTest @ValueSource(booleans = {true,false})
+    void cancellingOrClosingWhileReceivingCannotResendOrBlockTheOtherTabs(boolean closeImmediately) throws Exception {
+        var started = new CountDownLatch(1);
+        var unblock = new CountDownLatch(1);
+        var hits = new AtomicInteger();
+        var server = HttpServer.create(new InetSocketAddress("127.0.0.1",0),0);
+        server.createContext("/",e -> {
+            try (e) {
+                hits.incrementAndGet();
+                e.getRequestBody().readAllBytes();
+                e.getResponseHeaders().add("Content-Type","application/json");
+                e.sendResponseHeaders(200,100);
+                e.getResponseBody().write('{');
+                e.getResponseBody().flush();
+                started.countDown();
+                try { unblock.await(12,TimeUnit.SECONDS); }
+                catch (InterruptedException interrupted) { Thread.currentThread().interrupt(); }
+            }
+        });
+        server.start();
+        var finalized = new AtomicInteger();
+        var tabs = fx(ContentTabPane::new);
+        var owner = fx(() -> new OpsWorkbench(tabs,dir.resolve("sites.json"),()->true,null,List::of));
+        try {
+            var page = fx(() -> {
+                new Scene(new StackPane(tabs.getNode()),920,670);
+                layout(tabs.getNode());
+                tabs.openManagedTab("其他标签",() -> new ContentTabPane.ManagedTabSpec(new StackPane(),
+                        () -> java.util.concurrent.CompletableFuture.completedFuture(CloseGuardOutcome.APPROVED),
+                        finalized::incrementAndGet,() -> {}));
+                var p = new ApiRequestPane(owner,null,null,(title,details) -> true);
+                tabs.openManagedTab("API",() -> {
+                    p.init();
+                    return new ContentTabPane.ManagedTabSpec(p,() -> p.requestClose(false),() -> p.requestClose(true),
+                            p::finalizeOnFx,p::abortFromBackground);
+                });
+                return p;
+            });
+            eventually(() -> !page.busy());
+            fx(() -> {
+                layout(page);
+                assertTrue(owner.selected());
+                input(page,"api-temporary").setText("http://127.0.0.1:"+server.getAddress().getPort());
+                input(page,"api-path").setText("/synthetic");
+                input(page,"api-body").setText(PublicSample.BODY);
+                fire(page,"api-send");
+                assertTrue(page.busy(),page.notice.getText());
+                assertFalse(input(page,"api-temporary").isEditable());
+                assertTrue(find(page,"api-cancel",Button.class).isVisible());
+                return null;
+            });
+            assertTrue(started.await(7,TimeUnit.SECONDS));
+            if (!closeImmediately) {
+                fx(() -> { fire(page,"api-cancel"); fire(page,"api-cancel"); return null; });
+                eventually(() -> !page.busy());
+                fx(() -> {
+                    assertTrue(label(page,"api-result").contains("取消"));
+                    assertTrue(find(page,"api-send",Button.class).isDisabled());
+                    assertTrue(find(page,"api-resolve",Button.class).isVisible());
+                    fire(page,"api-send");
+                    owner.history();
+                    owner.history();
+                    TabPane managed = (TabPane)tabs.getNode();
+                    assertEquals(3,managed.getTabs().size());
+                    var history = (OpsHistoryPane)managed.getSelectionModel().getSelectedItem().getContent();
+                    String handoff = input(history,"ops-history-preview").getText();
+                    assertTrue(handoff.contains("禁止直接重发"),handoff);
+                    assertFalse(handoff.contains("127.0.0.1"));
+                    assertFalse(handoff.contains("OUT-0268"));
+                    return null;
+                });
+            }
+            var close = fx(tabs::closeAllManagedTabsMandatory);
+            assertEquals(TabCloseOutcome.COMPLETED,close.toCompletableFuture().get(7,TimeUnit.SECONDS));
+            assertTrue(page.closed());
+            assertEquals(1,finalized.get());
+            assertEquals(1,hits.get());
+            assertTrue(fx(() -> page.getCenter() == null));
+        } finally {
+            unblock.countDown();
+            server.stop(0);
+            fx(tabs::closeAllManagedTabsMandatory).toCompletableFuture().get(7,TimeUnit.SECONDS);
+        }
+    }
+
+    @Test void boundedHistoryAndExplicitToolTransferKeepFieldsSeparate() throws Exception {
+        var tabs = fx(ContentTabPane::new);
+        var owner = fx(() -> new OpsWorkbench(tabs,dir.resolve("sites.json"),()->true,null,List::of));
+        try {
+            fx(() -> {
+                new Scene(new StackPane(tabs.getNode()),1000,720);
+                layout(tabs.getNode());
+                for (int i=1;i<=40;i++) owner.remember(new OpsHistoryPane.Row("row "+i,"entry "+i));
+                owner.history();
+                var managed = (TabPane)tabs.getNode();
+                var history = managed.getSelectionModel().getSelectedItem().getContent();
+                var entries = find(history,"ops-history-entries",ListView.class);
+                assertEquals(32,entries.getItems().size());
+                assertEquals("entry 40",input(history,"ops-history-preview").getText());
+                entries.getSelectionModel().selectLast();
+                assertEquals("entry 9",input(history,"ops-history-preview").getText());
+                owner.tools(2,"trace-only");
+                layout(managed);
+                var util = managed.getSelectionModel().getSelectedItem().getContent();
+                assertEquals("trace-only",input(util,"ops-trace").getText());
+                find(util,"ops-util-tabs",TabPane.class).getSelectionModel().select(0);
+                assertTrue(input(util,"ops-left").getText().isEmpty());
+                owner.tools(1,"1797560625");
+                layout(managed);
+                util = managed.getSelectionModel().getSelectedItem().getContent();
+                assertEquals("1797560625",input(util,"ops-stamp").getText());
+                fire(util,"ops-convert");
+                assertTrue(input(util,"ops-time-display").getText().contains("1797560625000"));
+                owner.release(null);
+                var release = managed.getSelectionModel().getSelectedItem().getContent();
+                fire(release,"ops-export-report");
+                assertTrue(((OpsPage)release).notice.getText().contains("至少一项"));
+                return null;
+            });
+        } finally {
+            assertEquals(TabCloseOutcome.COMPLETED,
+                    fx(tabs::closeAllManagedTabsMandatory).toCompletableFuture().get(7,TimeUnit.SECONDS));
+        }
+    }
+
     @Test void manualDispatchApprovalAndOriginalResponseStayIndependentOfNewEdits() throws Exception {
         var received = new AtomicReference<String>();
         var hits = new AtomicInteger();

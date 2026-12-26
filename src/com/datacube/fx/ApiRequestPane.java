@@ -108,9 +108,15 @@ final class ApiRequestPane extends OpsPage {
         var service = button("api-sites","现场…",() -> owner.library(true));
         var review = button("api-preflight","本地核对",() -> attempt(this::inspect));
         var save = button("api-save-template","另存模板…",() -> attempt(this::saveTemplate));
-        var compare = button("api-compare","报文比对",() -> owner.tools(0,form.body()));
+        var compare = button("api-compare","草稿报文比对",() -> attempt(() -> {
+            JsonMessage.utf8(form.body(),JsonMessage.REQUEST_BYTES);
+            owner.tools(0,form.body());
+        }));
         var more = SqlActionMenus.menu("更多","api-more",save,compare,
+                button("api-to-time","选中值换算时间",() -> attempt(() -> transfer(1))),
+                button("api-to-logs","选中值查日志",() -> attempt(() -> transfer(2))),
                 button("api-release","现场验收",() -> attempt(this::release)),
+                button("api-to-history","本次联调记录",owner::history),
                 button("api-offline-open","公开样例",() -> owner.offline(template)));
         var siteRow = row(sites,fill(temporary),fill(endpoint),detach,service,more);
         var badge = title(form.method.getValue());
@@ -352,7 +358,14 @@ final class ApiRequestPane extends OpsPage {
         if (registration == null) addressLocked = true;
         submitted = rev;
         check.setText("发送前预览 · 非实发快照");
-        track("发送中 · 仅派发一次，取消不代表远端停止",operation.completion(),operation::cancel,
+        var environment = service.environment();
+        String id = template == null ? null : template.shortId();
+        var completion = operation.completion().thenApply(result -> {
+            var row = OpsHistoryPane.Row.from(result,environment,risk,id);
+            javafx.application.Platform.runLater(() -> owner.remember(row));
+            return result;
+        });
+        track("发送中 · 取消等待不代表远端停止",completion,operation::cancel,
                 result -> display(result,service,risk,rev));
     }
 
@@ -382,7 +395,7 @@ final class ApiRequestPane extends OpsPage {
         if (blocked) warning("后台释放未确认，本页停止发送");
         else if (uncertain) warning("服务端处理结果未确认。请按业务单号核对，勿直接重发。");
         else if (stale) warning("现场已变化，不回填旧响应。");
-        else status("本次已结束 · 仅本页保留报文。可预览交接摘要。");
+        else status("本次已结束 · 原文仅在本页，脱敏摘要可从「联调记录」查看。");
         controls();
     }
 
@@ -406,6 +419,14 @@ final class ApiRequestPane extends OpsPage {
             var entry = ApiTemplate.capture(group.getText(),name.getText(),version.getText(),form.risk.getValue(),request);
             ApiLibraryPane.storeTemplate(this,owner,entry);
         }
+    }
+
+    private void transfer(int type) {
+        var value = response.getSelectedText();
+        if (type == 1 ? !value.matches("[0-9]{1,15}") : !value.matches("[a-zA-Z0-9][a-zA-Z0-9._:-]{2,127}")) {
+            throw new IllegalArgumentException(type == 1 ? "请在返回报文中选中数字时间戳" : "请在返回报文中选中单个跟踪标识");
+        }
+        owner.tools(type,value);
     }
 
     private void release() {
@@ -443,7 +464,7 @@ final class ApiRequestPane extends OpsPage {
 
     @Override boolean confirmClose() {
         if (operation != null || uncertain) return confirm(this,"关闭请求标签",
-                "本机将停止等待，远端可能已处理。报文和交接摘要不会保留。","关闭标签");
+                "本机将停止等待，远端可能已处理。关闭会清空原始报文，退出应用也会清空会话摘要。","关闭标签");
         return !modified || confirm(this,"放弃当前请求草稿","未保存的正文和授权仅在本页，关闭后不会恢复。","关闭标签");
     }
 

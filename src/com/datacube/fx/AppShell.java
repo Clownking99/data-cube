@@ -183,6 +183,7 @@ public final class AppShell {
         root.sceneProperty().addListener((o, old, scene) -> {
             if (scene != null) {
                 scene.addEventFilter(KeyEvent.KEY_PRESSED, e -> {
+                    if (operations.selected()) return;
                     if (shortcuts.get(ShortcutAction.SQL_HISTORY).match(e)) {
                         e.consume();
                         openSqlHistory();

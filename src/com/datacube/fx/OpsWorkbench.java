@@ -25,6 +25,10 @@ final class OpsWorkbench {
     private final Path file;
     private final BooleanSupplier active;
     private final List<OpsPage> pages = new ArrayList<>();
+    private final javafx.collections.ObservableList<OpsHistoryPane.Row> summaries =
+            javafx.collections.FXCollections.observableArrayList();
+    private final List<ApiTemplate> recent = new ArrayList<>();
+    private final MenuButton recentMenu = new MenuButton("本次打开过的模板");
     private final ComboBox<ApiWorkspace.Registration> site = new ComboBox<>();
     private final TreeView<ApiTemplate> templates = new TreeView<>();
     private volatile ApiWorkspace catalog;
@@ -74,6 +78,7 @@ final class OpsWorkbench {
             group.getChildren().add(new TreeItem<>(t));
         }
         templates.setRoot(root);
+        if (recent.retainAll(snapshot.templates())) rebuildRecent();
         for (OpsPage page : List.copyOf(pages)) if (!page.closed()) page.catalogChanged();
     }
 
@@ -98,8 +103,41 @@ final class OpsWorkbench {
 
     void request(ApiTemplate template, ApiWorkspace.Registration selected) {
         showApis.run();
-        open(template == null ? "API · 新建请求" : "API · " + template.name(),
+        Tab tab = open(template == null ? "API · 新建请求" : "API · " + template.name(),
                 () -> new ApiRequestPane(this,template,selected));
+        if (tab != null && template != null) {
+            recent.remove(template);
+            recent.addFirst(template);
+            if (recent.size() > 5) recent.removeLast();
+            rebuildRecent();
+        }
+    }
+
+    Node recentTemplates() {
+        recentMenu.setId("start-recent-templates");
+        rebuildRecent();
+        return recentMenu;
+    }
+
+    private void rebuildRecent() {
+        recentMenu.getItems().clear();
+        for (var template : recent) {
+            var item = new MenuItem(template.label());
+            item.setOnAction(e -> request(template));
+            recentMenu.getItems().add(item);
+        }
+        show(recentMenu,!recent.isEmpty());
+    }
+
+    void remember(OpsHistoryPane.Row row) {
+        if (!active.getAsBoolean()) return;
+        if (summaries.size() >= 32) summaries.removeLast();
+        summaries.addFirst(row);
+    }
+
+    void history() {
+        for (var page : pages) if (page instanceof OpsHistoryPane && !page.closed() && tabs.selectExistingContent(page)) return;
+        open("联调记录",() -> new OpsHistoryPane(summaries));
     }
 
     void derive(ApiTemplate template) {
@@ -135,6 +173,11 @@ final class OpsWorkbench {
     }
 
     void focusData() { showData.run(); }
+
+    boolean selected() {
+        var tab = ((TabPane)tabs.getNode()).getSelectionModel().getSelectedItem();
+        return tab != null && tab.getContent() instanceof OpsPage;
+    }
 
     Node sidebar(Node data) {
         var stack = new StackPane();
@@ -172,7 +215,7 @@ final class OpsWorkbench {
         var apiList = column(site,wrap(button("ops-hosts","登记现场",() -> library(true)),
                 button("ops-collection","模板管理",() -> library(false))),
                 hint("双击模板打开新请求"),fill(templates),
-                button("ops-blank","＋ 新建请求",() -> request(null)));
+                wrap(button("ops-blank","＋ 新建请求",() -> request(null)),button("ops-history-open","联调记录",this::history)));
         var toolsList = scroll(column(title("本地工具"),
                 button("ops-sign","签名核对",() -> offline(null)),
                 button("ops-json","JSON 与报文比对",() -> tools(0,"")),
