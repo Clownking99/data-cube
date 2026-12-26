@@ -128,6 +128,51 @@ public final class ApiWorkspace {
         catch (IOException | RuntimeException failure) { return false; }
     }
 
+    /** Quick/test callers cannot address a registered production service using a different label.
+     * Compare only literal origins and decoded path segments. Never resolve hostnames to guess aliases. */
+    public void checkDestination(Registration entry, ServiceBinding service, RequestRecipe request) {
+        if (entry != null && (!isCurrent(entry) || !entry.service.equals(service))) {
+            throw new IllegalArgumentException("现场已变化，请重新绑定");
+        }
+        if (service.environment() == ServiceBinding.Environment.PRODUCTION) {
+            if (entry == null) throw new IllegalArgumentException("请选择已登记的生产服务");
+            return;
+        }
+        var target = service.destination(request);
+        for (var item : current.services()) {
+            if (item.service.environment() != ServiceBinding.Environment.PRODUCTION) continue;
+            var production = java.net.URI.create(item.service.baseUrl());
+            if (port(production) != port(target) || !host(production).equals(host(target))) continue;
+            String root = production.getPath().toLowerCase(Locale.ROOT);
+            String path = target.getPath().toLowerCase(Locale.ROOT);
+            if (entry == null || root.isEmpty() || path.equals(root) || path.startsWith(root+"/")) {
+                throw new IllegalArgumentException("目标与已登记的生产服务重合，请选择生产现场和已核准的查询模板");
+            }
+        }
+    }
+
+    private static int port(java.net.URI uri) {
+        return uri.getPort() >= 0 ? uri.getPort() : uri.getScheme().equals("https") ? 443 : 80;
+    }
+
+    private static String host(java.net.URI uri) {
+        String host = uri.getHost().toLowerCase(Locale.ROOT);
+        if (host.endsWith(".")) host = host.substring(0,host.length()-1);
+        try { return java.net.InetAddress.ofLiteral(host).getHostAddress(); }
+        catch (IllegalArgumentException e) { return host; }
+    }
+
+    /** Re-read the registry even for a quick request, since a production entry may have been added. */
+    public boolean validDestination(Registration entry, ServiceBinding service, RequestRecipe request) {
+        try {
+            String expected = diskHash;
+            checkDestination(entry,service,request);
+            if (!hash(diskText()).equals(expected) || !expected.equals(diskHash)) return false;
+            checkDestination(entry,service,request);
+            return true;
+        } catch (IOException | RuntimeException failure) { return false; }
+    }
+
     public final class QueryPermit {
         private final Registration entry;
         private final ApiTemplate template;

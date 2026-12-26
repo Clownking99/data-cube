@@ -34,6 +34,7 @@ abstract class OpsPage extends BorderPane {
     }
 
     void init() {}
+    void attach(javafx.scene.control.Tab tab) {}
     void catalogChanged() {}
     void dispose() {}
     boolean confirmClose() { return true; }

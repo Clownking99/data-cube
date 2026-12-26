@@ -39,9 +39,12 @@ final class ApiRequestPane extends OpsPage {
     private final Button send = primary("api-send","发送…",() -> attempt(this::send));
     private final Button cancel = button("api-cancel","取消等待",this::cancelOperation);
     private final Button resolve = button("api-resolve","已核对处理状态…",() -> attempt(this::resolve));
-    private final Button detach = button("api-detach","解绑",() -> attempt(() -> bind(null)));
+    private final Button detach = button("api-detach","解绑",() -> attempt(() -> switchSite(null)));
     private ApiTemplate derivedFrom;
     private final BiPredicate<String,String> confirmation;
+    private final java.util.function.BooleanSupplier switchApproval;
+    private Tab tab;
+    private boolean addressLocked;
     private ApiRequestForm form;
     private Registration bound;
     private boolean filling;
@@ -63,12 +66,21 @@ final class ApiRequestPane extends OpsPage {
     ApiRequestPane derive(ApiTemplate from) { derivedFrom = from; return this; }
 
     ApiRequestPane(OpsWorkbench owner, ApiTemplate template, Registration initial, BiPredicate<String,String> confirmation) {
+        this(owner,template,initial,confirmation,null);
+    }
+
+    ApiRequestPane(OpsWorkbench owner, ApiTemplate template, Registration initial, BiPredicate<String,String> confirmation,
+                   java.util.function.BooleanSupplier switchApproval) {
         super("api-request");
         this.owner = owner;
         this.template = template;
         this.initial = initial;
         this.confirmation = confirmation == null ? (title,info) -> confirm(this,title,info,"确认发送一次") : confirmation;
+        this.switchApproval = switchApproval == null ? () -> confirm(this,"切换目标并清空本页数据",
+                "切换后将清除会话凭据、业务参数和当前响应。需要保留草稿时，请先另开请求标签。","清空并切换") : switchApproval;
     }
+
+    @Override void attach(Tab tab) { this.tab = tab; }
 
     @Override void init() {
         filling = true;
@@ -85,7 +97,7 @@ final class ApiRequestPane extends OpsPage {
                 filling = false;
                 return;
             }
-            bind(next);
+            switchSite(next);
         });
         temporary.textProperty().addListener((o,old,next) -> {
             if (!filling) { form.clearSecrets(); dirty(); }
@@ -159,10 +171,23 @@ final class ApiRequestPane extends OpsPage {
         if (closed()) return;
         send.setDisable(!ready || busy() || blocked || uncertain);
         sites.setDisable(busy() || uncertain);
-        show(detach,bound != null);
+        show(detach,bound != null || addressLocked);
+        detach.setText(addressLocked ? "换址…" : "解绑");
+        temporary.setEditable(!addressLocked && !uncertain);
         detach.setDisable(busy() || uncertain);
         show(cancel,operation != null && busy());
         show(resolve,uncertain && !busy());
+    }
+
+    private void switchSite(Registration next) {
+        if (busy() || uncertain || closed()) return;
+        filling = true;
+        try {
+            sites.setValue(bound);
+        } finally { filling = false; }
+        if ((modified || submitted >= 0) && !switchApproval.getAsBoolean()) return;
+        if (closed() || busy() || (next != null && !owner.workspace().isCurrent(next))) return;
+        bind(next);
     }
 
     private void bind(Registration next) {
@@ -170,6 +195,7 @@ final class ApiRequestPane extends OpsPage {
         filling = true;
         try {
             bound = next;
+            addressLocked = false;
             sites.setValue(next);
             temporary.setText("");
             form.resetPayload();
@@ -179,6 +205,7 @@ final class ApiRequestPane extends OpsPage {
             show(temporary,next == null);
             sites.getStyleClass().remove("ops-production");
             if (next != null && next.service().environment() == Environment.PRODUCTION) sites.getStyleClass().add("ops-production");
+            updateTitle();
             forgetResults();
         } finally { filling = false; }
         dirty();
@@ -189,6 +216,14 @@ final class ApiRequestPane extends OpsPage {
         controls();
     }
 
+    private void updateTitle() {
+        if (tab == null) return;
+        String name = template == null ? "新建请求" : template.name()+" v"+template.version();
+        String target = bound == null ? "API" : bound.service().environment()+" · "+bound.service().site();
+        tab.setText(target+" · "+name);
+        tab.setTooltip(new Tooltip((bound == null ? "临时联调" : bound.service().caption())+"\n"+name));
+    }
+
     @Override void catalogChanged() {
         if (!ready) return;
         var workspace = owner.workspace();
@@ -196,13 +231,26 @@ final class ApiRequestPane extends OpsPage {
         try {
             sites.getItems().setAll(workspace.snapshot().services());
             if (bound != null && !workspace.isCurrent(bound)) {
-                revision++;
-                form.clearSecrets();
-                local.setText("");
                 if (operation != null) operation.cancel();
+                revision++;
+                bound = null;
+                addressLocked = false;
                 sites.setValue(null);
-                endpoint.setText("绑定已失效");
-                warning("原现场配置或许可已变化，请重新选择。旧凭据已清除。");
+                sites.getStyleClass().remove("ops-production");
+                endpoint.setTooltip(null);
+                endpoint.setText("");
+                show(endpoint,false);
+                show(temporary,true);
+                temporary.clear();
+                local.clear();
+                check.setText("本地核对");
+                form.resetPayload();
+                modified = false;
+                updateTitle();
+                forgetResults();
+                controls();
+                warning(uncertain ? "现场已变化，旧凭据已清除。上次处理结果仍须核对。"
+                        : "现场配置或许可已变化，原凭据、参数和响应已清除。请重新绑定。");
             } else sites.setValue(bound);
         } finally { filling = false; }
     }
@@ -258,6 +306,7 @@ final class ApiRequestPane extends OpsPage {
         var request = form.read();
         String prefix = bound == null && temporary.getText().isBlank() ? "" : service().prefix();
         preview(request,prefix,form.authorization());
+        if (bound == null && !temporary.getText().isBlank()) { addressLocked = true; controls(); }
         form.editor.getTabs().stream().filter(t -> t.getText().equals("核对")).findFirst()
                 .ifPresent(t -> form.editor.getSelectionModel().select(t));
         status("本机计算完成，未发送。核对供应商固定材料请用离线签名核对页。");
@@ -270,6 +319,7 @@ final class ApiRequestPane extends OpsPage {
         var service = service();
         var target = service.destination(request);
         var registration = bound;
+        owner.workspace().checkDestination(registration,service,request);
         var risk = form.risk.getValue();
         ApiWorkspace.QueryPermit permit = null;
         if (service.environment() == Environment.PRODUCTION) {
@@ -297,8 +347,9 @@ final class ApiRequestPane extends OpsPage {
         }
         ApiWorkspace workspace = owner.workspace();
         var ticket = new ApiTransport.Ticket(service,risk,request,creds,!service.tls(),permit,
-                () -> !closed() && revision == rev && (registration == null || workspace.validOnDisk(registration)));
+                () -> !closed() && revision == rev && workspace.validDestination(registration,service,request));
         operation = owner.transport.start(ticket);
+        if (registration == null) addressLocked = true;
         submitted = rev;
         check.setText("发送前预览 · 非实发快照");
         track("发送中 · 仅派发一次，取消不代表远端停止",operation.completion(),operation::cancel,
@@ -403,5 +454,6 @@ final class ApiRequestPane extends OpsPage {
         forgetResults();
         operation = null;
         bound = null;
+        tab = null;
     }
 }

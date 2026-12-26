@@ -79,8 +79,11 @@ final class OpsWorkbench {
 
     private Tab open(String name, Supplier<? extends OpsPage> create) {
         if (!active.getAsBoolean()) return null;
-        return tabs.openManagedTab(name, binding -> ManagedTabFactorySequence.create(create,
-                page -> binding.bind(page::abortFromBackground), OpsPage::init, page -> {
+        return tabs.openManagedTab(name, (tab,binding) -> ManagedTabFactorySequence.create(create,
+                page -> binding.bind(page::abortFromBackground), page -> {
+                    page.attach(tab);
+                    page.init();
+                }, page -> {
                     pages.add(page);
                     return new ContentTabPane.ManagedTabSpec(page, () -> page.requestClose(false),
                             () -> page.requestClose(true), () -> {

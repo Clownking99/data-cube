@@ -22,6 +22,41 @@ import static org.junit.jupiter.api.Assertions.*;
 class ApiWorkspaceTest {
     @TempDir Path root;
 
+    @Test void quickAndRelabelledRequestsMustRespectKnownProductionDestinations() throws Exception {
+        Path path = root.resolve("ops.json");
+        var book = new ApiWorkspace(path);
+        var quick = site("快速",Environment.TEST);
+        assertTrue(book.validDestination(null,quick,raw()));
+        var other = new ApiWorkspace(path);
+        other.register(site("正式",Environment.PRODUCTION),null);
+        assertFalse(book.validDestination(null,quick,raw()),"a concurrent registry update must require reload");
+        book.reload();
+        assertThrows(IllegalArgumentException.class,() -> book.checkDestination(null,quick,raw()));
+        var alias = new ServiceBinding("同一目标",Environment.TEST,"系统",
+                "https://PRIVATE.example.invalid.:443/%62ASE","","","","","");
+        var entry = book.register(alias,null);
+        assertFalse(book.validDestination(entry,alias,raw()));
+        var stage = new ServiceBinding("预发布",Environment.STAGING,"系统",
+                "https://private.example.invalid/base-staging","","","","","");
+        assertFalse(book.validDestination(null,stage,raw()),"quick dispatch cannot choose a production origin");
+        assertTrue(book.validDestination(book.register(stage,null),stage,raw()),
+                "an explicit different prefix is allowed on shared gateways");
+        var rootService = new ServiceBinding("共用网关",Environment.TEST,"系统",
+                "https://private.example.invalid","","","","","");
+        var lookup = new RequestRecipe("GET","/%62ase/orders","",List.of(),Auth.NONE,"",SignatureRule.none(),
+                new ResponseRule("",""));
+        assertFalse(book.validDestination(book.register(rootService,null),rootService,lookup));
+        assertFalse(book.validDestination(entry,stage,raw()));
+    }
+
+    @Test void normalizedIpv6AndExplicitPortsMatchWithoutResolvingNames() throws Exception {
+        var book = new ApiWorkspace(root.resolve("ops.json"));
+        book.register(new ServiceBinding("正式",Environment.PRODUCTION,"库存",
+                "https://[0:0:0:0:0:0:0:1]:443","","","","",""),null);
+        var alias = new ServiceBinding("快速",Environment.TEST,"库存","https://[::1]","","","","","");
+        assertFalse(book.validDestination(null,alias,raw()));
+    }
+
     private ServiceBinding site(String name, Environment environment) {
         return new ServiceBinding(name, environment,"供应网关","https://private.example.invalid/base","","","","db-local-id","cache-local-id");
     }

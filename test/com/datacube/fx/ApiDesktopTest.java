@@ -124,8 +124,12 @@ class ApiDesktopTest {
         var service = new ServiceBinding("A", ServiceBinding.Environment.TEST,"Orders","https://a.invalid","","","","","");
         var a = book.register(service,null);
         var b = book.register(new ServiceBinding("B", ServiceBinding.Environment.PRODUCTION,"Orders","https://b.invalid","","","","",""),null);
+        var confirmSwitch = new AtomicBoolean();
+        var managedTab = fx(Tab::new);
         var page = fx(() -> {
-            var p = new ApiRequestPane(owner,ApiTemplate.sample(),a,(title,info) -> {fail("unapproved request");return false;});
+            var p = new ApiRequestPane(owner,ApiTemplate.sample(),a,(title,info) -> {fail("unapproved request");return false;},
+                    confirmSwitch::get);
+            p.attach(managedTab);
             new Scene(new StackPane(p),1010,730);
             p.init();
             return p;
@@ -146,6 +150,11 @@ class ApiDesktopTest {
                 assertTrue(steps.contains("old-tenant"),page.notice.getText());
                 page.catalogChanged();
                 find(page,"api-site-choice",ComboBox.class).getSelectionModel().select(1);
+                assertEquals("FAKE",input(page,"api-token").getText());
+                assertEquals(a.service().baseUrl(),label(page,"api-destination"));
+                confirmSwitch.set(true);
+                find(page,"api-site-choice",ComboBox.class).getSelectionModel().select(1);
+                assertTrue(managedTab.getText().startsWith("生产 · B"));
                 assertTrue(input(page,"api-secret").getText().isEmpty());
                 assertTrue(input(page,"api-token").getText().isEmpty());
                 assertFalse(input(page,"api-headers").getText().contains("old-tenant"));
@@ -153,6 +162,18 @@ class ApiDesktopTest {
                 assertEquals(b.service().baseUrl(),label(page,"api-destination"));
                 fire(page,"api-send");
                 assertTrue(page.notice.getText().contains("生产环境"),page.notice.getText());
+                return null;
+            });
+            book.remove(b);
+            fx(() -> {
+                input(page,"api-token").setText("DEMO");
+                input(page,"api-body").setText(PublicSample.BODY);
+                page.catalogChanged();
+                assertTrue(input(page,"api-token").getText().isEmpty());
+                assertFalse(input(page,"api-body").getText().contains("OUT-0268"));
+                assertTrue(managedTab.getText().startsWith("API"));
+                assertTrue(input(page,"api-temporary").getText().isEmpty());
+                assertTrue(page.notice.getText().contains("已清除"));
                 return null;
             });
         } finally { fx(() -> { page.finalizeOnFx(); return null; }); }
