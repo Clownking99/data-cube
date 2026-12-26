@@ -1,0 +1,114 @@
+package com.datacube.httpdebug.protocol;
+
+import tools.jackson.databind.JsonNode;
+import java.time.Instant;
+import java.util.List;
+import java.util.Map;
+import java.util.Objects;
+
+/** Values live in a request tab. They are never part of a portable template or diagnostic message. */
+public record RequestRecipe(String method, String target, String body, List<Header> headers,
+                            Auth auth, String authName, SignatureRule signing, ResponseRule response) {
+    public enum Auth { NONE, BEARER, CUSTOM }
+    public enum Business { ACCEPTED, REJECTED, UNKNOWN }
+
+    public record Header(String name, String value) {
+        public Header { HttpFields.businessName(name); }
+        @Override public String toString() { return name; }
+    }
+
+    public record Authorization(String token, String signingKey, Instant expiresAt) {
+        public static final Authorization EMPTY = new Authorization("", "", null);
+        @Override public String toString() { return "[会话凭据]"; }
+    }
+
+    /** A response condition is a JSON Pointer and a typed scalar literal. No inference on missing values. */
+    public record ResponseRule(String pointer, String expectedJson) {
+        public static final ResponseRule NONE = new ResponseRule("", "");
+        public ResponseRule {
+            Objects.requireNonNull(expectedJson);
+            if (pointer == null || pointer.isEmpty() != expectedJson.isEmpty() || pointer.length() > 512
+                    || (!pointer.isEmpty() && !pointer.matches("(?:/(?:[^~/\\p{Cntrl}]|~[01])*)+"))) {
+                throw new IllegalArgumentException("业务成功条件需要 JSON 指针和对应的 JSON 值");
+            }
+            if (!expectedJson.isEmpty()) {
+                var value = JsonMessage.parse(expectedJson, 256);
+                if (!value.isString() && !value.isIntegralNumber() && !value.isBoolean()) {
+                    throw new IllegalArgumentException("业务成功值只能是 JSON 字符串、整数或布尔值");
+                }
+            }
+        }
+
+        public Business assess(JsonNode body) {
+            if (pointer.isEmpty() || body == null) return Business.UNKNOWN;
+            JsonNode actual = body.at(pointer);
+            if (actual.isMissingNode() || actual.isNull() || actual.isContainer()) return Business.UNKNOWN;
+            return actual.equals(JsonMessage.parse(expectedJson, 256)) ? Business.ACCEPTED : Business.REJECTED;
+        }
+    }
+
+    public RequestRecipe {
+        HttpFields.method(method);
+        HttpFields.target(target);
+        Objects.requireNonNull(body);
+        headers = List.copyOf(headers);
+        Objects.requireNonNull(auth);
+        Objects.requireNonNull(signing);
+        Objects.requireNonNull(response);
+        if (auth == Auth.CUSTOM) HttpFields.customName(authName);
+        else if (!"".equals(authName)) throw new IllegalArgumentException("请清空未启用的自定义授权头");
+        if (method.equals("GET") && !body.isEmpty()) throw new IllegalArgumentException("GET 仅支持路径和 Query，请清空正文");
+        if (!body.isEmpty()) JsonMessage.parse(body);
+        checkNames(headers.stream().map(Header::name).toList(), auth, authName, signing);
+    }
+
+    public static void checkNames(List<String> names, Auth auth, String authName, SignatureRule rule) {
+        var all = new HttpFields();
+        for (String name : names) all.business(name, "value");
+        for (String part : rule.parts()) if (part.startsWith("header:")) all.require(part.substring(7));
+        if (auth == Auth.BEARER) all.add("Authorization", "value");
+        if (auth == Auth.CUSTOM) all.add(HttpFields.customName(authName), "value");
+        for (String name : List.of(rule.timestampHeader(), rule.nonceHeader(), rule.signatureHeader())) {
+            if (!name.isEmpty()) all.business(name, "value");
+        }
+    }
+
+    public boolean requiresTls() {
+        return auth != Auth.NONE || signing.algorithm() != SignatureRule.Algorithm.NONE;
+    }
+
+    public record Frozen(String method, String target, Map<String, String> headers, byte[] body,
+                         SignatureRule.Material material, ResponseRule response, Instant createdAt) {
+        public Frozen {
+            headers = Map.copyOf(headers);
+            body = body.clone();
+        }
+        @Override public byte[] body() { return body.clone(); }
+        @Override public String toString() { return method + " · " + body.length + " 字节"; }
+    }
+
+    public Frozen freeze(String pathPrefix, Instant time, String nonce, Authorization authorization) {
+        String actual = HttpFields.target(pathPrefix + target);
+        var fields = new HttpFields();
+        if (!body.isEmpty()) fields.add("Content-Type", "application/json");
+        for (Header entry : headers) fields.business(entry.name(), entry.value());
+        byte[] bytes = JsonMessage.utf8(body, JsonMessage.REQUEST_BYTES);
+        SignatureRule.Material material = signing.sign(method, actual, fields, bytes, time, nonce, authorization.signingKey());
+        if (!signing.timestampHeader().isEmpty()) fields.business(signing.timestampHeader(), material.timestamp());
+        if (!signing.nonceHeader().isEmpty()) fields.business(signing.nonceHeader(), material.nonce());
+        if (!signing.signatureHeader().isEmpty()) fields.business(signing.signatureHeader(), material.signature());
+        if (auth != Auth.NONE) {
+            String token = authorization.token();
+            if (token == null || token.isBlank() || token.chars().anyMatch(c -> c <= 32 || c > 126)
+                    || token.equalsIgnoreCase("Bearer")) throw new IllegalArgumentException("请只填写 Token 值，不带前缀或空格");
+            if (authorization.expiresAt() != null && !time.isBefore(authorization.expiresAt())) {
+                throw new IllegalArgumentException("Token 已过期，请手动更新");
+            }
+            if (auth == Auth.BEARER) fields.add("Authorization", "Bearer " + token);
+            else fields.add(authName, token);
+        }
+        return new Frozen(method, actual, fields.snapshot(), bytes, material, response, time);
+    }
+
+    @Override public String toString() { return method + " · 请求草稿"; }
+}

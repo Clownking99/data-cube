@@ -1,0 +1,26 @@
+{
+  "fixtureId": "datacube-demo-gateway/v2.1/01",
+  "notice": "Synthetic interoperability example only. All material is public. Never use with real services.",
+  "method": "POST",
+  "path": "/gateway/v1/outbound/query",
+  "tenant": "east-01",
+  "nonce": "demo-8f20",
+  "sampleTime": "2026-12-18T10:23:45.123+08:00",
+  "publicDemoKeyUtf8": "DataCube-public-fixture-only-2026",
+  "bodyUtf8": "{\n  \"orderNo\": \"OUT-0268\",\n  \"warehouse\": \"中心库\",\n  \"includeLines\": false\n}",
+  "bodyBytes": 80,
+  "bodySha256": "864c6551f104b17965be9810d80546b7bdf4a095527247f5c25d21261027bdac",
+  "output": "HMAC-SHA256 / lowercase hex",
+  "reference": {
+    "timestamp": "1797560625",
+    "signatureInput": "POST\n/gateway/v1/outbound/query\neast-01\n1797560625\ndemo-8f20\n864c6551f104b17965be9810d80546b7bdf4a095527247f5c25d21261027bdac",
+    "signatureInputBytes": 125,
+    "signature": "9b455c05c5696148caa7c7b67a788d9ee823ab079477b76868ed69030572017d"
+  },
+  "wrongUnitExample": {
+    "timestamp": "1797560625123",
+    "signatureInput": "POST\n/gateway/v1/outbound/query\neast-01\n1797560625123\ndemo-8f20\n864c6551f104b17965be9810d80546b7bdf4a095527247f5c25d21261027bdac",
+    "signatureInputBytes": 128,
+    "signature": "2dd7c75f6bb762ec1b9db48a3faa83af3344f06ecaa0ed5f4ff66e7e1d9fde55"
+  }
+}

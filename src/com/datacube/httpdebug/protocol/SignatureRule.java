@@ -1,0 +1,148 @@
+package com.datacube.httpdebug.protocol;
+
+import javax.crypto.Mac;
+import javax.crypto.spec.SecretKeySpec;
+import java.security.GeneralSecurityException;
+import java.security.MessageDigest;
+import java.time.Instant;
+import java.util.Arrays;
+import java.util.Base64;
+import java.util.HexFormat;
+import java.util.List;
+import java.util.Locale;
+import java.util.Objects;
+import java.util.stream.Collectors;
+
+/** Declarative, ordered inputs. No callbacks, environment reads, scripts, or algorithm discovery. */
+public record SignatureRule(Algorithm algorithm, List<String> parts, Unit unit, Separator separator,
+                            Output output, KeyFormat keyFormat, String timestampHeader,
+                            String nonceHeader, String signatureHeader) {
+    public enum Algorithm { NONE, HMAC_SHA256 }
+    public enum Unit {
+        SECONDS, MILLIS;
+        public String value(Instant time) {
+            return Long.toString(this == SECONDS ? time.getEpochSecond() : time.toEpochMilli());
+        }
+        public Instant parse(String value) {
+            try {
+                long number = Long.parseLong(value);
+                return this == SECONDS ? Instant.ofEpochSecond(number) : Instant.ofEpochMilli(number);
+            } catch (RuntimeException e) { throw new IllegalArgumentException("请核对时间戳和单位"); }
+        }
+    }
+    public enum Separator {
+        LF("\n"), CRLF("\r\n"), AMPERSAND("&"), PIPE("|"), EMPTY("");
+        final String value;
+        Separator(String value) { this.value = value; }
+    }
+    public enum Output { HEX, UPPER_HEX, BASE64 }
+    public enum KeyFormat { UTF8, HEX, BASE64 }
+
+    public static SignatureRule demo() {
+        return new SignatureRule(Algorithm.HMAC_SHA256,
+                List.of("method", "path", "header:X-Tenant-Id", "timestamp", "nonce", "body-sha256"),
+                Unit.SECONDS, Separator.LF, Output.HEX, KeyFormat.UTF8, "X-Timestamp", "X-Nonce", "X-Signature");
+    }
+
+    public static SignatureRule none() {
+        return new SignatureRule(Algorithm.NONE, List.of(), Unit.SECONDS, Separator.LF, Output.HEX,
+                KeyFormat.UTF8, "", "", "");
+    }
+
+    public SignatureRule {
+        Objects.requireNonNull(algorithm);
+        parts = List.copyOf(parts);
+        Objects.requireNonNull(unit);
+        Objects.requireNonNull(separator);
+        Objects.requireNonNull(output);
+        Objects.requireNonNull(keyFormat);
+        var generated = new HttpFields();
+        for (String name : List.of(timestampHeader, nonceHeader, signatureHeader)) {
+            if (!name.isEmpty()) generated.business(name, "generated");
+        }
+        if (algorithm == Algorithm.NONE && (!parts.isEmpty() || !signatureHeader.isEmpty())) {
+            throw new IllegalArgumentException("未启用签名，请移除签名字段和签名头");
+        }
+        if (algorithm != Algorithm.NONE && (parts.isEmpty() || signatureHeader.isEmpty() || parts.size() > 32)) {
+            throw new IllegalArgumentException("请核对签名头和参与字段（1 至 32 项）");
+        }
+        var keys = new java.util.HashSet<String>();
+        for (String part : parts) {
+            if (!keys.add(part.toLowerCase(Locale.ROOT))) throw new IllegalArgumentException("签名字段重复");
+            switch (part) {
+                case "method", "path", "query", "target", "body", "body-sha256" -> {}
+                case "timestamp" -> {
+                    if (timestampHeader.isEmpty()) throw new IllegalArgumentException("缺少时间戳头名称");
+                }
+                case "nonce" -> {
+                    if (nonceHeader.isEmpty()) throw new IllegalArgumentException("缺少随机串头名称");
+                }
+                default -> {
+                    if (!part.startsWith("header:")) throw new IllegalArgumentException("不支持的签名字段");
+                    generated.business(part.substring(7), "input");
+                }
+            }
+        }
+    }
+
+    public record Material(String timestamp, String nonce, String digest, String input, String signature, int length) {
+        @Override public String toString() { return "签名输入 " + length + " 字节"; }
+    }
+
+    /** The caller passes business headers only. Authorization is injected after signing. */
+    public Material sign(String method, String target, HttpFields business, byte[] body,
+                         Instant instant, String randomValue, String key) {
+        HttpFields.method(method);
+        HttpFields.target(target);
+        String stamp = timestampHeader.isEmpty() ? "" : unit.value(instant);
+        String nonce = nonceHeader.isEmpty() ? "" : randomValue;
+        if (!nonceHeader.isEmpty() && (nonce == null || !nonce.matches("[a-zA-Z0-9_-]{1,128}"))) {
+            throw new IllegalArgumentException("随机串缺失或格式有误");
+        }
+        String digest = sha256(body);
+        int q = target.indexOf('?');
+        String input = parts.stream().map(part -> switch (part) {
+            case "method" -> method;
+            case "path" -> q < 0 ? target : target.substring(0, q);
+            case "target" -> target;
+            case "query" -> q < 0 ? "" : target.substring(q + 1);
+            case "timestamp" -> stamp;
+            case "nonce" -> nonce;
+            case "body-sha256" -> digest;
+            case "body" -> JsonMessage.decode(body);
+            default -> business.require(part.substring(7));
+        }).collect(Collectors.joining(separator.value));
+        byte[] bytes = JsonMessage.utf8(input, 2 * JsonMessage.REQUEST_BYTES);
+        String value = algorithm == Algorithm.NONE ? "" : hmac(bytes, key);
+        return new Material(stamp, nonce, digest, input, value, bytes.length);
+    }
+
+    public static String sha256(byte[] body) {
+        try {
+            return HexFormat.of().formatHex(MessageDigest.getInstance("SHA-256").digest(body));
+        } catch (GeneralSecurityException e) { throw new IllegalStateException("SHA-256 不可用"); }
+    }
+
+    private String hmac(byte[] input, String key) {
+        if (key == null || key.isBlank() || key.length() > 8192) throw new IllegalArgumentException("请填写签名密钥");
+        byte[] secret;
+        try {
+            secret = switch (keyFormat) {
+                case UTF8 -> JsonMessage.utf8(key, 8192);
+                case HEX -> HexFormat.of().parseHex(key);
+                case BASE64 -> Base64.getDecoder().decode(key);
+            };
+        } catch (IllegalArgumentException e) { throw new IllegalArgumentException("密钥编码与规则不符"); }
+        try {
+            var mac = Mac.getInstance("HmacSHA256");
+            mac.init(new SecretKeySpec(secret, "HmacSHA256"));
+            byte[] result = mac.doFinal(input);
+            return switch (output) {
+                case HEX -> HexFormat.of().formatHex(result);
+                case UPPER_HEX -> HexFormat.of().withUpperCase().formatHex(result);
+                case BASE64 -> Base64.getEncoder().encodeToString(result);
+            };
+        } catch (GeneralSecurityException e) { throw new IllegalStateException("签名计算不可用"); }
+        finally { Arrays.fill(secret, (byte) 0); }
+    }
+}
