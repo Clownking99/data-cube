@@ -117,3 +117,89 @@
     -fx-border-width: 0 0 0 3;
     -fx-padding: 6 10;
 }
+
+/* Local operations and request editors use the same semantic palette as the database workspace. */
+.ops-navigation {
+    -fx-padding: 7 8;
+    -fx-background-color: -brand-surface;
+    -fx-border-color: transparent transparent -brand-border transparent;
+}
+.ops-navigation .toggle-button {
+    -fx-background-color: transparent;
+    -fx-background-radius: 5;
+    -fx-text-fill: -brand-fg-dim;
+    -fx-padding: 4 7;
+    -fx-cursor: hand;
+}
+.ops-navigation .toggle-button:selected {
+    -fx-background-color: -brand-bg;
+    -fx-text-fill: -brand-accent;
+    -fx-font-weight: bold;
+}
+.ops-page { -fx-background-color: -brand-bg; }
+.ops-page .text-input, #ops-sidebar .combo-box { -fx-prompt-text-fill: -brand-fg-dim; }
+.ops-page .ops-code {
+    -fx-font-family: "Consolas", "Microsoft YaHei", monospace;
+    -fx-font-size: 13px;
+    -fx-text-fill: -code-fg;
+    -fx-highlight-fill: -brand-accent-solid;
+    -fx-highlight-text-fill: white;
+}
+.ops-page .ops-code .content { -fx-background-color: -code-bg; -fx-padding: 9; }
+.ops-title { -fx-font-weight: bold; -fx-font-size: 14px; -fx-text-fill: -brand-fg; }
+.ops-hint { -fx-text-fill: -brand-fg-dim; -fx-font-size: 12px; }
+.ops-primary {
+    -fx-background-color: -brand-accent-solid;
+    -fx-text-fill: white;
+    -fx-padding: 5 13;
+    -fx-background-radius: 5;
+    -fx-cursor: hand;
+    -fx-font-weight: bold;
+}
+.ops-primary:hover { -fx-background-color: derive(-brand-accent-solid,-10%); }
+.ops-primary:focused { -fx-border-color: -brand-accent; -fx-border-radius: 5; }
+.ops-notice {
+    -fx-padding: 6 10;
+    -fx-font-size: 12px;
+    -fx-text-fill: -brand-fg;
+    -fx-background-color: -brand-surface;
+}
+.ops-warning { -fx-text-fill: -warn-fg; -fx-background-color: -warn-bg; }
+.ops-production, .ops-production .list-cell {
+    -fx-text-fill: -danger-fg; -fx-background-color: -danger-bg; -fx-font-weight: bold;
+}
+#api-result { -fx-font-weight: bold; }
+.ops-card {
+    -fx-background-color: -brand-bg;
+    -fx-background-radius: 8;
+    -fx-border-color: -brand-border;
+    -fx-border-radius: 8;
+    -fx-padding: 15;
+}
+.ops-page .button.ops-action, .ops-card .button.ops-action {
+    -fx-background-color: -brand-surface;
+    -fx-border-color: -brand-border;
+    -fx-text-fill: -brand-fg;
+    -fx-padding: 4 9;
+    -fx-border-radius: 5;
+    -fx-background-radius: 5;
+    -fx-cursor: hand;
+}
+.ops-page .button.ops-action:hover, .ops-card .button.ops-action:hover { -fx-border-color: -brand-accent; }
+.ops-page .tab-pane > .tab-header-area > .tab-header-background { -fx-background-color: -brand-surface; }
+.ops-page .tab-pane > .tab-header-area > .headers-region > .tab {
+    -fx-background-color: -brand-surface;
+    -fx-padding: 4 10 5 10;
+}
+.ops-page .tab-pane > .tab-header-area > .headers-region > .tab:selected {
+    -fx-border-width: 0 0 2 0;
+    -fx-border-color: -brand-accent;
+    -fx-background-color: -brand-bg;
+}
+.ops-page .tab:selected .tab-label { -fx-text-fill: -brand-accent; -fx-font-weight: bold; }
+.ops-page .split-pane { -fx-padding: 0; -fx-background-color: -brand-bg; }
+.ops-page .split-pane-divider { -fx-background-color: -brand-border; -fx-padding: 0 2 0 1; }
+.ops-page .split-pane:vertical > .split-pane-divider { -fx-padding: 1 0 2 0; }
+.ops-page .scroll-pane, .ops-page .scroll-pane > .viewport { -fx-background-color: -brand-bg; }
+.ops-page .text-area .scroll-pane > .viewport { -fx-background-color: -code-bg; }
+.ops-page .ops-warning { -fx-padding: 6 9; -fx-background-radius: 5; }

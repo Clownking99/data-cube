@@ -1,0 +1,273 @@
+package com.datacube.fx;
+
+import com.datacube.httpdebug.runtime.ServiceTrust;
+import com.datacube.httpdebug.workspace.*;
+import com.datacube.spi.model.DbType;
+import javafx.geometry.Orientation;
+import javafx.scene.Node;
+import javafx.scene.control.*;
+import javafx.scene.layout.VBox;
+import java.nio.file.Path;
+import java.util.List;
+
+import static com.datacube.fx.OpsUi.*;
+import static com.datacube.httpdebug.workspace.ServiceBinding.Environment;
+import static com.datacube.httpdebug.workspace.ApiWorkspace.Registration;
+
+/** Local services, versioned templates and production query grants are deliberately distinct. */
+final class ApiLibraryPane extends OpsPage {
+    private record Link(String id, String name) {
+        @Override public String toString() { return name; }
+    }
+    private static final Link NONE = new Link("", "未关联");
+    private final OpsWorkbench owner;
+    private final TabPane pages = tabs("api-library-tabs");
+    private final ListView<ApiTemplate> list = new ListView<>();
+    private final TextArea preview = view("api-template-preview","选择模板，查看规则和可分享内容",10);
+    private final TextField filter = input("api-filter","按名称或路径筛选");
+    private final ComboBox<Registration> services = new ComboBox<>();
+    private final TextField site = input("api-site","如 北区");
+    private final ComboBox<Environment> environment = choice("api-env",Environment.UNBOUND,Environment.values(),Object::toString);
+    private final TextField name = input("api-service","如 供应网关");
+    private final TextField address = input("api-url","https://host:port/base");
+    private final TextField proxy = input("api-proxy","留空直连，或 http://host:port");
+    private final Label ca = hint("系统默认信任库");
+    private final ComboBox<Link> sql = new ComboBox<>(), redis = new ComboBox<>();
+    private final ComboBox<ApiTemplate> allowed = new ComboBox<>();
+    private final Label permission = hint("");
+    private String caFile = "", caHash = "";
+    private Registration selected;
+    private boolean loading;
+    private boolean ready;
+
+    ApiLibraryPane(OpsWorkbench owner) { super("api-library"); this.owner = owner; }
+
+    @Override void init() {
+        list.setId("api-templates");
+        list.setMinSize(0,0);
+        list.setPlaceholder(label("暂无匹配的模板"));
+        list.getSelectionModel().selectedItemProperty().addListener((o,old,value) ->
+                preview.setText(value == null ? "" : TemplateFile.write(value)));
+        filter.textProperty().addListener((o,old,value) -> filter());
+        var collection = column(wrap(primary("api-open-template","从模板新建",() -> withTemplate(owner::request)),
+                        button("api-check-template","核对样例",() -> withTemplate(owner::offline)),
+                        button("api-derive","派生新版",() -> withTemplate(owner::derive)),
+                        button("api-import","导入…",() -> attempt(this::importTemplate)),
+                        button("api-export","导出…",() -> withTemplate(this::exportTemplate))),
+                fill(split(Orientation.HORIZONTAL,.42,column(filter,fill(list)),column(title("可分享内容"),fill(preview)))),
+                hint("模板只包含类型、规则和公开合成样例。每个版本独立保留，双击左栏可重新打开旧版。"));
+        services.setId("api-saved-sites");
+        services.setPromptText("选择已有现场，或新建");
+        services.setMaxWidth(Double.MAX_VALUE);
+        services.valueProperty().addListener((o,old,value) -> { if (!loading) selectService(value); });
+        sql.setId("api-sql-link");
+        redis.setId("api-redis-link");
+        sql.setMaxWidth(Double.MAX_VALUE);
+        redis.setMaxWidth(Double.MAX_VALUE);
+        allowed.setId("api-allowed-template");
+        allowed.setMaxWidth(Double.MAX_VALUE);
+        allowed.setPromptText("选择查询模板和版本");
+        allowed.valueProperty().addListener((o,old,value) -> describePermission());
+        Node form = column(row(fill(services),button("api-site-add","新建",() -> selectService(null))),
+                wrap(primary("api-site-save","保存现场",() -> attempt(this::save)),
+                        button("api-site-open","新建请求",() -> attempt(() -> owner.request(null,requireSelected()))),
+                        button("api-site-remove","移除现场",() -> attempt(this::remove))),
+                field("客户现场",site),field("环境级别",environment),field("服务别名",name),
+                field("服务根地址",address),field("内网代理",proxy),
+                hint("仅登记已获授权的服务。API 代理单独配置。生产与携带凭据的请求要求 HTTPS。"),
+                wrap(button("api-site-ca","选择本机 CA…",() -> attempt(this::pickCa)),
+                        button("api-site-system","恢复默认信任",() -> trust("",""))),ca,
+                title("核对数据源"),field("数据库连接",sql),field("Redis 连接",redis),
+                hint("仅保存连接引用。读取前仍需确认同一环境、预览查询并手动执行。"),
+                title("生产查询许可"),field("模板版本",allowed),permission,
+                wrap(button("api-site-allow","核准此版本",() -> attempt(() -> grant(true))),
+                        button("api-site-revoke","撤销许可",() -> attempt(() -> grant(false)))));
+        pages.getTabs().addAll(tab("接口集合",collection),tab("现场服务",scroll(form)));
+        pages.disableProperty().bind(busyProperty());
+        var reload = button("api-reload","重载本机目录",() -> reload(true));
+        reload.disableProperty().bind(busyProperty());
+        setTop(column(row(fill(title("接口与现场")),reload)));
+        setCenter(pages);
+        reload(false);
+    }
+
+    void select(boolean showSites) { pages.getSelectionModel().select(showSites ? 1 : 0); }
+
+    private void reload(boolean reload) {
+        background("正在读取本机目录…",() -> {
+            var workspace = owner.load();
+            if (reload) workspace.reload();
+            return workspace;
+        }, workspace -> {
+            ready = true;
+            owner.refresh();
+            selectService(null);
+            status("本机目录已加载 · 选择模板或登记现场。导入不会发起连接。");
+        });
+    }
+
+    @Override void catalogChanged() {
+        if (!ready) return;
+        loading = true;
+        try {
+            var state = owner.workspace().snapshot();
+            services.getItems().setAll(state.services());
+            services.setValue(selected != null && state.services().contains(selected) ? selected : null);
+            allowed.getItems().setAll(state.templates().stream().filter(t -> t.risk() == ServiceBinding.Risk.QUERY).toList());
+            filter();
+        } finally { loading = false; }
+        describePermission();
+    }
+
+    private void filter() {
+        if (!ready) return;
+        String q = filter.getText().strip().toLowerCase(java.util.Locale.ROOT);
+        var was = list.getSelectionModel().getSelectedItem();
+        list.getItems().setAll(owner.workspace().snapshot().templates().stream().filter(t ->
+                (t.label()+" "+t.path()).toLowerCase(java.util.Locale.ROOT).contains(q)).toList());
+        if (was != null && list.getItems().contains(was)) list.getSelectionModel().select(was);
+        else list.getSelectionModel().selectFirst();
+    }
+
+    private void withTemplate(java.util.function.Consumer<ApiTemplate> action) {
+        attempt(() -> {
+            var t = list.getSelectionModel().getSelectedItem();
+            if (t == null) throw new IllegalArgumentException("请先选择一个模板版本");
+            action.accept(t);
+        });
+    }
+
+    private void importTemplate() {
+        Path file = choose(this,"选择 DataCube API 模板",null);
+        if (file == null) return;
+        background("正在核对文件结构和公开样例…",
+                () -> TemplateFile.read(TemplateFile.loadLocal(file,TemplateFile.LIMIT)), t -> storeTemplate(this,owner,t));
+    }
+
+    static void storeTemplate(OpsPage page, OpsWorkbench owner, ApiTemplate template) {
+        var previous = owner.workspace().snapshot().lastVersion(template).orElse(null);
+        var view = view("api-share-preview","",12);
+        view.setText(TemplateFile.write(template));
+        if (!confirm(page,"保存模板 · " + template.label(),column(label(template.changesFrom(previous)),view,
+                hint("请确认名称、路径、字段和成功条件不含现场数据。样例用于一致性检查，不证明来源可信。")),
+                "保存为独立版本")) {
+            page.status("已取消保存");
+            return;
+        }
+        page.background("正在保存本机模板…", () -> { owner.workspace().add(template); return template; }, saved -> {
+            owner.refresh();
+            page.status("已保存 " + saved.label() + " · 原标签不变");
+        });
+    }
+
+    private void exportTemplate(ApiTemplate t) {
+        String text = TemplateFile.write(t);
+        if (!confirm(this,"导出可分享模板", "已在右侧展示全部导出内容。请确认不含实际地址、单号或凭据。", "选择新文件")) return;
+        Path to = choose(this,"导出到新文件","datacube-api-"+t.shortId()+".json");
+        if (to == null) return;
+        background("正在写入模板…", () -> { TemplateFile.saveNew(to,text); return true; }, done -> status("模板已导出，未带出现场绑定"));
+    }
+
+    private void selectService(Registration registration) {
+        loading = true;
+        try {
+            selected = registration;
+            services.setValue(registration);
+            var s = registration == null ? null : registration.service();
+            site.setText(s == null ? "" : s.site());
+            name.setText(s == null ? "" : s.service());
+            address.setText(s == null ? "" : s.baseUrl());
+            proxy.setText(s == null ? "" : s.proxy());
+            environment.setValue(s == null ? Environment.UNBOUND : s.environment());
+            trust(s == null ? "" : s.caFile(),s == null ? "" : s.caSha256());
+            links(sql,false,s == null ? "" : s.sqlConnection());
+            links(redis,true,s == null ? "" : s.redisConnection());
+            describePermission();
+        } finally { loading = false; }
+    }
+
+    private void links(ComboBox<Link> box, boolean cache, String id) {
+        box.getItems().setAll(NONE);
+        for (var c : owner.connectionSnapshot.get()) {
+            if (cache == (c.type() == DbType.REDIS)) box.getItems().add(new Link(c.id(), c.name()+" · "+c.type()));
+        }
+        var link = box.getItems().stream().filter(i -> i.id().equals(id)).findFirst().orElse(null);
+        box.setValue(link == null ? new Link(id,"连接已不可用，请重新选择") : link);
+    }
+
+    private void trust(String path, String digest) {
+        caFile = path;
+        caHash = digest;
+        ca.setText(path.isEmpty() ? "使用 JDK 默认信任库" : "仅信任所选 CA · SHA-256 " + digest);
+    }
+
+    private void pickCa() {
+        Path path = choose(this,"选择本机 X.509 CA 证书",null);
+        if (path == null) return;
+        background("正在检查证书…",() -> ServiceTrust.inspect(path),info -> {
+            if (confirm(this,"核对受信 CA",info.subject()+"\n到期 "+info.expiresAt()+"\nSHA-256 "+info.fingerprint(),"用于此服务")) {
+                trust(path.toString(),info.fingerprint());
+                status("CA 已选择，保存现场后生效");
+            } else status("未更改信任");
+        });
+    }
+
+    private ServiceBinding read() {
+        return new ServiceBinding(site.getText(),environment.getValue(),name.getText(),address.getText(),proxy.getText(),
+                caFile,caHash,sql.getValue().id(),redis.getValue().id());
+    }
+
+    private Registration requireSelected() {
+        if (selected == null || !read().equals(selected.service()) || !owner.workspace().isCurrent(selected)) {
+            throw new IllegalArgumentException("请先选择并保存现场，或重载目录");
+        }
+        return selected;
+    }
+
+    private void save() {
+        var value = read();
+        var old = selected;
+        if (old != null && !old.service().key().equals(value.key())) {
+            throw new IllegalArgumentException("切换现场、服务别名或环境请先点新建，避免覆盖已有配置");
+        }
+        if (old != null && !confirm(this,"更新现场绑定",value.caption()+"\n"+value.baseUrl()
+                +"\n保存后原签发许可会失效，旧标签须重新绑定。","更新并撤销旧许可")) return;
+        background("正在保存现场…",() -> owner.workspace().register(value,old),saved -> {
+            owner.refresh();
+            selectService(saved);
+            status("已保存 " + saved.service().caption() + " · 凭据仍须在请求标签填写");
+        });
+    }
+
+    private void remove() {
+        var entry = requireSelected();
+        if (!confirm(this,"移除现场",entry.service().caption()+"\n仅移除本机绑定和许可，不删除接口模板或数据库连接。","移除")) return;
+        background("正在移除…",() -> { owner.workspace().remove(entry); return true; },done -> {
+            owner.refresh(); selectService(null); status("已移除本机绑定");
+        });
+    }
+
+    private void describePermission() {
+        var t = allowed.getValue();
+        permission.setText(selected == null || selected.service().environment() != Environment.PRODUCTION
+                ? "仅已保存的生产服务可核准查询。"
+                : t == null ? "选择已由现场确认只读的查询模板。" :
+                t.method()+" "+t.path()+" · "+(selected.permits(t) ? "已核准" : "未核准"));
+    }
+
+    private void grant(boolean enable) {
+        var entry = requireSelected();
+        var t = allowed.getValue();
+        if (t == null) throw new IllegalArgumentException("请先选择明确的查询版本");
+        if (entry.service().environment() != Environment.PRODUCTION) throw new IllegalArgumentException("仅用于生产查询许可");
+        var detail = view("api-query-review","",10);
+        detail.setText(TemplateFile.write(t));
+        if (!confirm(this,enable ? "确认生产查询许可" : "撤销生产查询许可",
+                column(title(entry.service().caption()),label(entry.service().baseUrl()),detail,
+                        hint("仅在业务方已确认此方法和路径无写入影响时核准。更改许可会使旧标签失效。")),
+                enable ? "确认只读并核准" : "撤销")) return;
+        background("正在更新…",() -> owner.workspace().allowQuery(entry,t,enable),saved -> {
+            owner.refresh(); selectService(saved); allowed.setValue(t); describePermission(); status("已更新查询许可");
+        });
+    }
+}

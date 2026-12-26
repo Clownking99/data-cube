@@ -16,6 +16,27 @@ import static org.junit.jupiter.api.Assertions.*;
 class RedisSessionManagerTest {
 
     @Test
+    void checkedObservationRejectsReboundLogicalDatabaseBeforeOpening() {
+        var cipher = new CredentialCipher();
+        var factory = new RecordingFactory(List.of(bytes("string"), 33L));
+        var manager = new RedisSessionManager(cipher, factory);
+        var original = redisConfig(cipher, "", "2");
+        var rebound = redisConfig(cipher, "", "5");
+        manager.register(original);
+        manager.register(rebound);
+        assertThrows(RedisException.class, () -> manager.openCheckedSession(original));
+        assertTrue(factory.opens.isEmpty());
+        var session = manager.openCheckedSession(rebound);
+        try {
+            assertEquals(5, factory.opens.getFirst().database());
+            assertEquals("string", session.type("exact-demo"));
+            assertEquals(33L, session.ttl("exact-demo"));
+        } finally { manager.closeIndependent(session); }
+        assertEquals(1, factory.closeCounts.getFirst()[0]);
+        assertFalse(manager.isConnected("redis-1"));
+    }
+
+    @Test
     void decryptsCredentialsCachesHealthySessionAndReleasesIt() {
         CredentialCipher cipher = new CredentialCipher();
         RecordingFactory factory = new RecordingFactory(List.of(bytes("PONG"), bytes("PONG")));

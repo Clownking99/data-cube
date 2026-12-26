@@ -163,7 +163,11 @@ public final class SettingsDialog {
         };
         proxyGroup.selectedToggleProperty().addListener((obs, o, n) -> syncProxyEnable.run());
         syncProxyEnable.run();
-        VBox proxyBox = new VBox(8, pDirect, pSystem, pManual, manualRow,
+        var automaticUpdate = new javafx.scene.control.CheckBox("启动时访问 GitHub 检查更新（内网建议关闭）");
+        automaticUpdate.setId("updates-on-startup");
+        automaticUpdate.setSelected(settings.startupUpdateEnabled());
+        automaticUpdate.setDisable(Boolean.getBoolean("datacube.intranet"));
+        VBox proxyBox = new VBox(8, automaticUpdate, pDirect, pSystem, pManual, manualRow,
                 new Label("跳过代理（域名/IP）："), bypassArea, proxyHint);
         proxyBox.setPadding(new Insets(10));
         TitledPane proxyPane = new TitledPane("网络代理", proxyBox);
@@ -211,6 +215,7 @@ public final class SettingsDialog {
         dialog.showAndWait().ifPresent(bt -> {
             if (bt == ButtonType.OK) {
                 scPane.apply();
+                settings.setStartupUpdateEnabled(automaticUpdate.isSelected());
                 if (themeGroup.getSelectedToggle() != null) {
                     settings.setTheme((AppSettings.Theme) themeGroup.getSelectedToggle().getUserData());
                 }

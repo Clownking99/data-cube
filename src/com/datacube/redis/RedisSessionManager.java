@@ -82,6 +82,17 @@ public final class RedisSessionManager {
     }
     public RedisSession openSession(String connId, int database) {
         Snapshot snapshot = snapshot(connId);
+        return openSnapshot(connId, database, snapshot);
+    }
+
+    /** Only open the exact target reviewed by the operator, including the logical database. */
+    public RedisSession openCheckedSession(ConnConfig expected) {
+        Snapshot selected = snapshot(expected.id());
+        if (!selected.config.equals(expected)) throw stale();
+        return openSnapshot(expected.id(), database(expected), selected);
+    }
+
+    private RedisSession openSnapshot(String connId, int database, Snapshot snapshot) {
         RedisSession created = create(snapshot.config, database);
         try {
             synchronized (this) {

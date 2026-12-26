@@ -1,0 +1,195 @@
+package com.datacube.fx;
+
+import com.datacube.httpdebug.runtime.ApiTransport;
+import com.datacube.httpdebug.workspace.ApiTemplate;
+import com.datacube.httpdebug.workspace.ApiWorkspace;
+import com.datacube.service.ConnectionManager;
+import com.datacube.spi.model.ConnConfig;
+import javafx.application.Platform;
+import javafx.scene.Node;
+import javafx.scene.control.*;
+import javafx.scene.layout.*;
+import java.io.IOException;
+import java.nio.file.Path;
+import java.util.ArrayList;
+import java.util.List;
+import java.util.function.BooleanSupplier;
+import java.util.function.Supplier;
+
+import static com.datacube.fx.OpsUi.*;
+
+/** The workspace is loaded on first explicit use. Navigation alone never contacts a service. */
+final class OpsWorkbench {
+    private final ContentTabPane tabs;
+    private final Path file;
+    private final BooleanSupplier active;
+    private final List<OpsPage> pages = new ArrayList<>();
+    private final ComboBox<ApiWorkspace.Registration> site = new ComboBox<>();
+    private final TreeView<ApiTemplate> templates = new TreeView<>();
+    private volatile ApiWorkspace catalog;
+    private Runnable showData = () -> {};
+    private Runnable showApis = () -> {};
+    private Runnable showTools = () -> {};
+    private ApiLibraryPane library;
+    final ConnectionManager connections;
+    final Supplier<List<ConnConfig>> connectionSnapshot;
+    final ApiTransport transport = new ApiTransport();
+
+    OpsWorkbench(ContentTabPane tabs, Path file, BooleanSupplier active, ConnectionManager connections,
+                 Supplier<List<ConnConfig>> connectionSnapshot) {
+        this.tabs = tabs;
+        this.file = file;
+        this.active = active;
+        this.connections = connections;
+        this.connectionSnapshot = connectionSnapshot;
+    }
+
+    synchronized ApiWorkspace load() throws IOException {
+        if (catalog == null) catalog = new ApiWorkspace(file);
+        return catalog;
+    }
+
+    ApiWorkspace workspace() {
+        if (catalog == null) throw new IllegalStateException("目录未加载");
+        return catalog;
+    }
+
+    void refresh() {
+        if (catalog == null) return;
+        var previous = site.getValue();
+        var snapshot = catalog.snapshot();
+        site.getItems().setAll(snapshot.services());
+        site.setValue(previous != null && snapshot.services().contains(previous) ? previous : null);
+        var root = new TreeItem<ApiTemplate>();
+        var groups = new java.util.LinkedHashMap<String,TreeItem<ApiTemplate>>();
+        for (var t : snapshot.templates()) {
+            var group = groups.computeIfAbsent(t.group(), name -> {
+                var item = new TreeItem<ApiTemplate>();
+                item.setGraphic(label(name));
+                item.setExpanded(true);
+                root.getChildren().add(item);
+                return item;
+            });
+            group.getChildren().add(new TreeItem<>(t));
+        }
+        templates.setRoot(root);
+        for (OpsPage page : List.copyOf(pages)) if (!page.closed()) page.catalogChanged();
+    }
+
+    private Tab open(String name, Supplier<? extends OpsPage> create) {
+        if (!active.getAsBoolean()) return null;
+        return tabs.openManagedTab(name, binding -> ManagedTabFactorySequence.create(create,
+                page -> binding.bind(page::abortFromBackground), OpsPage::init, page -> {
+                    pages.add(page);
+                    return new ContentTabPane.ManagedTabSpec(page, () -> page.requestClose(false),
+                            () -> page.requestClose(true), () -> {
+                                pages.remove(page);
+                                if (library == page) library = null;
+                                page.finalizeOnFx();
+                            }, page::abortFromBackground);
+                }));
+    }
+
+    void request(ApiTemplate template) { request(template,site.getValue()); }
+
+    void request(ApiTemplate template, ApiWorkspace.Registration selected) {
+        showApis.run();
+        open(template == null ? "API · 新建请求" : "API · " + template.name(),
+                () -> new ApiRequestPane(this,template,selected));
+    }
+
+    void derive(ApiTemplate template) {
+        showApis.run();
+        open("API · 新版本草稿", () -> new ApiRequestPane(this,null,null).derive(template));
+    }
+
+    void verifyData(ApiWorkspace.Registration binding,String selected) {
+        open("数据核对 · "+binding.service().site(),() -> new OpsDataPane(this,binding,selected));
+    }
+
+    void offline(ApiTemplate template) {
+        showTools.run();
+        open("签名核对",() -> new ApiOfflinePane(template));
+    }
+
+    void tools(int index, String first) {
+        showTools.run();
+        open("本地工具", () -> new OpsUtilitiesPane(index, first));
+    }
+
+    void library(boolean services) {
+        showApis.run();
+        if (library == null || library.closed() || !tabs.selectExistingContent(library)) {
+            open("接口与现场", () -> library = new ApiLibraryPane(this));
+        }
+        if (library != null && !library.closed()) library.select(services);
+    }
+
+    void focusData() { showData.run(); }
+
+    Node sidebar(Node data) {
+        var stack = new StackPane();
+        stack.setMinSize(0,0);
+        var group = new ToggleGroup();
+        var db = toggle("ops-data-tab","连接",group);
+        var api = toggle("ops-api-tab","接口",group);
+        var tools = toggle("ops-tools-tab","工具",group);
+        showData = () -> db.setSelected(true);
+        showApis = () -> api.setSelected(true);
+        showTools = () -> tools.setSelected(true);
+        var nav = row(db,api,tools);
+        nav.getStyleClass().add("ops-navigation");
+        site.setId("ops-default-site");
+        site.setPromptText("新标签默认现场");
+        site.setMaxWidth(Double.MAX_VALUE);
+        site.setMinWidth(0);
+        site.setOnShowing(e -> { if (catalog == null) Platform.runLater(() -> library(true)); });
+        templates.setId("ops-templates");
+        templates.setShowRoot(false);
+        templates.setMinSize(0,30);
+        templates.setCellFactory(tree -> new TreeCell<>() {
+            @Override protected void updateItem(ApiTemplate item, boolean empty) {
+                super.updateItem(item,empty);
+                setText(empty || item == null ? null : item.method() + "   " + item.name() + "  v" + item.version());
+                setGraphic(empty || item != null || getTreeItem() == null ? null : getTreeItem().getGraphic());
+            }
+        });
+        var fromSelection = (Runnable) () -> {
+            var selected = templates.getSelectionModel().getSelectedItem();
+            if (selected != null && selected.getValue() != null) request(selected.getValue());
+        };
+        templates.setOnMouseClicked(e -> { if (e.getClickCount() == 2 && e.getButton() == javafx.scene.input.MouseButton.PRIMARY) fromSelection.run(); });
+        templates.setOnKeyPressed(e -> { if (e.getCode() == javafx.scene.input.KeyCode.ENTER) fromSelection.run(); });
+        var apiList = column(site,wrap(button("ops-hosts","登记现场",() -> library(true)),
+                button("ops-collection","模板管理",() -> library(false))),
+                hint("双击模板打开新请求"),fill(templates),
+                button("ops-blank","＋ 新建请求",() -> request(null)));
+        var toolsList = scroll(column(title("本地工具"),
+                button("ops-sign","签名核对",() -> offline(null)),
+                button("ops-json","JSON 与报文比对",() -> tools(0,"")),
+                button("ops-time","时间戳换算",() -> tools(1,"")),
+                button("ops-logs","日志与配置比对",() -> tools(2,""))));
+        stack.getChildren().addAll(data,apiList,toolsList);
+        group.selectedToggleProperty().addListener((o,old,value) -> {
+            if (value == null) { if (old != null) old.setSelected(true); return; }
+            show(data,value == db);
+            show(apiList,value == api);
+            show(toolsList,value == tools);
+            if (value == api && catalog != null) refresh();
+        });
+        api.setOnAction(e -> { if (catalog == null) library(false); });
+        showData.run();
+        var sidebar = new VBox(nav,fill(stack));
+        sidebar.setId("ops-sidebar");
+        sidebar.setMinWidth(177);
+        return sidebar;
+    }
+
+    private static ToggleButton toggle(String id, String name, ToggleGroup group) {
+        var b = new ToggleButton(name);
+        b.setId(id);
+        b.setToggleGroup(group);
+        b.setMaxWidth(Double.MAX_VALUE);
+        return fill(b);
+    }
+}

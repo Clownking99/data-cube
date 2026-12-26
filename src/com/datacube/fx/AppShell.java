@@ -127,6 +127,9 @@ public final class AppShell {
     private final ShortcutSettings shortcuts = new ShortcutSettings();
     private final TreeActions treeActions = new TreeActions();
     private ConnectionTreePane connectionTree;
+    private final OpsWorkbench operations = new OpsWorkbench(contentTabs,
+            Path.of(System.getProperty("user.home"), ".datacube", "ops", "workspace-v1.json"),
+            () -> !root.isDisabled() && shutdownAttempt == null, connMgr, this::connectionSnapshot);
 
     public AppShell() {
         build();
@@ -166,11 +169,13 @@ public final class AppShell {
         connectionTree = new ConnectionTreePane(store, connMgr, treeSvc, session, treeActions, tasks);
         root.setTop(topBar(connectionTree));
 
-        SplitPane split = new SplitPane(connectionTree.getNode(),
-                startWorkspace(contentTabs, connectionTree::newConnection,
-                        connectionTree::focusConnections, this::openSqlDrafts));
+        Node sidebar = operations.sidebar(connectionTree.getNode());
+        SplitPane split = new SplitPane(sidebar,
+                startWorkspace(contentTabs, () -> { operations.focusData(); connectionTree.newConnection(); },
+                        () -> { operations.focusData(); connectionTree.focusConnections(); }, this::openSqlDrafts,
+                        start -> start.addOperations(this::openNewSqlScript, operations)));
         split.setDividerPositions(0.24);
-        SplitPane.setResizableWithParent(connectionTree.getNode(), false);
+        SplitPane.setResizableWithParent(sidebar, false);
         root.setCenter(split);
 
         // 快捷键（默认 Ctrl+Shift+H）：找回近期使用的 SQL。用事件过滤器实时匹配
@@ -201,7 +206,13 @@ public final class AppShell {
     }
 
     static Node startWorkspace(ContentTabPane tabs, Runnable create, Runnable focus, Runnable recoverWorkspace) {
+        return startWorkspace(tabs,create,focus,recoverWorkspace,start -> {});
+    }
+
+    private static Node startWorkspace(ContentTabPane tabs, Runnable create, Runnable focus, Runnable recoverWorkspace,
+                                       Consumer<WorkspaceStartPane> extend) {
         WorkspaceStartPane start = new WorkspaceStartPane(create, focus, recoverWorkspace);
+        extend.accept(start);
         start.visibleProperty().bind(tabs.emptyProperty());
         start.managedProperty().bind(start.visibleProperty());
         Node content = tabs.getNode();
@@ -217,14 +228,15 @@ public final class AppShell {
         Node logo = BrandLogo.mark(20);
 
         Button addConnBtn = new Button("＋ 新建连接");
-        addConnBtn.setOnAction(e -> treePane.newConnection());
+        addConnBtn.setOnAction(e -> { operations.focusData(); treePane.newConnection(); });
         Button refreshBtn = new Button("⟳ 刷新");
-        refreshBtn.setOnAction(e -> treePane.refresh());
-        Button newSqlBtn = new Button("🗒 新建 SQL");
+        refreshBtn.setOnAction(e -> { operations.focusData(); treePane.refresh(); });
+        Button newSqlBtn = new Button("＋ 新建 SQL");
         newSqlBtn.setOnAction(e -> {
             ConnConfig active = session.getActiveConnection();
             treeActions.openSqlEditor(active != null && active.type() == DbType.REDIS ? null : active, null);
         });
+        Button requestBtn = OpsUi.button("api-new","＋ 新建请求",() -> operations.request(null));
         MenuButton sqlFilesMenu = sqlFilesMenu();
         Button historyBtn = new Button("🕘 SQL 历史");
         historyBtn.setOnAction(e -> openSqlHistory());
@@ -275,7 +287,7 @@ public final class AppShell {
         agentChatBtn.setOnAction(event -> {if(!root.isDisabled()&&shutdownAttempt==null)agentConversations.get().open();});
         MenuButton tools=SqlActionMenus.menu("工具","workspace-tools",migrationBtn,agentModelBtn,agentChatBtn,themeBtn,settingsBtn,aboutBtn);
         javafx.scene.layout.FlowPane bar = new javafx.scene.layout.FlowPane(8,6,
-                logo,connections,newSqlBtn,sqlFilesMenu,library,openTabsBtn,tools);
+                logo,connections,newSqlBtn,requestBtn,sqlFilesMenu,library,openTabsBtn,tools);
         bar.setAlignment(Pos.CENTER_LEFT);
         bar.setPadding(new Insets(6, 12, 6, 12));
         bar.getStyleClass().add("top-bar");
@@ -289,6 +301,7 @@ public final class AppShell {
 
     /** 启动后台静默自检：仅在发现新版时在 UI 线程弹出更新提示（失败静默）。 */
     public void checkForUpdatesOnStartup() {
+        if (!settings.startupUpdateEnabled()) return;
         UpdateService service = updateService.get();
         service.checkInBackground(info -> UpdateUI.promptUpdate(service, info,
                 root.getScene() == null ? null : root.getScene().getWindow()));

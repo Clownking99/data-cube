@@ -1,0 +1,389 @@
+package com.datacube.fx;
+
+import com.datacube.httpdebug.protocol.*;
+import com.datacube.httpdebug.runtime.ApiTransport;
+import com.datacube.httpdebug.runtime.ExchangeResult;
+import com.datacube.httpdebug.workspace.*;
+import javafx.geometry.Orientation;
+import javafx.scene.Node;
+import javafx.scene.control.*;
+import javafx.scene.input.Clipboard;
+import javafx.scene.input.ClipboardContent;
+import javafx.scene.layout.VBox;
+
+import java.time.Instant;
+import java.util.List;
+import java.util.UUID;
+import java.util.function.BiPredicate;
+
+import static com.datacube.fx.OpsUi.*;
+import static com.datacube.httpdebug.workspace.ApiWorkspace.Registration;
+import static com.datacube.httpdebug.workspace.ServiceBinding.*;
+
+/** API and SQL are peers in the desktop. All request data and credentials stay inside this page. */
+final class ApiRequestPane extends OpsPage {
+    private final OpsWorkbench owner;
+    private final ApiTemplate template;
+    private final Registration initial;
+    private final ComboBox<Registration> sites = new ComboBox<>();
+    private final TextField temporary = input("api-temporary","服务根地址 · https://host:port[/prefix]");
+    private final Label endpoint = hint("");
+    private final TextArea local = view("api-material","本地核对后显示正文摘要和签名各步骤。",8);
+    private final TextArea response = view("api-response","等待一次手动发送",6);
+    private final TextArea headers = view("api-response-headers","响应头中的非标准值默认隐藏",5);
+    private final TextArea snapshot = view("api-sent","仅记录本次发送快照，不含授权、签名值和 Query",5);
+    private final TextArea handoff = view("api-handoff","收到结果后可预览交接记录",5);
+    private final Label summary = label("尚未发送");
+    private final Label check = title("本地核对");
+    private final Button send = primary("api-send","发送…",() -> attempt(this::send));
+    private final Button cancel = button("api-cancel","取消等待",this::cancelOperation);
+    private final Button resolve = button("api-resolve","已核对处理状态…",() -> attempt(this::resolve));
+    private final Button detach = button("api-detach","解绑",() -> attempt(() -> bind(null)));
+    private ApiTemplate derivedFrom;
+    private final BiPredicate<String,String> confirmation;
+    private ApiRequestForm form;
+    private Registration bound;
+    private boolean filling;
+    private boolean ready;
+    private boolean uncertain;
+    private boolean blocked;
+    private volatile long revision;
+    private volatile ApiTransport.Call operation;
+    private long submitted = -1;
+    private boolean modified;
+    private String lastSummary = "";
+    private String safeHandoff = "";
+
+    ApiRequestPane(OpsWorkbench owner, ApiTemplate template, Registration initial) {
+        this(owner,template,initial,null);
+    }
+
+    ApiRequestPane derive(ApiTemplate from) { derivedFrom = from; return this; }
+
+    ApiRequestPane(OpsWorkbench owner, ApiTemplate template, Registration initial, BiPredicate<String,String> confirmation) {
+        super("api-request");
+        this.owner = owner;
+        this.template = template;
+        this.initial = initial;
+        this.confirmation = confirmation == null ? (title,info) -> confirm(this,title,info,"确认发送一次") : confirmation;
+    }
+
+    @Override void init() {
+        filling = true;
+        form = new ApiRequestForm(this,template,this::dirty);
+        sites.setId("api-site-choice");
+        sites.setPromptText("临时联调");
+        sites.setPrefWidth(208);
+        sites.setMinWidth(98);
+        sites.valueProperty().addListener((o,old,next) -> {
+            if (filling || closed()) return;
+            if (busy() || uncertain) {
+                filling = true;
+                sites.setValue(old);
+                filling = false;
+                return;
+            }
+            bind(next);
+        });
+        temporary.textProperty().addListener((o,old,next) -> {
+            if (!filling) { form.clearSecrets(); dirty(); }
+        });
+        endpoint.setId("api-destination");
+        summary.setId("api-result");
+        check.setId("api-inspection");
+        var service = button("api-sites","现场…",() -> owner.library(true));
+        var review = button("api-preflight","本地核对",() -> attempt(this::inspect));
+        var save = button("api-save-template","另存模板…",() -> attempt(this::saveTemplate));
+        var compare = button("api-compare","报文比对",() -> owner.tools(0,form.body()));
+        var more = SqlActionMenus.menu("更多","api-more",save,compare,
+                button("api-offline-open","公开样例",() -> owner.offline(template)));
+        var siteRow = row(sites,fill(temporary),fill(endpoint),detach,service,more);
+        var badge = title(form.method.getValue());
+        badge.getStyleClass().add("tag-chip");
+        var heading = row(template == null ? form.method : badge,fill(form.target),review,send,cancel);
+        var top = column(siteRow,heading);
+        top.getStyleClass().add("ops-toolbar");
+        setTop(top);
+
+        var material = column(check,fill(local),hint("仅限本机查看。实际发送会重新生成时间戳和随机串。"));
+        var materialTab = tab("核对",null);
+        var draft = split(Orientation.HORIZONTAL,.59,form.editor,material);
+        // In a narrow split move the same inspector into the editor so every action remains reachable.
+        Runnable layout = () -> {
+            boolean compact = getWidth() < 785;
+            if (compact && !form.editor.getTabs().contains(materialTab)) {
+                draft.getItems().remove(material);
+                materialTab.setContent(material);
+                form.editor.getTabs().add(materialTab);
+            } else if (!compact && form.editor.getTabs().contains(materialTab)) {
+                form.editor.getTabs().remove(materialTab);
+                materialTab.setContent(null);
+                draft.getItems().add(material);
+                draft.setDividerPositions(.59);
+            }
+        };
+        widthProperty().addListener((o,a,b) -> layout.run());
+        var copy = button("api-copy-report","复制这份摘要",this::copy);
+        var saveRecord = button("api-save-report","导出…",() -> attempt(this::saveReport));
+        var resultTabs = tabs("api-results",tab("返回报文",response),tab("响应头",headers),
+                tab("发送快照",snapshot),tab("交接预览",column(fill(handoff),wrap(copy,saveRecord))));
+        var lookup = button("api-to-data","数据核对…",() -> attempt(this::verifyData));
+        lookup.setTooltip(new Tooltip("先在返回报文选中业务值，可带入同一现场的只读核对页"));
+        var lower = column(row(fill(summary),resolve,lookup),fill(resultTabs));
+        setCenter(split(Orientation.VERTICAL,.58,draft,lower));
+        busyProperty().addListener((o,was,busy) -> controls());
+        for (var node : List.<Node>of(form.editor,form.method,form.target,review,save,compare,temporary)) {
+            if (!node.isDisable()) node.disableProperty().bind(busyProperty());
+        }
+        filling = false;
+        show(endpoint,false);
+        controls();
+        background("读取本机现场，不连接服务…",owner::load,workspace -> {
+            ready = true;
+            bound = workspace.isCurrent(initial) ? initial : null;
+            owner.refresh();
+            bind(bound);
+            if (derivedFrom != null) {
+                form.derive(derivedFrom);
+                status("已从 "+derivedFrom.label()+" 生成可编辑草稿，未沿用凭据、现场或生产许可。");
+            }
+            if (initial != null && bound == null) warning("现场绑定已变化，请重新选择");
+            modified = false;
+        });
+    }
+
+    private void controls() {
+        if (closed()) return;
+        send.setDisable(!ready || busy() || blocked || uncertain);
+        sites.setDisable(busy() || uncertain);
+        show(detach,bound != null);
+        detach.setDisable(busy() || uncertain);
+        show(cancel,operation != null && busy());
+        show(resolve,uncertain && !busy());
+    }
+
+    private void bind(Registration next) {
+        if (uncertain) { warning("请先核对上次处理状态"); return; }
+        filling = true;
+        try {
+            bound = next;
+            sites.setValue(next);
+            temporary.setText("");
+            form.resetPayload();
+            endpoint.setText(next == null ? "" : next.service().baseUrl());
+            endpoint.setTooltip(next == null ? null : new Tooltip(next.service().caption()+"\n"+next.service().baseUrl()));
+            show(endpoint,next != null);
+            show(temporary,next == null);
+            sites.getStyleClass().remove("ops-production");
+            if (next != null && next.service().environment() == Environment.PRODUCTION) sites.getStyleClass().add("ops-production");
+            forgetResults();
+        } finally { filling = false; }
+        dirty();
+        modified = false;
+        status((template == null ? "" : template.label()+" · 合成参数待核对 · ") +
+                (next == null ? "先填写服务根地址，或选择现场。切换将清除凭据、业务值和响应。"
+                : next.service().caption()+" · 仅本页绑定。切换前请保留需要的脱敏记录。"));
+        controls();
+    }
+
+    @Override void catalogChanged() {
+        if (!ready) return;
+        var workspace = owner.workspace();
+        filling = true;
+        try {
+            sites.getItems().setAll(workspace.snapshot().services());
+            if (bound != null && !workspace.isCurrent(bound)) {
+                revision++;
+                form.clearSecrets();
+                local.setText("");
+                if (operation != null) operation.cancel();
+                sites.setValue(null);
+                endpoint.setText("绑定已失效");
+                warning("原现场配置或许可已变化，请重新选择。旧凭据已清除。");
+            } else sites.setValue(bound);
+        } finally { filling = false; }
+    }
+
+    private void forgetResults() {
+        response.setText("");
+        headers.setText("");
+        snapshot.setText("");
+        handoff.setText("");
+        summary.setText("尚未发送");
+        submitted = -1;
+        lastSummary = "";
+        safeHandoff = "";
+    }
+
+    private void dirty() {
+        if (closed() || filling) return;
+        revision++;
+        modified = true;
+        check.setText("本地核对");
+        local.clear();
+        if (submitted >= 0 && submitted != revision) summary.setText(lastSummary+" · 草稿已变更");
+        if (!busy() && !uncertain) status("当前草稿尚未核对");
+    }
+
+    private ServiceBinding service() {
+        if (bound == null) {
+            if (temporary.getText().isBlank()) throw new IllegalArgumentException("请先填写临时联调根地址，或绑定已登记服务");
+            return new ServiceBinding("临时",Environment.TEST,"本页",temporary.getText(),"","","","","");
+        }
+        if (!owner.workspace().isCurrent(bound)) throw new IllegalArgumentException("现场已变化，请重新绑定");
+        return bound.service();
+    }
+
+    private RequestRecipe.Frozen preview(RequestRecipe request, String prefix, RequestRecipe.Authorization auth) {
+        var frozen = request.freeze(prefix, Instant.now(),UUID.randomUUID().toString(),auth);
+        var m = frozen.material();
+        check.setText("本机计算 · 未发送");
+        local.setText(JsonMessage.preview("方法  " + request.method() + "\n目标  " + frozen.target() + "\n"
+                + "鉴权  " + request.auth() + (auth.expiresAt() == null ? " · 未指定有效期" : " · 到期 " + auth.expiresAt())
+                + "\n头名称  " + String.join(", ",frozen.headers().keySet().stream().sorted().toList())
+                + "\n正文  " + JsonMessage.describe(request.body()) + "\nSHA-256  " + m.digest()
+                + (m.timestamp().isEmpty() ? "" : "\n时间戳  " + m.timestamp())
+                + (m.nonce().isEmpty() ? "" : "\n随机串  " + m.nonce())
+                + (m.input().isEmpty() ? "" : "\n\n参与字段  "+String.join(" → ",request.signing().parts())
+                + "\n签名输入  " + m.length() + " 字节\n" + m.input().replace("\r","␍")
+                + "\n\n输出  " + request.signing().output() + " · 签名值已隐藏")));
+        return frozen;
+    }
+
+    private void inspect() {
+        var request = form.read();
+        String prefix = bound == null && temporary.getText().isBlank() ? "" : service().prefix();
+        preview(request,prefix,form.authorization());
+        form.editor.getTabs().stream().filter(t -> t.getText().equals("核对")).findFirst()
+                .ifPresent(t -> form.editor.getSelectionModel().select(t));
+        status("本机计算完成，未发送。核对供应商固定材料请用离线签名核对页。");
+    }
+
+    private void send() {
+        if (blocked || uncertain || !ready || busy()) return;
+        var request = form.read();
+        var creds = form.authorization();
+        var service = service();
+        var target = service.destination(request);
+        var registration = bound;
+        var risk = form.risk.getValue();
+        ApiWorkspace.QueryPermit permit = null;
+        if (service.environment() == Environment.PRODUCTION) {
+            if (template == null || registration == null || !registration.permits(template)) {
+                throw new IllegalArgumentException("生产环境只允许已在现场管理页核准的查询模板");
+            }
+            permit = owner.workspace().permit(registration,template);
+        }
+        var inspected = preview(request,service.prefix(),creds);
+        long rev = revision;
+        String details = service.caption() + " · " + risk + "\n" + request.method() + " " + target
+                + "\n路由  " + (service.proxy().isEmpty() ? "直连" : service.proxy())
+                + "\n信任  " + (service.caFile().isEmpty() ? "JDK 默认" : "本站 CA · " + service.caSha256().substring(0,12))
+                + "\n正文  " + inspected.body().length + " 字节 · 鉴权 " + request.auth() + " · " + request.signing().algorithm()
+                + "\n协议  " + (template == null ? "临时请求" : template.label())
+                + (!service.tls() ? "\n\n明文 HTTP，仅可使用无敏感数据的合成请求。确认表示报文、Query 和请求头均满足此条件。" : "")
+                + (risk == Risk.QUERY ? "" : "\n\n可能产生业务写入。超时或取消后须先核对处理结果。");
+        if (!confirmation.test(service.environment() + " · 确认发送一次", details)) {
+            status("已取消，未发送");
+            return;
+        }
+        if (closed() || busy() || rev != revision || registration != bound) {
+            warning("草稿或现场已变化，未发送");
+            return;
+        }
+        ApiWorkspace workspace = owner.workspace();
+        var ticket = new ApiTransport.Ticket(service,risk,request,creds,!service.tls(),permit,
+                () -> !closed() && revision == rev && (registration == null || workspace.validOnDisk(registration)));
+        operation = owner.transport.start(ticket);
+        submitted = rev;
+        check.setText("发送前预览 · 非实发快照");
+        track("发送中 · 仅派发一次，取消不代表远端停止",operation.completion(),operation::cancel,
+                result -> display(result,service,risk,rev));
+    }
+
+    private void display(ExchangeResult result, ServiceBinding service, Risk risk, long rev) {
+        operation = null;
+        modified = false;
+        boolean stale = rev != revision;
+        if (!result.released()) { failedRelease(); blocked = true; }
+        uncertain = result.unknownEffect() && risk != Risk.QUERY;
+        lastSummary = result.summary();
+        summary.setText(lastSummary+(stale ? " · 旧绑定" : ""));
+        response.setText(stale ? "" : result.text());
+        headers.setText(stale ? "" : result.responseHeaders());
+        var s = result.sent();
+        snapshot.setText(s == null || stale ? "" : s.time()+"\n"+s.method()+" "+s.path()+"\n头  "+s.headerNames()
+                +"\n时间戳  "+s.timestamp()+"\n随机串  "+s.nonce()+"\n正文 SHA-256  "+s.digest()
+                +"\n签名输入  "+s.inputBytes()+" 字节\n\n"+s.body());
+        safeHandoff = result.handoff(service.environment(),risk,template == null ? null : template.shortId());
+        handoff.setText(safeHandoff);
+        if (blocked) warning("后台释放未确认，本页停止发送");
+        else if (uncertain) warning("服务端处理结果未确认。请按业务单号核对，勿直接重发。");
+        else if (stale) warning("现场已变化，不回填旧响应。");
+        else status("本次已结束 · 仅本页保留报文。可预览交接摘要。");
+        controls();
+    }
+
+    private void resolve() {
+        if (uncertain && confirm(this,"确认已查明处理结果","请先通过业务查询或联系对方查明处理状态。确认后仅解除操作限制，不会发送原请求。","已核对，解锁")) {
+            uncertain = false;
+            controls();
+            status("已由操作者确认核对，原有记录保持不变。");
+        }
+    }
+
+    private void saveTemplate() {
+        var group = input("api-new-group","系统或业务模块");
+        var name = input("api-new-name","接口名称");
+        var version = input("api-new-version","如 1.0");
+        ApiTemplate original = template == null ? derivedFrom : template;
+        if (original != null) { group.setText(original.group()); name.setText(original.name()); }
+        var request = form.read();
+        if (confirm(this,"另存接口模板",column(field("分组",group),field("名称",name),field("版本",version),
+                hint("仅保留固定路径、字段名、类型和协议规则。下一步将预览实际保存内容。")),"预览")) {
+            var entry = ApiTemplate.capture(group.getText(),name.getText(),version.getText(),form.risk.getValue(),request);
+            ApiLibraryPane.storeTemplate(this,owner,entry);
+        }
+    }
+
+    private void verifyData() {
+        if (bound == null || !owner.workspace().isCurrent(bound)) {
+            throw new IllegalArgumentException("请先绑定已登记的现场与数据源");
+        }
+        String value = response.getSelectedText();
+        if (value.length() > 512 || value.chars().anyMatch(Character::isISOControl)) {
+            throw new IllegalArgumentException("请只选择需要核对的一项业务值，最多 512 个字符");
+        }
+        owner.verifyData(bound,value);
+    }
+
+    private void copy() {
+        if (safeHandoff.isEmpty()) { warning("暂无可交接的记录"); return; }
+        var content = new ClipboardContent();
+        content.putString(safeHandoff);
+        status(Clipboard.getSystemClipboard().setContent(content) ? "已复制预览中的脱敏摘要" : "无法写入剪贴板");
+    }
+
+    private void saveReport() {
+        if (safeHandoff.isEmpty()) throw new IllegalArgumentException("暂无记录");
+        var path = choose(this,"将脱敏摘要导出到新文件","api-summary.txt");
+        if (path == null) return;
+        var value = safeHandoff;
+        background("正在导出脱敏摘要…",() -> { TemplateFile.saveNew(path,value); return true; },ok -> status("已导出交接摘要"));
+    }
+
+    @Override boolean confirmClose() {
+        if (operation != null || uncertain) return confirm(this,"关闭请求标签",
+                "本机将停止等待，远端可能已处理。报文和交接摘要不会保留。","关闭标签");
+        return !modified || confirm(this,"放弃当前请求草稿","未保存的正文和授权仅在本页，关闭后不会恢复。","关闭标签");
+    }
+
+    @Override void dispose() {
+        revision++;
+        if (form != null) form.dispose();
+        local.setText("");
+        forgetResults();
+        operation = null;
+        bound = null;
+    }
+}

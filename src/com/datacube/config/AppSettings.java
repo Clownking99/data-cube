@@ -53,6 +53,8 @@ public final class AppSettings {
     private static final String KEY_PROXY_HOST = "net.proxy.host";
     private static final String KEY_PROXY_PORT = "net.proxy.port";
     private static final String KEY_PROXY_BYPASS = "net.proxy.bypass";
+    private static final String KEY_STARTUP_UPDATE = "updates.checkOnStartup";
+    private boolean startupUpdate;
 
     /** 结果集默认最大保留行数（0 表示不限制）。 */
     public static final int DEFAULT_MAX_RESULT_ROWS = 2000;
@@ -123,6 +125,17 @@ public final class AppSettings {
 
     public ProxySettings getProxySettings() { return proxySettings; }
 
+    /** A fresh or unreadable configuration must never contact GitHub at startup. */
+    public boolean startupUpdateEnabled() {
+        return startupUpdate && !Boolean.getBoolean("datacube.intranet");
+    }
+
+    public void setStartupUpdateEnabled(boolean enabled) {
+        if (Boolean.getBoolean("datacube.intranet") || enabled == startupUpdate) return;
+        startupUpdate = enabled;
+        save();
+    }
+
     public void setProxySettings(ProxySettings settings) {
         if (settings != null && !settings.equals(proxySettings)) {
             proxySettings = settings;
@@ -173,6 +186,7 @@ public final class AppSettings {
             }
         }
         proxySettings = loadProxy(p);
+        startupUpdate = Boolean.parseBoolean(p.getProperty(KEY_STARTUP_UPDATE, "false"));
     }
 
     /** 容错解析代理设置：未知模式/非法 MANUAL 主机或端口降级 DIRECT，绝不阻断启动。 */
@@ -225,6 +239,7 @@ public final class AppSettings {
         p.setProperty(KEY_MAX_RESULT_ROWS, Integer.toString(maxResultRows.get()));
         p.setProperty(KEY_MAX_HEAP_MB, Integer.toString(maxHeapMb.get()));
         p.setProperty(KEY_THEME, theme.get().name());
+        p.setProperty(KEY_STARTUP_UPDATE, Boolean.toString(startupUpdate));
         ProxySettings proxy = proxySettings;
         p.setProperty(KEY_PROXY_MODE, proxy.mode().name());
         p.setProperty(KEY_PROXY_HOST, proxy.host());

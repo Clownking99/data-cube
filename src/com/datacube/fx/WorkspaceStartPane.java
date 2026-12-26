@@ -10,6 +10,31 @@ import javafx.scene.layout.VBox;
 
 /** Empty-workspace guidance; actions are explicit and have no database dependencies. */
 final class WorkspaceStartPane extends VBox {
+    void addOperations(Runnable newSql, OpsWorkbench ops) {
+        var connections = (HBox) getChildren().get(2);
+        var recovery = getChildren().size() > 4 ? getChildren().get(4) : null;
+        getChildren().clear();
+        setMaxWidth(590);
+        setSpacing(14);
+        var heading = OpsUi.title("DataCube");
+        heading.setStyle("-fx-font-size: 24px");
+        var api = OpsUi.column(OpsUi.title("接口联调"),
+                OpsUi.hint("从公开样例核对签名，或直接新建 HTTP 请求。无需数据库连接。"),
+                OpsUi.wrap(OpsUi.primary("start-new-request", "新建请求", () -> ops.request(null)),
+                        OpsUi.button("start-api-library", "打开联调模板", () -> ops.library(false)),
+                        OpsUi.button("start-sign-inspect", "离线签名核对", () -> ops.offline(null))));
+        var db = OpsUi.column(OpsUi.title("数据管理"),
+                OpsUi.hint("连接 PostgreSQL、Oracle 或 Redis，也可以先写离线脚本。"), connections);
+        connections.getChildren().addFirst(OpsUi.button("start-new-sql", "新建 SQL", newSql));
+        if (recovery != null) connections.getChildren().add(recovery);
+        api.getStyleClass().add("ops-card");
+        db.getStyleClass().add("ops-card");
+        getChildren().addAll(OpsUi.row(BrandLogo.mark(32),heading,OpsUi.hint("内网运维工作台")),api,db,
+                OpsUi.wrap(OpsUi.hint("本地工具"),OpsUi.button("start-json-compare","报文比对",() -> ops.tools(0,"")),
+                        OpsUi.button("start-time","时间戳换算",() -> ops.tools(1,"")),
+                        OpsUi.button("start-logs","日志与配置",() -> ops.tools(2,""))));
+    }
+
     WorkspaceStartPane(Runnable createConnection, Runnable focusConnections, Runnable recoverWorkspace) {
         this(createConnection, focusConnections);
         if (recoverWorkspace != null) {

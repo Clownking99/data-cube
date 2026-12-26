@@ -392,6 +392,14 @@ public final class ConnectionManager {
         return redis.openSession(connId, database);
     }
 
+    /** Open a dedicated Redis read session only for the unchanged site binding. */
+    public RedisSession openCheckedRedisSession(ConnConfig expected) {
+        if (expected.type() != DbType.REDIS || !expected.equals(config(expected.id()))) {
+            throw new IllegalStateException("Redis 连接已变化");
+        }
+        return redis.openCheckedSession(expected);
+    }
+
     /** 关闭并解除一个独立 Redis 标签会话的生命周期跟踪。 */
     public void closeRedisSession(RedisSession session) {
         redis.closeIndependent(session);
