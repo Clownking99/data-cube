@@ -1,0 +1,118 @@
+package com.datacube.httpdebug.runtime;
+
+import com.datacube.httpdebug.protocol.JsonMessage;
+import com.datacube.httpdebug.protocol.RequestRecipe;
+import com.datacube.httpdebug.workspace.ServiceBinding;
+import tools.jackson.databind.JsonNode;
+import java.net.http.HttpHeaders;
+import java.time.Instant;
+import java.util.List;
+import java.util.Locale;
+import java.util.Map;
+import java.util.Set;
+import java.util.stream.Collectors;
+
+/** Only the current tab owns the response text. Handoffs are rebuilt from closed vocabularies. */
+public record ExchangeResult(Instant started, long millis, int httpStatus, State state, boolean dispatched,
+                             boolean released, RequestRecipe.Business business, Snapshot sent,
+                             String responseHeaders, String text, int bodyBytes) {
+    public enum State {
+        RESPONSE("已收到响应"), CANCELLED("已取消等待"), TIMEOUT("等待超时"), TRANSPORT("连接失败或中断"),
+        TRUST("证书或信任配置检查失败"), CHANGED("目标、策略或时效已变化，请重新核对"),
+        INVALID("请求校验未通过"), LIMIT("响应超限，已截断"), ENCODING("不支持的编码或压缩"),
+        INVALID_JSON("响应 JSON 无效"), FORMAT("未声明 JSON 或无正文"), HEADERS("响应头超出限额");
+        public final String label;
+        State(String label) { this.label = label; }
+    }
+
+    /** No authorization, signature header, raw query or business header values in a retained snapshot. */
+    public record Snapshot(String method, String path, String headerNames, String body, Instant time,
+                           String timestamp, String nonce, String digest, int inputBytes) {
+        static Snapshot from(RequestRecipe.Frozen value) {
+            String path = value.target().split("\\?", 2)[0];
+            return new Snapshot(value.method(), path,
+                    String.join(", ", value.headers().keySet().stream().sorted().toList()),
+                    JsonMessage.preview(JsonMessage.decode(value.body())), value.createdAt(), value.material().timestamp(),
+                    value.material().nonce(), value.material().digest(), value.material().length());
+        }
+        @Override public String toString() { return method + " · 发送快照"; }
+    }
+
+    static boolean headersWithinBudget(HttpHeaders headers) {
+        long length = 0;
+        int count = 0;
+        for (var entry : headers.map().entrySet()) for (var value : entry.getValue()) {
+            length += entry.getKey().length() + value.length() + 4L;
+            if (++count > 64 || length > 32768) return false;
+        }
+        return true;
+    }
+
+    private static String displayHeaders(HttpHeaders headers) {
+        Set<String> visible = Set.of("content-type", "content-length", "content-encoding", "date", "retry-after");
+        return headers.map().entrySet().stream().map(e -> e.getKey() + ": "
+                + (visible.contains(e.getKey().toLowerCase(Locale.ROOT)) ? String.join(", ", e.getValue()) : "••••"))
+                .collect(Collectors.joining("\n"));
+    }
+
+    static ExchangeResult read(Instant start, long elapsed, int status, HttpHeaders headers,
+                               ResponseBody.Bytes body, RequestRecipe.Frozen frozen) {
+        State state = State.RESPONSE;
+        String text = "";
+        RequestRecipe.Business business = RequestRecipe.Business.UNKNOWN;
+        List<String> types = headers.allValues("Content-Type");
+        String type = types.size() == 1 ? types.getFirst().toLowerCase(Locale.ROOT) : "";
+        String mime = type.split(";", 2)[0].strip();
+        boolean json = "application/json".equals(mime) || mime.endsWith("+json");
+        boolean encoding = headers.allValues("Content-Encoding").stream().allMatch("identity"::equalsIgnoreCase)
+                && java.util.Arrays.stream(type.split(";")).map(String::strip).filter(t -> t.startsWith("charset"))
+                .allMatch(t -> t.matches("charset\\s*=\\s*(?:utf-8|\"utf-8\")"));
+        boolean allowedHeaders = headersWithinBudget(headers);
+        if (!allowedHeaders) state = State.HEADERS;
+        else if (!encoding) state = State.ENCODING;
+        else if (body.truncated()) state = State.LIMIT;
+        else {
+            try { text = JsonMessage.decode(body.value()); }
+            catch (IllegalArgumentException e) { state = State.ENCODING; }
+            if (state == State.RESPONSE) {
+                if (json && !text.isEmpty()) {
+                    try {
+                        JsonNode tree = JsonMessage.parse(text, JsonMessage.RESPONSE_BYTES);
+                        if (status >= 200 && status < 300) business = frozen.response().assess(tree);
+                    } catch (IllegalArgumentException e) { state = State.INVALID_JSON; }
+                } else state = State.FORMAT;
+            }
+        }
+        return new ExchangeResult(start, elapsed, status, state, true, true, business,
+                Snapshot.from(frozen), allowedHeaders ? displayHeaders(headers) : "", JsonMessage.preview(text), body.value().length);
+    }
+
+    public boolean unknownEffect() {
+        return dispatched && business != RequestRecipe.Business.ACCEPTED;
+    }
+
+    public String summary() {
+        String status = httpStatus == 0 ? "" : "HTTP " + httpStatus + " · ";
+        String detail = !dispatched ? "尚未发送" : switch (business) {
+            case ACCEPTED -> "业务通过";
+            case REJECTED -> "业务未通过";
+            case UNKNOWN -> httpStatus == 401 || httpStatus == 403 ? "请核对鉴权与权限" :
+                    httpStatus >= 300 && httpStatus < 400 ? "未跟随跳转" : "业务结果未知";
+        };
+        return status + state.label + " · " + detail + " · " + millis + " ms"
+                + (!released ? " · 后台未完全释放" : "");
+    }
+
+    public String handoff(ServiceBinding.Environment environment, ServiceBinding.Risk risk, String templateCode) {
+        String code = templateCode != null && templateCode.matches("[a-f0-9]{12}") ? templateCode : "临时请求";
+        String next = !dispatched ? "核对本地配置" :
+                unknownEffect() && risk != ServiceBinding.Risk.QUERY ? "服务端结果未知，先核对处理状态，禁止直接重发" :
+                httpStatus == 401 || httpStatus == 403 ? "核对授权来源和有效期" :
+                business == RequestRecipe.Business.ACCEPTED ? "按需核对业务结果" : "请用同版本公开样例核对协议";
+        return "DataCube · 联调交接\n协议版本标识  " + code + "\n环境  " + environment + " · " + risk
+                + "\n开始  " + started + "\n方法  " + (sent == null ? "未派发" : sent.method())
+                + "\n结果  " + summary() + "\n下一步  " + next;
+    }
+
+    @Override public String toString() { return summary(); }
+}

@@ -1,0 +1,195 @@
+package com.datacube.httpdebug.runtime;
+
+import com.datacube.httpdebug.protocol.PublicSample;
+import com.datacube.httpdebug.protocol.RequestRecipe;
+import com.datacube.httpdebug.protocol.SignatureRule;
+import com.datacube.httpdebug.workspace.ServiceBinding;
+import com.sun.net.httpserver.HttpServer;
+import org.junit.jupiter.api.AfterEach;
+import org.junit.jupiter.api.BeforeEach;
+import org.junit.jupiter.api.Test;
+import org.junit.jupiter.params.ParameterizedTest;
+import org.junit.jupiter.params.provider.ValueSource;
+
+import java.io.IOException;
+import java.net.InetSocketAddress;
+import java.net.URI;
+import java.nio.charset.StandardCharsets;
+import java.time.Duration;
+import java.util.List;
+import java.util.concurrent.CountDownLatch;
+import java.util.concurrent.TimeUnit;
+import java.util.concurrent.atomic.AtomicInteger;
+import java.util.concurrent.atomic.AtomicReference;
+
+import static com.datacube.httpdebug.protocol.RequestRecipe.*;
+import static com.datacube.httpdebug.runtime.ExchangeResult.State;
+import static com.datacube.httpdebug.workspace.ServiceBinding.*;
+import static org.junit.jupiter.api.Assertions.*;
+
+class ApiTransportTest {
+    private final AtomicInteger hits = new AtomicInteger();
+    private final AtomicReference<String> observed = new AtomicReference<>();
+    private final CountDownLatch started = new CountDownLatch(1), end = new CountDownLatch(1);
+    private HttpServer peer;
+    private ServiceBinding service;
+    private final ApiTransport transport = new ApiTransport();
+    private static final String JSON = "{\"code\":0,\"trace\":\"PRIVATE_TRACE\"}";
+
+    @BeforeEach void setup() throws Exception {
+        peer = HttpServer.create(new InetSocketAddress("127.0.0.1",0), 0);
+        peer.createContext("/", exchange -> {
+            try (exchange) {
+                hits.incrementAndGet();
+                var path = exchange.getRequestURI().getRawPath();
+                var requestHeaders = exchange.getRequestHeaders();
+                observed.set(exchange.getRequestMethod() + " " + exchange.getRequestURI().toASCIIString() + "\n"
+                        + requestHeaders.get("X-Test") + "\n" + requestHeaders.getFirst("Content-Type") + "\n"
+                        + new String(exchange.getRequestBody().readAllBytes(), StandardCharsets.UTF_8));
+                if (path.endsWith("/drop")) return;
+                var headers = exchange.getResponseHeaders();
+                headers.add("Content-Type", path.endsWith("/html") ? "text/html" : "application/json; charset=utf-8");
+                headers.add("Set-Cookie", "super-secret");
+                if (path.endsWith("/redirect")) headers.add("Location", "/trap");
+                if (path.endsWith("/gzip")) headers.add("Content-Encoding", "gzip");
+                if (path.endsWith("/headers")) for (int i=0; i<70; i++) headers.add("X-Info", "hdr" + i);
+                byte[] payload = (path.endsWith("/invalid") ? "{bad" : JSON).getBytes(StandardCharsets.UTF_8);
+                int status = path.endsWith("/redirect") ? 307 : path.endsWith("/auth") ? 401 : 200;
+                exchange.sendResponseHeaders(status, path.endsWith("/stop") ? payload.length + 1 : payload.length);
+                if (path.endsWith("/slow")) {
+                    exchange.getResponseBody().write('{');
+                    exchange.getResponseBody().flush();
+                    started.countDown();
+                    try { end.await(6, TimeUnit.SECONDS); } catch (InterruptedException e) { Thread.currentThread().interrupt(); }
+                    return;
+                }
+                exchange.getResponseBody().write(payload);
+            } catch (IOException ignored) { /* cancellation closes the synthetic stream */ }
+        });
+        peer.start();
+        service = new ServiceBinding("North", Environment.TEST, "Synthetic",
+                "http://127.0.0.1:" + peer.getAddress().getPort() + "/api/", "", "", "", "", "");
+    }
+
+    @AfterEach void stop() { end.countDown(); peer.stop(0); }
+
+    private RequestRecipe draft(String path) {
+        return new RequestRecipe("POST", path, PublicSample.BODY, List.of(new Header("X-Test","observed-only")),
+                Auth.NONE, "", SignatureRule.none(), new ResponseRule("/code","0"));
+    }
+
+    private ApiTransport.Ticket ticket(String path) {
+        return new ApiTransport.Ticket(service, Risk.WRITE, draft(path), Authorization.EMPTY, true, false, () -> true);
+    }
+
+    private ExchangeResult run(String path) throws Exception {
+        return transport.start(ticket(path)).completion().get(10, TimeUnit.SECONDS);
+    }
+
+    @Test void peerGetsExactlyOneFrozenBodyAndPathWithNoRedirectOrSecretSharing() throws Exception {
+        var ticket = ticket("/order?tag=%E4%B8%AD&tag=%20");
+        var result = transport.start(ticket).completion().get(10, TimeUnit.SECONDS);
+        assertThrows(IllegalStateException.class, () -> transport.start(ticket));
+        assertEquals(State.RESPONSE, result.state());
+        assertTrue(result.released());
+        assertEquals(Business.ACCEPTED, result.business());
+        assertEquals("POST /api/order?tag=%E4%B8%AD&tag=%20\n[observed-only]\napplication/json\n" + PublicSample.BODY, observed.get());
+        assertEquals(1, hits.get());
+        assertEquals(PublicSample.BODY, result.sent().body());
+        assertEquals(JSON, result.text());
+        assertFalse(result.responseHeaders().contains("super-secret"));
+        for (String sensitive : List.of("PRIVATE_TRACE", "North", "127.0.0.1", "observed-only", "super-secret", "OUT-0268", "/api")) {
+            assertFalse(result.handoff(Environment.TEST, Risk.WRITE, "arbitrary-text").contains(sensitive));
+            assertFalse(result.toString().contains(sensitive));
+        }
+    }
+
+    @Test void staleOrUnapprovedBindingNeverDispatches() throws Exception {
+        var stale = new ApiTransport.Ticket(service, Risk.QUERY, draft("/order"), Authorization.EMPTY, true, false, () -> false);
+        var result = transport.start(stale).completion().get(4, TimeUnit.SECONDS);
+        assertEquals(State.CHANGED, result.state());
+        assertFalse(result.dispatched());
+        assertThrows(IllegalArgumentException.class, () -> new ApiTransport.Ticket(service, Risk.QUERY, draft("/test"), Authorization.EMPTY, false, false, () -> true));
+        assertThrows(IllegalArgumentException.class, () -> service.destination(PublicSample.request(SignatureRule.demo())));
+        var prod = new ServiceBinding("North", Environment.PRODUCTION, "OPS", "https://example.invalid", "", "", "", "", "");
+        assertThrows(IllegalArgumentException.class, () -> new ApiTransport.Ticket(prod, Risk.QUERY, draft("/test"), Authorization.EMPTY, false, false, () -> true));
+        assertThrows(IllegalArgumentException.class, () -> new ApiTransport.Ticket(prod, Risk.WRITE, draft("/test"), Authorization.EMPTY, false, true, () -> true));
+        assertEquals(0, hits.get());
+    }
+
+    @Test void getAndStatusWithoutBusinessSuccess() throws Exception {
+        var get = new RequestRecipe("GET", "/order", "", List.of(), Auth.NONE, "", SignatureRule.none(), ResponseRule.NONE);
+        var ticket = new ApiTransport.Ticket(service, Risk.QUERY, get, Authorization.EMPTY, true, false, () -> true);
+        var result = transport.start(ticket).completion().get(8, TimeUnit.SECONDS);
+        assertEquals("GET /api/order\nnull\nnull\n", observed.get());
+        assertEquals(Business.UNKNOWN, result.business());
+        assertEquals(200, result.httpStatus());
+        assertFalse(result.summary().contains("业务通过"));
+    }
+
+    @ParameterizedTest @ValueSource(strings = {"/redirect","/auth","/drop","/stop","/invalid","/html","/gzip","/headers"})
+    void incompleteRejectedAndAmbiguousOutcomesCannotPassOrReplay(String path) throws Exception {
+        var result = run(path);
+        assertEquals(1, hits.get());
+        assertTrue(result.unknownEffect());
+        assertTrue(result.handoff(Environment.TEST, Risk.WRITE, null).contains("禁止直接重发"));
+        assertEquals(Business.UNKNOWN, result.business());
+        switch (path) {
+            case "/redirect" -> assertEquals(307, result.httpStatus());
+            case "/auth" -> assertEquals(401, result.httpStatus());
+            case "/invalid" -> assertEquals(State.INVALID_JSON, result.state());
+            case "/html" -> assertEquals(State.FORMAT, result.state());
+            case "/gzip" -> assertEquals(State.ENCODING, result.state());
+            case "/headers" -> assertEquals(State.HEADERS, result.state());
+            default -> assertEquals(State.TRANSPORT, result.state());
+        }
+    }
+
+    @Test void bodyBudgetRejectsPartialJson() throws Exception {
+        var result = new ApiTransport(Duration.ofSeconds(4), 10).start(ticket("/cap")).completion().get(8, TimeUnit.SECONDS);
+        assertEquals(State.LIMIT, result.state());
+        assertEquals(10, result.bodyBytes());
+        assertTrue(result.text().isEmpty());
+        assertEquals(Business.UNKNOWN, result.business());
+    }
+
+    @Test void realCancellationWaitsForClientReleaseAndDoesNotInitiateRetry() throws Exception {
+        var call = transport.start(ticket("/slow"));
+        assertTrue(started.await(5, TimeUnit.SECONDS));
+        call.completion().cancel(true);
+        call.cancel();
+        call.cancel();
+        var result = call.completion().get(6, TimeUnit.SECONDS);
+        assertEquals(State.CANCELLED, result.state());
+        assertTrue(result.unknownEffect());
+        assertTrue(result.released());
+        assertEquals(1,hits.get());
+        end.countDown();
+        assertEquals(Business.ACCEPTED,run("/next").business());
+        assertEquals(2,hits.get());
+    }
+
+    @Test void deadlineIncludesBodyRead() throws Exception {
+        var call = new ApiTransport(Duration.ofMillis(1200), 4096).start(ticket("/slow"));
+        assertTrue(started.await(4, TimeUnit.SECONDS));
+        var result = call.completion().get(6, TimeUnit.SECONDS);
+        assertEquals(State.TIMEOUT, result.state());
+        assertTrue(result.unknownEffect());
+        assertEquals(1,hits.get());
+    }
+
+    @ParameterizedTest @ValueSource(strings={"file:/tmp/local","http://user@host","http://x:0","http://x:8080/a?b=",
+            "https://x:65536","http://a/../b","https://x/%2f","http://x#part","http:///nohost"})
+    void malformedLocalBindingsAreRejected(String value) {
+        assertThrows(IllegalArgumentException.class, () -> new ServiceBinding("Demo",Environment.TEST,"API",value,"","","","",""));
+    }
+
+    @Test void proxyNeverFallsBackToSystemSettings() {
+        assertEquals(List.of(java.net.Proxy.NO_PROXY), ServiceTrust.route(service).select(URI.create(service.baseUrl())));
+        var local = new ServiceBinding("North", Environment.TEST,"API","https://example.invalid",
+                "http://proxy.invalid:8123","","","","");
+        var selected = ServiceTrust.route(local).select(URI.create(local.baseUrl())).getFirst();
+        assertEquals(java.net.Proxy.Type.HTTP, selected.type());
+        assertEquals(8123, ((InetSocketAddress) selected.address()).getPort());
+    }
+}
