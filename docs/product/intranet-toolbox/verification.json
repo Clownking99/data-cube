@@ -1,0 +1,197 @@
+{
+  "schema": "datacube.toolbox.local-verification/1",
+  "date": "2026-12-26",
+  "platform": "Windows x64",
+  "jdk": "25.0.1",
+  "gradle": "9.2.0",
+  "baseCommit": "cc7a5d7efd2b0a04f8bb9bb661a974033becf701",
+  "source": {
+    "commit": "5c85fcc5068377537d13ff8e6363c1c1040b74fa",
+    "paths": 1102,
+    "rawMatches": 215,
+    "lineEndingOnly": 887,
+    "missing": [],
+    "different": [],
+    "gitBlobListSha256": "5cd40257236a4f20e1892b834101ef84f0e9f896457005532cdac67d096b2b93"
+  },
+  "targeted": {
+    "stage": "all-d9feb48e59",
+    "command": "--offline --no-daemon --console=plain --max-workers=4 -I scripts/verification/isolated.gradle test --tests com.datacube.httpdebug.* --tests com.datacube.export.SafeResultFilePublisherIdentityTest --tests com.datacube.fx.Api*Test --tests com.datacube.fx.Ops*Test --tests com.datacube.fx.*Workspace*Test --tests com.datacube.fx.*Close*Test --tests com.datacube.fx.*Shutdown*Test --tests com.datacube.config.AppSettingsTest --tests com.datacube.redis.RedisSessionManagerTest --tests com.datacube.fx.SettingsDialogProxyTest --tests com.datacube.fx.AppShell*Test",
+    "verifiedInputs": 1102,
+    "inputsSha256": "94c52521fd1f84a81cfff13c2f3522ec545b75f6db4f9ae408eeb3ad4a035baa",
+    "exit": 0,
+    "main": {
+      "suites": 41,
+      "tests": 396,
+      "skips": 0,
+      "passed": 396,
+      "failures": 0,
+      "errors": 0,
+      "xmlDigest": "393d95149652ca30a3c055e43f103b1e6336d0562ea358ff6f1803d9ecbc466a",
+      "opsAndApiTests": 118,
+      "liveSkips": []
+    }
+  },
+  "targetedToFullChanges": [
+    "build.gradle",
+    "docs/product/intranet-toolbox/usage.md",
+    "scripts/verification/probes/ApiDesktopImageProbe.java"
+  ],
+  "full": {
+    "stage": "full-59e0c7e2f0",
+    "command": "--offline --no-daemon --console=plain --max-workers=4 -I scripts/verification/isolated.gradle clean :buildSrc:test --rerun test",
+    "verifiedInputs": 1102,
+    "inputsSha256": "45ce36f149b7921f66634b160ac17df0a1944ea6bbb2a11879213b7073ee609a",
+    "exit": 0,
+    "main": {
+      "suites": 450,
+      "tests": 6563,
+      "skips": 3,
+      "passed": 6560,
+      "failures": 0,
+      "errors": 0,
+      "xmlDigest": "b197616f2e320f25ad4a44cd76005c1615d50486b87e90c3b1c24e0a5291a491",
+      "opsAndApiTests": 118,
+      "liveSkips": [
+        "com.datacube.redis.RedisLiveIntegrationTest.standaloneRedisSupportsFiveTypesScanTtlAndLifecycle()",
+        "com.datacube.schemadiff.SchemaDiffLiveIntegrationTest.oracleSafeDeploymentConvergesInDisposableSchemas()",
+        "com.datacube.schemadiff.SchemaDiffLiveIntegrationTest.postgresqlSafeDeploymentConvergesInDisposableSchemas()"
+      ]
+    },
+    "buildSrc": {
+      "suites": 1,
+      "tests": 8,
+      "skips": 0,
+      "passed": 8,
+      "failures": 0,
+      "errors": 0,
+      "xmlDigest": "2974e0be69db08edbf6a05314264ebb061c49f38b3853d16841fc8a8cbb1f054"
+    }
+  },
+  "image": {
+    "stage": "image-1daee29c6c",
+    "command": "--offline --no-daemon --console=plain --max-workers=4 -I scripts/verification/isolated.gradle jpackageImage",
+    "verifiedInputs": 1102,
+    "inputsSha256": "45ce36f149b7921f66634b160ac17df0a1944ea6bbb2a11879213b7073ee609a",
+    "exit": 0,
+    "moduleCount": 32,
+    "modulesChecked": [
+      "com.datacube",
+      "java.desktop",
+      "java.net.http",
+      "java.sql",
+      "javafx.controls",
+      "javafx.graphics",
+      "jdk.httpserver",
+      "jdk.net"
+    ],
+    "imageFiles": 208,
+    "imageBytes": 149125246,
+    "appFileSha256": {
+      "DataCube.exe": "6c32ddb83447c5754b5484b7d0c0f501cf48ad515993f96143388d2b4a32074f",
+      "app/DataCube.cfg": "e53f0d480a7462920e5d0b6df5e12bb24bbaa011298317a090ca174fbcc6153d",
+      "runtime/lib/modules": "f1e50204203ce664dec17e1e76eb3fa7e2ff93726ef1bd8feabbe88cb66d53d8"
+    },
+    "imageTreeSha256": "33a49af64dcdf57dd0d92ebf4a4474f35899f0440a829a2b33799453daca3141",
+    "testClasses": 0,
+    "verifiedNotices": 6,
+    "verifiedFieldFiles": 10
+  },
+  "desktop": {
+    "run": "acceptance-453a9a5d",
+    "repeatRuns": [
+      "repeat-a5d5c4fe",
+      "repeat-696f33dd"
+    ],
+    "exit": 0,
+    "network": "synthetic IPv4 loopback HTTPS",
+    "profile": "temporary",
+    "checks": [
+      "import three public templates to an unbound local catalog",
+      "verify exact trace matches and configuration diff",
+      "offline signature mismatch in milliseconds, corrected to seconds",
+      "declining the default confirmation causes zero receipts",
+      "production-labelled synthetic site only permits an approved versioned query",
+      "two confirmed signed POSTs with Chinese text, original CRLF and trailing spaces, 401 then 200",
+      "GET with encoded query, millisecond header and custom token header, no inherited Bearer or Cookie",
+      "POST with typed body, ordered headers and Base64 signature, drop after receipt",
+      "disable new sends after ambiguous write, decline/accept acknowledgement without replay",
+      "redacted handoffs, no payload or credentials written to catalog",
+      "complete shutdown with exactly four receipts"
+    ],
+    "requestsPerRun": 4,
+    "independentRuns": 3,
+    "changedImageFiles": 0,
+    "desktopSnapshots": [
+      {
+        "width": 1200,
+        "height": 800,
+        "theme": "light"
+      },
+      {
+        "width": 900,
+        "height": 600,
+        "theme": "dark"
+      }
+    ],
+    "guide": {
+      "testedWidths": [
+        360,
+        390,
+        965,
+        1280
+      ],
+      "images": 2,
+      "externalResources": 0
+    }
+  },
+  "nativeSmoke": {
+    "revision": "5c85fcc50683",
+    "windowExited": true,
+    "imageFiles": 208,
+    "archiveSha256": "be4a2b3bae8a4e54dd42b5799ae561bd56023d6e773a4e0dacd1aca543916216",
+    "exit": 0,
+    "mainReached": true,
+    "closeMilliseconds": 480,
+    "run": "native-78331d352",
+    "mainMilliseconds": 2607,
+    "closeRequests": 1,
+    "configuration": "isolated temporary copy, user.home and java.io.tmpdir set to fresh paths, startup update disabled and software rendering enabled"
+  },
+  "otherChecks": {
+    "linkedOllama": "regression-ollama-d4aaa4cf",
+    "syntheticRequests": 1,
+    "credentialsPresent": false,
+    "registeredDrivers": [
+      "oracle.jdbc.OracleDriver",
+      "org.postgresql.Driver"
+    ],
+    "digestChecks": [
+      "match",
+      "single digit change",
+      "missing expected value"
+    ],
+    "independentHmacVectors": 2,
+    "checkedTemplates": 3
+  },
+  "archives": [
+    {
+      "name": "DataCube-intranet-5c85fcc50683-win64.zip",
+      "entries": 209,
+      "bytes": 46802675,
+      "sha256": "be4a2b3bae8a4e54dd42b5799ae561bd56023d6e773a4e0dacd1aca543916216"
+    },
+    {
+      "name": "DataCube-offline-examples.zip",
+      "entries": 11,
+      "bytes": 142005,
+      "sha256": "d878baa786ce08d5ab542c3d97a46da543ad0a6ccbe6c58c340faccce3c2896e"
+    }
+  ],
+  "externalValidation": {
+    "remoteCI": false,
+    "liveServices": false,
+    "partnerVector": false,
+    "fieldTimings": false
+  }
+}

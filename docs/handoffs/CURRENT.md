@@ -1,6 +1,14 @@
 # DataCube 当前状态
 
-更新日期为 2026-12-13（Asia/Shanghai）。此页是后续会话的首个入口，历史交接中的“当前/最新”均按各自日期理解。
+更新日期为 2026-12-26（Asia/Shanghai）。此页是后续会话的首个入口，历史交接中的“当前/最新”均按各自日期理解。
+
+## 2026-12-26 内网运维工作台
+
+本地分支 `codex/intranet-ops-workbench-20261226` 从 `cc7a5d7e` 开发到应用提交 `5c85fcc50683`。从启动页选择“离线签名核对”或“新建请求”。HTTP + JSON、手工 Token、业务头、时间戳和 HMAC-SHA256 可独立于数据连接使用。工作台已加入分现场模板、脱敏交接、日志和配置比对、只读数据核对与升级验收。启动检查 GitHub 更新默认关闭。参见[现场指南](../product/intranet-toolbox/usage.md)、[演练包](../product/intranet-toolbox/examples/README.md)与[验证记录](../product/intranet-toolbox/verification.md)。
+
+Windows 隔离定向 396 项通过。clean 全量 6,560 项通过、3 项实库测试按条件跳过，buildSrc 强制重跑 8 项通过。打包与全量输入摘要一致。成品在本机 HTTPS 合成服务上独立验证三轮，每轮覆盖四次显式发送、授权失败、回执断流与防重发。解压副本实际启动 DataCube.exe，正常关闭一次后退出。仅限本地试用，未运行外部 CI 或发布。
+
+现场试点还需用[合作方确认单](../product/intranet-toolbox/partner-checklist.md)取得获准的公开对照材料，另行实测授权联调环境、数据库和缓存。保持使用独立测试账号和脱敏交接。
 
 ## 2026-12-13 MCP 桥接测试时序修复
 
