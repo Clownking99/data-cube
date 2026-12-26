@@ -11,7 +11,6 @@ import java.util.HexFormat;
 import java.util.List;
 import java.util.Locale;
 import java.util.Objects;
-import java.util.stream.Collectors;
 
 /** Declarative, ordered inputs. No callbacks, environment reads, scripts, or algorithm discovery. */
 public record SignatureRule(Algorithm algorithm, List<String> parts, Unit unit, Separator separator,
@@ -85,7 +84,18 @@ public record SignatureRule(Algorithm algorithm, List<String> parts, Unit unit, 
         }
     }
 
-    public record Material(String timestamp, String nonce, String digest, String input, String signature, int length) {
+    public record Material(String timestamp, String nonce, String digest, String input, String signature, int length,
+                           int timestampOffset) {
+        /** Only substitute the declared field, never identical digits in a path, business value or body. */
+        public boolean matchesOtherTimestamp(String expected, String other) {
+            if (timestampOffset < 0 || expected == null || other.equals(timestamp)) return false;
+            int tail = timestampOffset + timestamp.length();
+            return expected.length() == input.length() - timestamp.length() + other.length()
+                    && expected.regionMatches(0, input, 0, timestampOffset)
+                    && expected.startsWith(other, timestampOffset)
+                    && expected.regionMatches(timestampOffset + other.length(), input, tail, input.length() - tail);
+        }
+
         @Override public String toString() { return "签名输入 " + length + " 字节"; }
     }
 
@@ -101,7 +111,7 @@ public record SignatureRule(Algorithm algorithm, List<String> parts, Unit unit, 
         }
         String digest = sha256(body);
         int q = target.indexOf('?');
-        String input = parts.stream().map(part -> switch (part) {
+        var values = parts.stream().map(part -> switch (part) {
             case "method" -> method;
             case "path" -> q < 0 ? target : target.substring(0, q);
             case "target" -> target;
@@ -111,10 +121,14 @@ public record SignatureRule(Algorithm algorithm, List<String> parts, Unit unit, 
             case "body-sha256" -> digest;
             case "body" -> JsonMessage.decode(body);
             default -> business.require(part.substring(7));
-        }).collect(Collectors.joining(separator.value));
+        }).toList();
+        String input = String.join(separator.value, values);
+        int index = parts.indexOf("timestamp");
+        int offset = index < 0 ? -1 : index * separator.value.length()
+                + values.subList(0, index).stream().mapToInt(String::length).sum();
         byte[] bytes = JsonMessage.utf8(input, 2 * JsonMessage.REQUEST_BYTES);
         String value = algorithm == Algorithm.NONE ? "" : hmac(bytes, key);
-        return new Material(stamp, nonce, digest, input, value, bytes.length);
+        return new Material(stamp, nonce, digest, input, value, bytes.length, offset);
     }
 
     public static String sha256(byte[] body) {

@@ -14,6 +14,52 @@ import static com.datacube.httpdebug.protocol.SignatureRule.*;
 import static org.junit.jupiter.api.Assertions.*;
 
 class ApiProtocolTest {
+    @Test void clockHintUsesOnlyDeclaredInputAtAnyOffsetAndRequiresEveryOtherCharacterToMatch() {
+        var instant = Instant.ofEpochMilli(1765400089765L);
+        String seconds = Unit.SECONDS.value(instant), millis = Unit.MILLIS.value(instant);
+        var auth = new Authorization("","fixture",null);
+        var body = "{\"同值\":\""+seconds+"\"}";
+        for (var separator : Separator.values()) {
+            var rule = new SignatureRule(Algorithm.HMAC_SHA256,List.of("body","timestamp","path"),
+                    Unit.SECONDS,separator,Output.HEX,KeyFormat.UTF8,"X-Time","","X-Signature");
+            var material = new RequestRecipe("POST","/"+seconds,body,List.of(),Auth.NONE,"",rule,ResponseRule.NONE)
+                    .freeze("",instant,"",auth).material();
+            String other = String.join(separator.value,body,millis,"/"+seconds);
+            assertTrue(material.matchesOtherTimestamp(other,millis));
+            assertFalse(material.matchesOtherTimestamp(other+" ",millis));
+            assertFalse(material.matchesOtherTimestamp(material.input().replace(seconds,millis),millis));
+            assertFalse(material.matchesOtherTimestamp(material.input(),seconds));
+            assertTrue(PublicSample.compare(material,other,"").contains("字节"));
+            assertTrue(PublicSample.compare(material,material.input(),"").contains("缺少预期输出"));
+        }
+        var omitted = new SignatureRule(Algorithm.HMAC_SHA256,List.of("path"),
+                Unit.SECONDS,Separator.PIPE,Output.HEX,KeyFormat.UTF8,"X-Time","","X-Signature");
+        var noStamp = new RequestRecipe("GET","/"+seconds,"",List.of(),Auth.NONE,"",omitted,ResponseRule.NONE)
+                .freeze("",instant,"",auth).material();
+        assertFalse(noStamp.matchesOtherTimestamp("/"+millis,millis));
+    }
+
+    @Test void requestInspectionSeparatesUserDataFromSecretSlots() {
+        var rule = new SignatureRule(Algorithm.HMAC_SHA256,List.of("target","body","header:X-Org","timestamp"),
+                Unit.SECONDS,Separator.LF,Output.BASE64,KeyFormat.UTF8,"X-Time","","X-Signature");
+        var request = new RequestRecipe("POST","/orders?ref=PRIVATE_QUERY","{\"ref\":\"PRIVATE_BODY\"}",
+                List.of(new Header("X-Org","PRIVATE_ORG"),new Header("X-Extra","PRIVATE_EXTRA")),
+                Auth.CUSTOM,"X-Api-Token",rule,ResponseRule.NONE);
+        var expires = PublicSample.CLOCK.plusSeconds(20);
+        var frozen = request.freeze("",PublicSample.CLOCK,"demo",new Authorization("TOKEN_SECRET","KEY_SECRET",expires));
+        var view = RequestInspection.create(request,frozen,expires);
+        assertTrue(view.render(false).contains("X-Org  业务头 · 参与签名"));
+        assertTrue(view.render(false).contains("X-Extra  业务头 · 不参与签名"));
+        assertTrue(view.render(false).contains("X-Api-Token"));
+        assertTrue(view.render(false).contains(expires.toString()));
+        assertFalse(view.render(false).contains("PRIVATE_"));
+        for (String value : List.of("PRIVATE_BODY","PRIVATE_ORG","PRIVATE_QUERY")) assertTrue(view.render(true).contains(value));
+        for (String value : List.of("TOKEN_SECRET","KEY_SECRET",frozen.material().signature(),"PRIVATE_EXTRA")) {
+            assertFalse(view.render(true).contains(value));
+            assertFalse(view.toString().contains(value));
+        }
+    }
+
     @Test void reproducesPublicReferenceAndOneVariableCounterExample() {
         var r = demo();
         var ok = PublicSample.compute(r);

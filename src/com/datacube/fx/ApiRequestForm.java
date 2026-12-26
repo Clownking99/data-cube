@@ -30,12 +30,15 @@ final class ApiRequestForm {
     private final ApiMessageEditor message;
     private final ApiTemplate source;
     private final OpsPage page;
+    private ApiParameterEditor.Draft applied;
+    private long bindingEpoch;
 
     ApiRequestForm(OpsPage page, ApiTemplate source, Runnable changed) {
         this.page = page;
         this.source = source;
         signing = new ApiRuleEditor(changed);
-        message = new ApiMessageEditor(page,"api-body",changed);
+        message = new ApiMessageEditor(page,"api-body",() -> { applied = null; changed.run(); });
+        target.textProperty().addListener((o,a,b) -> applied = null);
         target.setText("/");
         var authPanel = column(field("方式",auth),field("授权头",tokenName),field("Token",token),field("到期时间",expiration),
                 field("签名密钥",secret),button("api-forget-auth","清除会话凭据",this::clearSecrets),
@@ -82,6 +85,8 @@ final class ApiRequestForm {
     }
 
     void resetPayload() {
+        bindingEpoch++;
+        applied = null;
         clearSecrets();
         if (source == null) {
             business.setText("");
@@ -114,32 +119,13 @@ final class ApiRequestForm {
     }
 
     private void form() {
-        var box = column(hint("依据模板生成新草稿，未应用前不会覆盖当前内容。文本字段不需要引号。"));
-        List<TextField> query = new ArrayList<>();
-        for (String name : source.queryNames()) {
-            var input = input("api-query-"+query.size(),"参数值，自动编码");
-            query.add(input);
-            box.getChildren().add(field("Query · "+name,input));
-        }
-        var shape = source.form();
-        Map<String,TextField> inputs = new LinkedHashMap<>();
-        for (var f : shape.fields()) {
-            var input = input("api-value-"+inputs.size(),f.type()+" · 如 "+f.sample());
-            if (f.type() == com.datacube.httpdebug.workspace.BodyPattern.Type.NULL) {
-                input.setText("null");
-                input.setEditable(false);
-            }
-            box.getChildren().addAll(label((f.pointer().isEmpty() ? "/" : f.pointer()) + " · " + f.type()),input);
-            inputs.put(f.pointer(),input);
-        }
-        if (inputs.isEmpty() && query.isEmpty()) { page.status("模板没有可填写的 Query 或正文字段"); return; }
-        if (!confirm(page,"填写业务参数",scroll(box),"生成新草稿")) return;
-        String path = source.target(query.stream().map(TextField::getText).toList());
-        Map<String,String> values = new LinkedHashMap<>();
-        inputs.forEach((pointer,input) -> values.put(pointer,input.getText()));
-        String body = shape.render(values);
-        target.setText(path);
-        message.load(body);
+        long current = bindingEpoch;
+        var draft = new ApiParameterEditor(source,applied).open(page);
+        if (draft == null || page.closed()) return;
+        if (bindingEpoch != current) throw new IllegalArgumentException("现场已变化，未应用旧参数");
+        target.setText(draft.path());
+        message.load(draft.body());
+        applied = draft;
         page.status("草稿已生成，请核对实际内容");
     }
 
@@ -159,6 +145,8 @@ final class ApiRequestForm {
     }
 
     void dispose() {
+        bindingEpoch++;
+        applied = null;
         clearSecrets();
         business.setText("");
         target.setText("");

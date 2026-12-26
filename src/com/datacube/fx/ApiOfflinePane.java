@@ -25,6 +25,8 @@ final class ApiOfflinePane extends OpsPage {
     private final TextArea digest = view("check-digest","摘要与输出",5);
     private final Label result = title("待核对");
     private final Label explanation = label("");
+    private final Button changeUnit = button("check-use-seconds","改用秒",this::applySuggestion);
+    private SignatureRule.Unit suggested;
     private final ApiRuleEditor rule = new ApiRuleEditor(this::dirty);
     private final ApiMessageEditor body = new ApiMessageEditor(this,"check-body",this::dirty);
     private final ApiTemplate template;
@@ -35,10 +37,12 @@ final class ApiOfflinePane extends OpsPage {
     }
 
     @Override void init() {
+        result.setId("check-result");
+        explanation.setId("check-explanation");
         var controls = column(wrap(title("离线签名核对"),hint("仅本机计算 · 不发送请求")),
                 row(method,fill(path)),
                 wrap(primary("check-run","本地核对",() -> attempt(this::check)),
-                        button("check-use-seconds","改用秒", () -> attempt(() -> { rule.setUnit(SignatureRule.Unit.SECONDS); check(); })),
+                        changeUnit,
                         button("check-reset","载入公开反例",() -> sample(true)),
                         button("check-clear","清空材料",this::clear)));
         var left = tabs("check-tabs",tab("JSON 正文",body.node()),tab("固定参数",scroll(column(
@@ -66,8 +70,16 @@ final class ApiOfflinePane extends OpsPage {
         }
     }
 
+    private void applySuggestion() {
+        var next = suggested;
+        if (next != null) attempt(() -> { rule.setUnit(next); check(); });
+    }
+
     private void dirty() {
         result.setText("材料已变化，请重新核对");
+        suggested = null;
+        show(changeUnit,false);
+        explanation.setText("");
         show(explanation,false);
         actual.clear();
         digest.clear();
@@ -106,19 +118,25 @@ final class ApiOfflinePane extends OpsPage {
         dirty();
         var request = new RequestRecipe(method.getValue(),path.getText(),body.raw(),ApiMessageEditor.headers(headers.getText()),
                 RequestRecipe.Auth.NONE,"",rule.read(),RequestRecipe.ResponseRule.NONE);
-        var frozen = request.freeze("",SignatureRule.Unit.MILLIS.parse(time.getText()),nonce.getText(),
+        var instant = SignatureRule.Unit.MILLIS.parse(time.getText());
+        var frozen = request.freeze("",instant,nonce.getText(),
                 new RequestRecipe.Authorization("",key.getText(),null));
         var material = frozen.material();
         String input = reference.getText();
         if (eol.getValue().equals("CRLF")) input = input.replace("\n","\r\n");
-        String comparison = PublicSample.compare(material,input,output.getText());
-        result.setText(comparison);
-        boolean mismatch = input.equals(PublicSample.EXPECTED_INPUT)
-                && material.input().equals(input.replace("\n1797560625\n","\n1797560625123\n"));
-        show(explanation,mismatch);
-        if (mismatch) explanation.setText("时间戳单位不同 · 当前为 13 位毫秒，样例为 10 位秒。");
+        boolean enabled = request.signing().algorithm() != SignatureRule.Algorithm.NONE;
+        result.setText(enabled ? PublicSample.compare(material,input,output.getText()) : "未启用签名 · 仅核对正文与动态头");
+        boolean seconds = request.signing().unit() == SignatureRule.Unit.SECONDS;
+        var other = seconds ? SignatureRule.Unit.MILLIS : SignatureRule.Unit.SECONDS;
+        if (enabled && material.matchesOtherTimestamp(input,other.value(instant))) {
+            suggested = other;
+            changeUnit.setText(seconds ? "改用毫秒" : "改用秒");
+            explanation.setText("签名原文仅时间戳单位不同 · " + (seconds ? "当前为秒，样例为毫秒。" : "当前为毫秒，样例为秒。"));
+            show(explanation,true);
+            show(changeUnit,true);
+        }
         actual.setText(JsonMessage.preview(material.input().replace("\r","␍")));
-        digest.setText("正文 SHA-256\n"+material.digest()+"\n签名输出\n"+material.signature());
+        digest.setText("正文 SHA-256\n"+material.digest()+(enabled ? "\n签名输出\n"+material.signature() : ""));
         status("签名输入 " + material.length() + " 字节 · 时间戳 " + material.timestamp()
                 + " · 正文 " + frozen.body().length + " 字节 · 仅本机计算");
     }
@@ -130,5 +148,9 @@ final class ApiOfflinePane extends OpsPage {
         actual.setText("");
         digest.setText("");
         reference.setText("");
+        output.setText("");
+        path.setText("");
+        nonce.setText("");
+        time.setText("");
     }
 }

@@ -26,11 +26,12 @@ public final class PublicSample {
     }
 
     public static String compare(SignatureRule.Material actual, String expected, String signature) {
-        if (expected == null || expected.isEmpty() || signature == null || signature.isBlank()) {
-            return "仅本机计算，缺少预期输入或输出";
+        if (expected == null || expected.isEmpty()) {
+            return "仅本机计算，缺少预期输入";
         }
         return JsonMessage.difference(expected, actual.input())
                 .map(difference -> "签名输入不同 · " + difference.describe())
-                .orElseGet(() -> signature.equals(actual.signature()) ? "与该对照样例一致" : "签名输入一致，输出不同");
+                .orElseGet(() -> signature == null || signature.isBlank() ? "输入逐字节相符，缺少预期输出"
+                        : signature.equals(actual.signature()) ? "与该对照样例一致" : "签名输入一致，输出不同");
     }
 }

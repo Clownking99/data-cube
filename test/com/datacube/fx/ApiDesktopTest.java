@@ -31,6 +31,82 @@ import static org.junit.jupiter.api.Assertions.*;
 class ApiDesktopTest {
     @TempDir Path dir;
 
+    @Test void customClockEvidenceAdvisesBothWaysAndNeverChangesUnrelatedValues() throws Exception {
+        var page = fx(() -> {
+            var p = new ApiOfflinePane(null);
+            p.init();
+            new Scene(new StackPane(p),1000,700);
+            layout(p);
+            return p;
+        });
+        fx(() -> {
+            try {
+                var editor = find(page,"check-tabs",TabPane.class);
+                editor.getSelectionModel().select(1);
+                layout(page);
+                input(page,"check-time").setText("1765400089765");
+                input(page,"check-path").setText("/partner/check");
+                var seconds = PublicSample.EXPECTED_INPUT.replace(PublicSample.PATH,"/partner/check")
+                        .replace("1797560625","1765400089");
+                var millis = seconds.replace("1765400089","1765400089765");
+                input(page,"check-output").clear();
+                input(page,"check-expected").setText(seconds);
+                var suggestion = find(page,"check-use-seconds",Button.class);
+                assertFalse(suggestion.isVisible());
+                fire(page,"check-run");
+                assertTrue(suggestion.isVisible());
+                assertEquals("改用秒",suggestion.getText());
+                assertEquals(millis,input(page,"check-actual").getText());
+                suggestion.fire();
+                assertFalse(suggestion.isVisible());
+                assertTrue(label(page,"check-result").contains("缺少预期输出"));
+                assertEquals(seconds,input(page,"check-actual").getText());
+                input(page,"check-expected").setText(millis);
+                fire(page,"check-run");
+                assertTrue(suggestion.isVisible());
+                assertEquals("改用毫秒",suggestion.getText());
+                input(page,"check-expected").setText(millis+" ");
+                fire(page,"check-run");
+                assertFalse(suggestion.isVisible());
+                assertEquals(seconds,input(page,"check-actual").getText());
+                fire(page,"check-clear");
+                assertTrue(input(page,"check-key").getText().isEmpty());
+                return null;
+            } finally { page.finalizeOnFx(); }
+        });
+    }
+
+    @Test void parameterPreviewUsesTypedValuesAndNeverAppliesInvalidOrStaleFields() throws Exception {
+        var recipe = new RequestRecipe("POST","/orders?name=seed","{\"id\":2,\"present\":false,\"memo\":\"x\",\"value\":null}",
+                List.of(),RequestRecipe.Auth.NONE,"",com.datacube.httpdebug.protocol.SignatureRule.none(),
+                RequestRecipe.ResponseRule.NONE);
+        var template = ApiTemplate.capture("现场","查询","1.0",ServiceBinding.Risk.QUERY,recipe);
+        fx(() -> {
+            var editor = new ApiParameterEditor(template,null);
+            Node form = editor.panel();
+            new Scene(new StackPane(form),760,410);
+            layout(form);
+            assertNull(editor.draft());
+            input(form,"api-query-0").setText("A & B");
+            input(form,"api-value-0").setText("123");
+            input(form,"api-value-1").setText("true");
+            input(form,"api-value-2").setText("仓库\"A");
+            assertFalse(input(form,"api-value-3").isEditable());
+            var draft = editor.draft();
+            assertNotNull(draft);
+            assertEquals("/orders?name=A%20%26%20B",draft.path());
+            assertEquals("{\"id\":123,\"present\":true,\"memo\":\"仓库\\\"A\",\"value\":null}",draft.body());
+            assertTrue(input(form,"api-form-preview").getText().endsWith(draft.body()));
+            input(form,"api-value-1").setText("1");
+            assertNull(editor.draft());
+            assertTrue(input(form,"api-form-preview").getText().isEmpty());
+            assertEquals("仓库\"A",input(form,"api-value-2").getText());
+            assertTrue(label(form,"api-form-status").contains("/present"));
+            assertEquals(draft,new ApiParameterEditor(template,draft).draft());
+            return null;
+        });
+    }
+
     private static <T> T fx(Callable<T> action) throws Exception { return FxUiTestSupport.call(action); }
     private static <T extends Node> T find(Node root,String id,Class<T> type) {
         var element = root.lookup("#"+id);
@@ -146,6 +222,11 @@ class ApiDesktopTest {
                 input(page,"api-headers").setText("X-Tenant-Id: old-tenant");
                 fire(page,"api-preflight");
                 String steps = input(page,"api-material").getText();
+                assertFalse(steps.contains("FAKE"));
+                assertFalse(steps.contains("old-tenant"));
+                assertTrue(steps.contains("X-Tenant-Id"));
+                find(page,"api-reveal-material",CheckBox.class).fire();
+                steps = input(page,"api-material").getText();
                 assertFalse(steps.contains("FAKE"));
                 assertTrue(steps.contains("old-tenant"),page.notice.getText());
                 page.catalogChanged();

@@ -172,6 +172,11 @@ final class OpsUi {
     }
 
     static boolean confirm(Node page, String heading, Node content, String action) {
+        return confirm(page, heading, content, action, null, 540);
+    }
+
+    static boolean confirm(Node page, String heading, Node content, String action,
+                           javafx.beans.value.ObservableBooleanValue disabled, double width) {
         var dialog = new Dialog<ButtonType>();
         if (owner(page) != null) dialog.initOwner(owner(page));
         dialog.setTitle("DataCube · " + heading);
@@ -180,9 +185,10 @@ final class OpsUi {
         var yes = new ButtonType(action, ButtonBar.ButtonData.OK_DONE);
         var panel = dialog.getDialogPane();
         panel.setContent(content);
-        panel.setPrefWidth(540);
+        panel.setPrefWidth(Math.min(width,javafx.stage.Screen.getPrimary().getVisualBounds().getWidth() - 60));
         panel.getButtonTypes().setAll(ButtonType.CANCEL,yes);
         Button ok = (Button) panel.lookupButton(yes);
+        if (disabled != null) ok.disableProperty().bind(disabled);
         ok.setDefaultButton(false);
         ok.setId("ops-confirm");
         ((Button)panel.lookupButton(ButtonType.CANCEL)).setDefaultButton(true);
@@ -190,7 +196,8 @@ final class OpsUi {
     }
 
     static boolean confirm(Node page, String heading, String info, String action) {
-        return confirm(page,heading,column(label(info)),action);
+        var content = column(label(info));
+        return confirm(page,heading,info.length() > 400 ? scroll(content) : content,action);
     }
 
     static Path choose(Node page, String caption, String defaultName) {

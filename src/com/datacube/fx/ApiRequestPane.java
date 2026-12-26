@@ -36,6 +36,8 @@ final class ApiRequestPane extends OpsPage {
     private final TextArea handoff = view("api-handoff","收到结果后可预览交接记录",5);
     private final Label summary = label("尚未发送");
     private final Label check = title("本地核对");
+    private final CheckBox reveal = new CheckBox("显示签名原文");
+    private RequestInspection inspection;
     private final Button send = primary("api-send","发送…",() -> attempt(this::send));
     private final Button cancel = button("api-cancel","取消等待",this::cancelOperation);
     private final Button resolve = button("api-resolve","已核对处理状态…",() -> attempt(this::resolve));
@@ -126,7 +128,15 @@ final class ApiRequestPane extends OpsPage {
         top.getStyleClass().add("ops-toolbar");
         setTop(top);
 
-        var material = column(check,fill(local),hint("仅限本机查看。实际发送会重新生成时间戳和随机串。"));
+        reveal.setId("api-reveal-material");
+        reveal.setTooltip(new Tooltip("原文可能含业务头、Query 或正文。仅在本页查看，交接不包含原文。"));
+        show(reveal,false);
+        reveal.selectedProperty().addListener((o,old,value) -> {
+            if (inspection != null) local.setText(inspection.render(value));
+        });
+        local.setPromptText(template == null ? "先填路径和 JSON，再在「鉴权与头」配置 Token。点「本地核对」查看头来源、正文摘要和签名顺序。"
+                : template.label()+"\n\n1   选择服务或输入联调地址\n2   使用「填写参数」替换合成值\n3   按模板填写鉴权与业务头\n4   点「本地核对」检查签名材料");
+        var material = column(row(fill(check),reveal),fill(local),hint("仅限本机查看。实际发送会重新生成时间戳和随机串。"));
         var materialTab = tab("核对",null);
         var draft = split(Orientation.HORIZONTAL,.59,form.editor,material);
         // In a narrow split move the same inspector into the editor so every action remains reachable.
@@ -248,8 +258,7 @@ final class ApiRequestPane extends OpsPage {
                 show(endpoint,false);
                 show(temporary,true);
                 temporary.clear();
-                local.clear();
-                check.setText("本地核对");
+                clearInspection();
                 form.resetPayload();
                 modified = false;
                 updateTitle();
@@ -273,12 +282,19 @@ final class ApiRequestPane extends OpsPage {
         observed = null;
     }
 
+    private void clearInspection() {
+        inspection = null;
+        reveal.setSelected(false);
+        show(reveal,false);
+        local.clear();
+        check.setText("本地核对");
+    }
+
     private void dirty() {
         if (closed() || filling) return;
         revision++;
         modified = true;
-        check.setText("本地核对");
-        local.clear();
+        clearInspection();
         if (submitted >= 0 && submitted != revision) summary.setText(lastSummary+" · 草稿已变更");
         if (!busy() && !uncertain) status("当前草稿尚未核对");
     }
@@ -294,17 +310,11 @@ final class ApiRequestPane extends OpsPage {
 
     private RequestRecipe.Frozen preview(RequestRecipe request, String prefix, RequestRecipe.Authorization auth) {
         var frozen = request.freeze(prefix, Instant.now(),UUID.randomUUID().toString(),auth);
-        var m = frozen.material();
+        inspection = RequestInspection.create(request,frozen,auth.expiresAt());
+        reveal.setSelected(false);
+        show(reveal,!inspection.signingInput().isEmpty());
         check.setText("本机计算 · 未发送");
-        local.setText(JsonMessage.preview("方法  " + request.method() + "\n目标  " + frozen.target() + "\n"
-                + "鉴权  " + request.auth() + (auth.expiresAt() == null ? " · 未指定有效期" : " · 到期 " + auth.expiresAt())
-                + "\n头名称  " + String.join(", ",frozen.headers().keySet().stream().sorted().toList())
-                + "\n正文  " + JsonMessage.describe(request.body()) + "\nSHA-256  " + m.digest()
-                + (m.timestamp().isEmpty() ? "" : "\n时间戳  " + m.timestamp())
-                + (m.nonce().isEmpty() ? "" : "\n随机串  " + m.nonce())
-                + (m.input().isEmpty() ? "" : "\n\n参与字段  "+String.join(" → ",request.signing().parts())
-                + "\n签名输入  " + m.length() + " 字节\n" + m.input().replace("\r","␍")
-                + "\n\n输出  " + request.signing().output() + " · 签名值已隐藏")));
+        local.setText(inspection.render(false));
         return frozen;
     }
 
@@ -471,7 +481,7 @@ final class ApiRequestPane extends OpsPage {
     @Override void dispose() {
         revision++;
         if (form != null) form.dispose();
-        local.setText("");
+        clearInspection();
         forgetResults();
         operation = null;
         bound = null;
