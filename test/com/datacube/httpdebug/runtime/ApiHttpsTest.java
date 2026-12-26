@@ -76,7 +76,7 @@ class ApiHttpsTest {
             var recipe = PublicSample.request(SignatureRule.demo());
             var auth = new RequestRecipe.Authorization("fake-token","synthetic-signing",null);
             ApiTransport transport = new ApiTransport();
-            var call = transport.start(new ApiTransport.Ticket(binding,ServiceBinding.Risk.QUERY,recipe,auth,false,false,()->true));
+            var call = transport.start(new ApiTransport.Ticket(binding,ServiceBinding.Risk.QUERY,recipe,auth,false,null,()->true));
             var result = call.completion().get(12,TimeUnit.SECONDS);
             assertEquals(RequestRecipe.Business.ACCEPTED, result.business(), result.summary());
             assertTrue(result.released());
@@ -94,7 +94,7 @@ class ApiHttpsTest {
             mac.init(new SecretKeySpec(auth.signingKey().getBytes(UTF_8),"HmacSHA256"));
             assertEquals(HexFormat.of().formatHex(mac.doFinal(input.getBytes(UTF_8))),observed.get(6));
             var bad = new ServiceBinding("Demo",ServiceBinding.Environment.TEST,"Gateway",target,"",cert.toString(),"0".repeat(64),"","");
-            var refused = transport.start(new ApiTransport.Ticket(bad,ServiceBinding.Risk.QUERY,recipe,auth,false,false,()->true))
+            var refused = transport.start(new ApiTransport.Ticket(bad,ServiceBinding.Risk.QUERY,recipe,auth,false,null,()->true))
                     .completion().get(8,TimeUnit.SECONDS);
             assertFalse(refused.dispatched());
             assertEquals(ExchangeResult.State.TRUST,refused.state());

@@ -79,7 +79,7 @@ class ApiTransportTest {
     }
 
     private ApiTransport.Ticket ticket(String path) {
-        return new ApiTransport.Ticket(service, Risk.WRITE, draft(path), Authorization.EMPTY, true, false, () -> true);
+        return new ApiTransport.Ticket(service, Risk.WRITE, draft(path), Authorization.EMPTY, true, null, () -> true);
     }
 
     private ExchangeResult run(String path) throws Exception {
@@ -105,21 +105,21 @@ class ApiTransportTest {
     }
 
     @Test void staleOrUnapprovedBindingNeverDispatches() throws Exception {
-        var stale = new ApiTransport.Ticket(service, Risk.QUERY, draft("/order"), Authorization.EMPTY, true, false, () -> false);
+        var stale = new ApiTransport.Ticket(service, Risk.QUERY, draft("/order"), Authorization.EMPTY, true, null, () -> false);
         var result = transport.start(stale).completion().get(4, TimeUnit.SECONDS);
         assertEquals(State.CHANGED, result.state());
         assertFalse(result.dispatched());
-        assertThrows(IllegalArgumentException.class, () -> new ApiTransport.Ticket(service, Risk.QUERY, draft("/test"), Authorization.EMPTY, false, false, () -> true));
+        assertThrows(IllegalArgumentException.class, () -> new ApiTransport.Ticket(service, Risk.QUERY, draft("/test"), Authorization.EMPTY, false, null, () -> true));
         assertThrows(IllegalArgumentException.class, () -> service.destination(PublicSample.request(SignatureRule.demo())));
         var prod = new ServiceBinding("North", Environment.PRODUCTION, "OPS", "https://example.invalid", "", "", "", "", "");
-        assertThrows(IllegalArgumentException.class, () -> new ApiTransport.Ticket(prod, Risk.QUERY, draft("/test"), Authorization.EMPTY, false, false, () -> true));
-        assertThrows(IllegalArgumentException.class, () -> new ApiTransport.Ticket(prod, Risk.WRITE, draft("/test"), Authorization.EMPTY, false, true, () -> true));
+        assertThrows(IllegalArgumentException.class, () -> new ApiTransport.Ticket(prod, Risk.QUERY, draft("/test"), Authorization.EMPTY, false, null, () -> true));
+        assertThrows(IllegalArgumentException.class, () -> new ApiTransport.Ticket(prod, Risk.WRITE, draft("/test"), Authorization.EMPTY, false, null, () -> true));
         assertEquals(0, hits.get());
     }
 
     @Test void getAndStatusWithoutBusinessSuccess() throws Exception {
         var get = new RequestRecipe("GET", "/order", "", List.of(), Auth.NONE, "", SignatureRule.none(), ResponseRule.NONE);
-        var ticket = new ApiTransport.Ticket(service, Risk.QUERY, get, Authorization.EMPTY, true, false, () -> true);
+        var ticket = new ApiTransport.Ticket(service, Risk.QUERY, get, Authorization.EMPTY, true, null, () -> true);
         var result = transport.start(ticket).completion().get(8, TimeUnit.SECONDS);
         assertEquals("GET /api/order\nnull\nnull\n", observed.get());
         assertEquals(Business.UNKNOWN, result.business());

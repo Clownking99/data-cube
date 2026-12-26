@@ -3,6 +3,7 @@ package com.datacube.httpdebug.runtime;
 import com.datacube.httpdebug.protocol.JsonMessage;
 import com.datacube.httpdebug.protocol.RequestRecipe;
 import com.datacube.httpdebug.workspace.ServiceBinding;
+import com.datacube.httpdebug.workspace.ApiWorkspace;
 import javax.net.ssl.SSLException;
 import java.io.IOException;
 import java.net.http.HttpClient;
@@ -46,16 +47,18 @@ public final class ApiTransport {
         private final long created = System.nanoTime();
 
         public Ticket(ServiceBinding service, Risk risk, RequestRecipe request, RequestRecipe.Authorization auth,
-                      boolean confirmedSynthetic, boolean approvedTemplate, BooleanSupplier current) {
+                      boolean confirmedSynthetic, ApiWorkspace.QueryPermit permit, BooleanSupplier current) {
             this.service = java.util.Objects.requireNonNull(service);
             this.request = java.util.Objects.requireNonNull(request);
             this.auth = java.util.Objects.requireNonNull(auth);
-            this.current = java.util.Objects.requireNonNull(current);
+            java.util.Objects.requireNonNull(current);
+            this.current = permit == null ? current : () -> current.getAsBoolean() && permit.valid();
             service.destination(request);
             if (!service.tls() && (!confirmedSynthetic || !auth.equals(RequestRecipe.Authorization.EMPTY))) {
                 throw new IllegalArgumentException("明文 HTTP 仅限已确认的无密合成请求");
             }
-            if (service.environment() == Environment.PRODUCTION && (risk != Risk.QUERY || !approvedTemplate)) {
+            if (service.environment() == Environment.PRODUCTION && (risk != Risk.QUERY || permit == null
+                    || !permit.covers(service, request))) {
                 throw new IllegalArgumentException("生产仅允许本站已核准的查询模板");
             }
         }
@@ -71,7 +74,10 @@ public final class ApiTransport {
         if (!SLOTS.tryAcquire()) throw new IllegalStateException("已有 4 个请求在执行，请稍后再试");
         var call = new Call();
         try {
-            Thread.ofVirtual().name("datacube-api-request").start(() -> call.run(ticket));
+            Thread.ofVirtual().name("datacube-api-request").start(() -> {
+                try { call.run(ticket); }
+                catch (Throwable unexpected) { call.done.completeExceptionally(new IllegalStateException("请求异常终止")); }
+            });
             return call;
         } catch (RuntimeException | Error failed) {
             SLOTS.release();
