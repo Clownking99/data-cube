@@ -59,7 +59,7 @@ public record ExchangeResult(Instant started, long millis, int httpStatus, State
     }
 
     static ExchangeResult read(Instant start, long elapsed, int status, HttpHeaders headers,
-                               ResponseBody.Bytes body, RequestRecipe.Frozen frozen, java.util.Optional<javax.net.ssl.SSLSession> session) {
+                               ResponseBody body, RequestRecipe.Frozen frozen, java.util.Optional<javax.net.ssl.SSLSession> session) {
         State state = State.RESPONSE;
         String text = "";
         RequestRecipe.Business business = RequestRecipe.Business.UNKNOWN;

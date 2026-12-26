@@ -20,7 +20,18 @@ import java.security.KeyStore;
 import java.security.cert.CertificateFactory;
 import java.security.cert.X509Certificate;
 import java.time.Duration;
-import java.util.concurrent.Executor;
+import org.apache.hc.client5.http.config.ConnectionConfig;
+import org.apache.hc.client5.http.config.RequestConfig;
+import org.apache.hc.client5.http.impl.classic.CloseableHttpClient;
+import org.apache.hc.client5.http.impl.classic.HttpClients;
+import org.apache.hc.client5.http.impl.io.ManagedHttpClientConnectionFactory;
+import org.apache.hc.client5.http.impl.io.PoolingHttpClientConnectionManagerBuilder;
+import org.apache.hc.client5.http.impl.routing.SystemDefaultRoutePlanner;
+import org.apache.hc.client5.http.ssl.ClientTlsStrategyBuilder;
+import org.apache.hc.client5.http.ssl.HostnameVerificationPolicy;
+import org.apache.hc.client5.http.ssl.HttpsSupport;
+import org.apache.hc.core5.http.config.Http1Config;
+import org.apache.hc.core5.util.Timeout;
 
 /** Per-service trust, never a process-wide SSL or proxy override. */
 public final class ServiceTrust {
@@ -77,11 +88,28 @@ public final class ServiceTrust {
         return ProxySelector.of(InetSocketAddress.createUnresolved(proxy.getHost(), proxy.getPort()));
     }
 
-    static HttpClient client(ServiceBinding binding, Executor executor) throws GeneralSecurityException, IOException {
-        HttpClient.Builder builder = HttpClient.newBuilder().executor(executor)
-                .followRedirects(HttpClient.Redirect.NEVER).version(HttpClient.Version.HTTP_1_1)
-                .proxy(route(binding)).connectTimeout(Duration.ofSeconds(5));
-        if (binding.tls()) builder.sslContext(context(binding));
-        return builder.build();
+    static CloseableHttpClient client(ServiceBinding binding, Duration timeout) throws GeneralSecurityException, IOException {
+        var response = Timeout.of(timeout);
+        var connection = ConnectionConfig.custom().setConnectTimeout(Timeout.ofSeconds(5))
+                .setSocketTimeout(response).build();
+        var policy = RequestConfig.custom().setConnectionRequestTimeout(response).setResponseTimeout(response)
+                .setAuthenticationEnabled(false).setHardCancellationEnabled(true)
+                .setProtocolUpgradeEnabled(false).setRedirectsEnabled(false).build();
+        var parser = Http1Config.custom().setMaxHeaderCount(80).setMaxLineLength(32768).setMaxEmptyLineCount(2).build();
+        var connections = PoolingHttpClientConnectionManagerBuilder.create()
+                .setConnectionFactory(ManagedHttpClientConnectionFactory.builder().http1Config(parser).build())
+                .setDefaultConnectionConfig(connection).setMaxConnTotal(1).setMaxConnPerRoute(1);
+        if (binding.tls()) {
+            var tls = ClientTlsStrategyBuilder.create().setSslContext(context(binding))
+                    .setHostVerificationPolicy(HostnameVerificationPolicy.BOTH)
+                    .setHostnameVerifier(HttpsSupport.getDefaultHostnameVerifier()).buildClassic();
+            connections.setTlsSocketStrategy(tls);
+        }
+        // This instance has a single owner and no retry, auth negotiation, redirect, proxy fallback or cookies.
+        return HttpClients.custom().setConnectionManager(connections.build())
+                .setRoutePlanner(new SystemDefaultRoutePlanner(route(binding)))
+                .setDefaultRequestConfig(policy).setConnectionReuseStrategy((request,reply,context) -> false)
+                .disableAutomaticRetries().disableRedirectHandling().disableCookieManagement()
+                .disableConnectionState().disableAuthCaching().disableContentCompression().setUserAgent("DataCube").build();
     }
 }

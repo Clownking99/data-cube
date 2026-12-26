@@ -6,10 +6,14 @@ import com.datacube.httpdebug.workspace.ServiceBinding;
 import com.datacube.httpdebug.workspace.ApiWorkspace;
 import javax.net.ssl.SSLException;
 import java.io.IOException;
-import java.net.http.HttpClient;
-import java.net.http.HttpRequest;
-import java.net.http.HttpResponse;
-import java.net.http.HttpTimeoutException;
+import java.net.SocketTimeoutException;
+import java.util.Optional;
+import org.apache.hc.client5.http.classic.methods.HttpUriRequestBase;
+import org.apache.hc.client5.http.impl.classic.CloseableHttpClient;
+import org.apache.hc.client5.http.protocol.HttpClientContext;
+import org.apache.hc.core5.http.ContentType;
+import org.apache.hc.core5.http.io.entity.ByteArrayEntity;
+import org.apache.hc.core5.io.CloseMode;
 import java.security.GeneralSecurityException;
 import java.time.Duration;
 import java.time.Instant;
@@ -94,8 +98,9 @@ public final class ApiTransport {
         private volatile boolean dispatched;
         private volatile Thread worker;
         private RequestRecipe.Frozen frozen;
-        private HttpClient client;
-        private CompletableFuture<HttpResponse<ResponseBody.Bytes>> response;
+        private CloseableHttpClient client;
+        private HttpUriRequestBase request;
+        private Future<ExchangeResult> response;
 
         private Call() {}
 
@@ -116,37 +121,44 @@ public final class ApiTransport {
                     !dispatched || frozen == null ? null : ExchangeResult.Snapshot.from(frozen), "", "", 0);
         }
 
-        private ExchangeResult send(Ticket t, Executor executor)
+        private ExchangeResult send(Ticket t, ExecutorService executor)
                 throws IOException, GeneralSecurityException, InterruptedException, ExecutionException, TimeoutException {
             if (cancelled) return failure(State.CANCELLED);
             if (!t.valid()) return failure(State.CHANGED);
-            if (Boolean.getBoolean("jdk.httpclient.enableAllMethodRetry")) return failure(State.INVALID);
-            client = ServiceTrust.client(t.service, executor);
+            client = ServiceTrust.client(t.service, timeout);
             if (cancelled) return failure(State.CANCELLED);
             if (remaining() <= 0) return failure(State.TIMEOUT);
             frozen = t.request.freeze(t.service.prefix(), Instant.now(), UUID.randomUUID().toString(), t.auth);
             var uri = t.service.destination(t.request);
             if (!uri.toASCIIString().equals(t.service.baseUrl() + t.request.target())) return failure(State.INVALID);
-            var builder = HttpRequest.newBuilder(uri).timeout(timeout);
-            frozen.headers().forEach(builder::header);
+            request = new HttpUriRequestBase(frozen.method(),uri);
+            frozen.headers().forEach(request::setHeader);
             byte[] body = frozen.body();
-            HttpRequest request = builder.method(frozen.method(), body.length == 0
-                    ? HttpRequest.BodyPublishers.noBody() : HttpRequest.BodyPublishers.ofByteArray(body)).build();
-            if (!t.valid() || Duration.between(frozen.createdAt(), Instant.now()).abs().compareTo(Duration.ofSeconds(5)) > 0) {
+            if (body.length > 0) request.setEntity(new ByteArrayEntity(body, ContentType.APPLICATION_JSON));
+            if (!frozen.target().equals(request.getPath())) return failure(State.INVALID);
+            response = executor.submit(() -> exchange(t));
+            return response.get(Math.max(1,remaining()),TimeUnit.NANOSECONDS);
+        }
+
+        private ExchangeResult exchange(Ticket t) throws IOException {
+            if (!t.valid() || Duration.between(frozen.createdAt(),Instant.now()).abs().compareTo(Duration.ofSeconds(5)) > 0) {
                 return failure(State.CHANGED);
             }
+            var context = HttpClientContext.create();
             synchronized (this) {
-                if (cancelled) return failure(State.CANCELLED);
+                if (cancelled || worker == null) return failure(State.CANCELLED);
                 if (remaining() <= 0) return failure(State.TIMEOUT);
                 dispatched = true;
             }
-            response = client.sendAsync(request, info -> {
-                status = info.statusCode();
-                return new ResponseBody(ExchangeResult.headersWithinBudget(info.headers()) ? limit : 0);
-            });
-            var received = response.get(Math.max(1, remaining()), TimeUnit.NANOSECONDS);
-            return ExchangeResult.read(started, elapsed(), received.statusCode(), received.headers(),
-                    received.body(), frozen, received.sslSession());
+            try (var reply = client.executeOpen(null,request,context)) {
+                status = reply.getCode();
+                var headers = ResponseBody.headers(reply);
+                var session = Optional.ofNullable(context.getSSLSession());
+                boolean accepted = ExchangeResult.headersWithinBudget(headers);
+                ResponseBody body = accepted ? ResponseBody.read(reply,limit) : new ResponseBody(new byte[0],true);
+                if (!accepted || body.truncated()) request.cancel();
+                return ExchangeResult.read(started,elapsed(),status,headers,body,frozen,session);
+            }
         }
 
         private void run(Ticket ticket) {
@@ -161,7 +173,7 @@ public final class ApiTransport {
             } catch (InterruptedException | CancellationException e) {
                 result = failure(State.CANCELLED);
             } catch (ExecutionException e) {
-                result = failure(cancelled ? State.CANCELLED : e.getCause() instanceof HttpTimeoutException
+                result = failure(cancelled ? State.CANCELLED : e.getCause() instanceof SocketTimeoutException
                         ? State.TIMEOUT : e.getCause() instanceof SSLException ? State.TRUST : State.TRANSPORT);
             } catch (GeneralSecurityException | IOException e) {
                 result = failure(cancelled ? State.CANCELLED : State.TRUST);
@@ -174,6 +186,7 @@ public final class ApiTransport {
                 finally {
                     frozen = null;
                     client = null;
+                    request = null;
                     response = null;
                     SLOTS.release();
                 }
@@ -185,17 +198,15 @@ public final class ApiTransport {
         }
 
         private boolean release(ExecutorService executor) {
-            boolean stopped = client == null;
+            boolean stopped = true;
             try {
-                if (response != null && !response.isDone()) response.cancel(true);
-                if (client != null) {
-                    client.shutdownNow();
-                    stopped = client.awaitTermination(Duration.ofSeconds(2));
-                }
-            } catch (InterruptedException | RuntimeException failure) {
-                stopped = false;
-            } finally { executor.shutdownNow(); }
-            try { return executor.awaitTermination(1, TimeUnit.SECONDS) && stopped; }
+                if (request != null && response != null && !response.isDone()) request.cancel();
+            } catch (RuntimeException e) { stopped = false; }
+            try {
+                if (client != null) client.close(CloseMode.IMMEDIATE);
+            } catch (RuntimeException e) { stopped = false; }
+            finally { executor.shutdownNow(); }
+            try { return executor.awaitTermination(2,TimeUnit.SECONDS) && stopped; }
             catch (InterruptedException e) { return false; }
         }
     }

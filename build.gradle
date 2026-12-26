@@ -173,6 +173,8 @@ dependencies {
     implementation 'tools.jackson.core:jackson-databind:3.1.4'
     // A2.4 official MCP SDK (tools gateway only; no database access in the child).
     implementation 'io.modelcontextprotocol.sdk:mcp:2.0.1'
+    // Per-client retry, redirect and authentication controls for the operator's API requests.
+    implementation 'org.apache.httpcomponents.client5:httpclient5:5.7'
 
     // 单元测试：JUnit 5。测试在类路径（非模块路径）编译运行，可访问包内私有纯函数。
     testImplementation platform('org.junit:junit-bom:5.11.3')
@@ -188,6 +190,33 @@ dependencyLocking {
         resolutionStrategy.activateDependencyLocking()
         attributes.attribute(a24ArtifactType, 'a24-modular-jar')
     }
+}
+
+// API requests use a dedicated HTTP/1 client so an ambiguous GET is never automatically replayed.
+def apiTransportArtifacts = [
+    'org.apache.httpcomponents.client5:httpclient5:5.7': [1136994, '2b81445126eab0a58ec70c3b5e9ba80a10a5b2362c18c457c8a2a1c13e42b8ee'],
+    'org.apache.httpcomponents.core5:httpcore5:5.5.1': [1041038, 'daffd4ebfd5833b9c902b68b4ed685e54696d7666c1780a838e565feaaadd30e'],
+    'org.apache.httpcomponents.core5:httpcore5-h2:5.5.1': [279557, '8ec04a5eb2db96024b2a5d30d1d23eec7e1f0766ebc1a7f0adca8287469aeecc']
+]
+tasks.register('verifyApiTransportArtifacts') {
+    doLast {
+        def http = configurations.runtimeClasspath.resolvedConfiguration.resolvedArtifacts.findAll {
+            it.moduleVersion.id.group.startsWith('org.apache.httpcomponents.')
+        }
+        if (http.collect { it.moduleVersion.id.toString() }.toSet() != apiTransportArtifacts.keySet()) {
+            throw new GradleException('API_TRANSPORT_ARTIFACT_SET')
+        }
+        http.each { artifact ->
+            def id = artifact.moduleVersion.id.toString()
+            def expected = apiTransportArtifacts[id]
+            if (artifact.file.length() != expected[0] || A24ModuleNames.sha(artifact.file) != expected[1]) {
+                throw new GradleException('API_TRANSPORT_ARTIFACT_IDENTITY:' + id)
+            }
+        }
+    }
+}
+tasks.matching { it.name in ['compileJava', 'jlink', 'jpackageImage', 'jpackage'] }.configureEach {
+    dependsOn 'verifyApiTransportArtifacts'
 }
 
 // Verify the three newly admitted JSON runtime artifacts before compilation or packaging.
@@ -345,6 +374,7 @@ jlink {
     // MCP SDK automatic modules: core/json third-party references cannot be jlinked
     // as automatic modules; Reactor/reactive-streams are their runtime substrate.
     forceMerge 'mcp', 'reactor', 'reactive-streams'
+    forceMerge 'httpclient5', 'httpcore5'
 
     // 合并模块 module-info 会 requires javafx.*（RichTextFX 依赖），需让这些 JavaFX
     // 制品在 createMergedModule 编译阶段可见，否则报“找不到模块: javafx.controls”。

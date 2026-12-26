@@ -6,7 +6,8 @@ import com.datacube.httpdebug.protocol.SignatureRule;
 import com.datacube.httpdebug.workspace.ServiceBinding;
 import com.sun.net.httpserver.HttpsConfigurator;
 import com.sun.net.httpserver.HttpsServer;
-import org.junit.jupiter.api.Test;
+import org.junit.jupiter.params.ParameterizedTest;
+import org.junit.jupiter.params.provider.ValueSource;
 import org.junit.jupiter.api.io.TempDir;
 import javax.crypto.Mac;
 import javax.crypto.spec.SecretKeySpec;
@@ -30,13 +31,15 @@ import static org.junit.jupiter.api.Assertions.*;
 class ApiHttpsTest {
     @TempDir Path directory;
 
-    @Test void realTlsPeerIndependentlyChecksTheActualBodyAndDynamicHeaders() throws Exception {
+    @ParameterizedTest @ValueSource(booleans = {true,false})
+    void realTlsPeerIndependentlyChecksTheActualBodyAndDynamicHeaders(boolean matchingHost) throws Exception {
         String demo = "temporary-test-only";
         Path store = directory.resolve("local.p12");
         var tool = Path.of(System.getProperty("java.home"),"bin",System.getProperty("os.name").startsWith("Windows") ? "keytool.exe" : "keytool");
         var process = new ProcessBuilder(tool.toString(), "-genkeypair","-alias","fixture","-storetype","PKCS12",
                 "-keystore",store.toString(),"-storepass",demo,"-keypass",demo,"-keyalg","EC",
-                "-dname","CN=DataCube Synthetic","-ext","SAN=IP:127.0.0.1","-ext","BC=ca:true","-validity","2")
+                "-dname","CN=DataCube Synthetic","-ext",matchingHost ? "SAN=IP:127.0.0.1" : "SAN=DNS:local.invalid",
+                "-ext","BC=ca:true","-validity","2")
                 .redirectErrorStream(true).redirectOutput(directory.resolve("keytool.log").toFile()).start();
         try {
             assertTrue(process.waitFor(30, TimeUnit.SECONDS));
@@ -79,6 +82,12 @@ class ApiHttpsTest {
             ApiTransport transport = new ApiTransport();
             var call = transport.start(new ApiTransport.Ticket(binding,ServiceBinding.Risk.QUERY,recipe,auth,false,null,()->true));
             var result = call.completion().get(12,TimeUnit.SECONDS);
+            if (!matchingHost) {
+                assertEquals(ExchangeResult.State.TRUST,result.state(),result.summary());
+                assertEquals(0,hits.get());
+                assertTrue(result.released());
+                return;
+            }
             assertEquals(RequestRecipe.Business.ACCEPTED, result.business(), result.summary());
             assertTrue(result.released());
             var leaf = (java.security.cert.X509Certificate)keyStore.getCertificate("fixture");

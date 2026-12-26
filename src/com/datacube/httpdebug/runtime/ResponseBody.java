@@ -1,51 +1,29 @@
 package com.datacube.httpdebug.runtime;
 
 import com.datacube.httpdebug.protocol.JsonMessage;
-import java.io.ByteArrayOutputStream;
-import java.net.http.HttpResponse;
-import java.nio.ByteBuffer;
+import org.apache.hc.core5.http.ClassicHttpResponse;
+import java.io.IOException;
+import java.net.http.HttpHeaders;
+import java.util.ArrayList;
+import java.util.Arrays;
 import java.util.List;
-import java.util.concurrent.CompletableFuture;
-import java.util.concurrent.Flow;
+import java.util.TreeMap;
 
-/** Drain the exchange up to a hard byte budget. Never feed a partial document to the JSON parser. */
-final class ResponseBody implements HttpResponse.BodySubscriber<ResponseBody.Bytes> {
-    record Bytes(byte[] value, boolean truncated) {}
-
-    private final CompletableFuture<Bytes> result = new CompletableFuture<>();
-    private final ByteArrayOutputStream bytes = new ByteArrayOutputStream();
-    private final int limit;
-    private Flow.Subscription flow;
-
-    ResponseBody(int limit) {
-        if (limit < 0 || limit > JsonMessage.RESPONSE_BYTES) throw new IllegalArgumentException("响应限额无效");
-        this.limit = limit;
-    }
-
-    @Override public CompletableFuture<Bytes> getBody() { return result; }
-
-    @Override public void onSubscribe(Flow.Subscription subscription) {
-        if (flow != null) { subscription.cancel(); return; }
-        flow = subscription;
-        subscription.request(1);
-    }
-
-    @Override public void onNext(List<ByteBuffer> items) {
-        if (result.isDone()) return;
-        for (ByteBuffer buf : items) {
-            int take = Math.min(buf.remaining(), limit - bytes.size());
-            byte[] chunk = new byte[take];
-            buf.get(chunk);
-            bytes.writeBytes(chunk);
-            if (buf.hasRemaining()) {
-                result.complete(new Bytes(bytes.toByteArray(), true));
-                flow.cancel();
-                return;
-            }
+/** Bounded HTTP/1 response. The caller aborts the connection instead of draining an oversized entity. */
+record ResponseBody(byte[] value, boolean truncated) {
+    static HttpHeaders headers(ClassicHttpResponse reply) {
+        var entries = new TreeMap<String,List<String>>(String.CASE_INSENSITIVE_ORDER);
+        for (var field : reply.getHeaders()) {
+            entries.computeIfAbsent(field.getName(),k -> new ArrayList<>()).add(field.getValue());
         }
-        flow.request(1);
+        return HttpHeaders.of(entries,(k,v) -> true);
     }
 
-    @Override public void onError(Throwable failure) { result.completeExceptionally(failure); }
-    @Override public void onComplete() { result.complete(new Bytes(bytes.toByteArray(), false)); }
+    static ResponseBody read(ClassicHttpResponse reply, int limit) throws IOException {
+        if (limit < 0 || limit > JsonMessage.RESPONSE_BYTES) throw new IllegalArgumentException("响应限额无效");
+        var entity = reply.getEntity();
+        if (entity == null) return new ResponseBody(new byte[0],false);
+        byte[] bytes = entity.getContent().readNBytes(limit+1);
+        return bytes.length > limit ? new ResponseBody(Arrays.copyOf(bytes,limit),true) : new ResponseBody(bytes,false);
+    }
 }

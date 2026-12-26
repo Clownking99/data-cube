@@ -169,6 +169,50 @@ class ApiTransportTest {
         assertEquals(2,hits.get());
     }
 
+    @Test void freshGetDroppedAfterReceiptDoesNotReplay() throws Exception {
+        var request = new RequestRecipe("GET","/drop","",List.of(),Auth.NONE,"",SignatureRule.none(),ResponseRule.NONE);
+        var ticket = new ApiTransport.Ticket(service,Risk.QUERY,request,Authorization.EMPTY,true,null,() -> true);
+        var result = transport.start(ticket).completion().get(10,TimeUnit.SECONDS);
+        assertEquals(State.TRANSPORT,result.state());
+        assertTrue(result.dispatched());
+        assertTrue(result.released());
+        assertEquals(1,hits.get());
+    }
+
+    @Test void realProxyReceivesOnlyApprovedTargetAndItsFailureDoesNotFallBack() throws Exception {
+        var proxy = HttpServer.create(new InetSocketAddress("127.0.0.1",0),0);
+        var requests = new AtomicInteger();
+        var target = new AtomicReference<String>();
+        proxy.createContext("/",exchange -> {
+            try (exchange) {
+                requests.incrementAndGet();
+                target.set(exchange.getRequestURI().toASCIIString());
+                exchange.getRequestBody().readAllBytes();
+                exchange.getResponseHeaders().add("Content-Type","application/json");
+                byte[] data = JSON.getBytes(StandardCharsets.UTF_8);
+                exchange.sendResponseHeaders(200,data.length);
+                exchange.getResponseBody().write(data);
+            }
+        });
+        proxy.start();
+        String route = "http://127.0.0.1:"+proxy.getAddress().getPort();
+        var routed = new ServiceBinding("Demo",Environment.TEST,"Proxy",service.baseUrl(),route,"","","","");
+        var request = draft("/order?tag=test");
+        try {
+            var call = transport.start(new ApiTransport.Ticket(routed,Risk.QUERY,request,Authorization.EMPTY,true,null,() -> true));
+            var result = call.completion().get(10,TimeUnit.SECONDS);
+            assertEquals(Business.ACCEPTED,result.business(),result.summary());
+            assertEquals(service.baseUrl()+request.target(),target.get());
+            assertEquals(1,requests.get());
+            assertEquals(0,hits.get());
+        } finally { proxy.stop(0); }
+        var call = transport.start(new ApiTransport.Ticket(routed,Risk.QUERY,request,Authorization.EMPTY,true,null,() -> true));
+        var result = call.completion().get(10,TimeUnit.SECONDS);
+        assertEquals(State.TRANSPORT,result.state(),result.summary());
+        assertEquals(0,hits.get());
+        assertTrue(result.released());
+    }
+
     @Test void deadlineIncludesBodyRead() throws Exception {
         var call = new ApiTransport(Duration.ofMillis(1200), 4096).start(ticket("/slow"));
         assertTrue(started.await(4, TimeUnit.SECONDS));
