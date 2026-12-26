@@ -1,6 +1,7 @@
 package com.datacube.fx;
 
 import com.datacube.httpdebug.runtime.ApiTransport;
+import com.datacube.httpdebug.tools.ReleaseCheck;
 import com.datacube.httpdebug.workspace.ApiTemplate;
 import com.datacube.httpdebug.workspace.ApiWorkspace;
 import com.datacube.service.ConnectionManager;
@@ -117,6 +118,11 @@ final class OpsWorkbench {
         open("本地工具", () -> new OpsUtilitiesPane(index, first));
     }
 
+    void release(ReleaseCheck.Observation observation) {
+        showTools.run();
+        open("现场验收", () -> new OpsReleasePane(observation));
+    }
+
     void library(boolean services) {
         showApis.run();
         if (library == null || library.closed() || !tabs.selectExistingContent(library)) {
@@ -168,7 +174,8 @@ final class OpsWorkbench {
                 button("ops-sign","签名核对",() -> offline(null)),
                 button("ops-json","JSON 与报文比对",() -> tools(0,"")),
                 button("ops-time","时间戳换算",() -> tools(1,"")),
-                button("ops-logs","日志与配置比对",() -> tools(2,""))));
+                button("ops-logs","日志与配置比对",() -> tools(2,"")),
+                button("ops-acceptance","现场验收",() -> release(null))));
         stack.getChildren().addAll(data,apiList,toolsList);
         group.selectedToggleProperty().addListener((o,old,value) -> {
             if (value == null) { if (old != null) old.setSelected(true); return; }

@@ -3,6 +3,7 @@ package com.datacube.fx;
 import com.datacube.httpdebug.protocol.*;
 import com.datacube.httpdebug.runtime.ApiTransport;
 import com.datacube.httpdebug.runtime.ExchangeResult;
+import com.datacube.httpdebug.tools.ReleaseCheck;
 import com.datacube.httpdebug.workspace.*;
 import javafx.geometry.Orientation;
 import javafx.scene.Node;
@@ -53,6 +54,7 @@ final class ApiRequestPane extends OpsPage {
     private boolean modified;
     private String lastSummary = "";
     private String safeHandoff = "";
+    private ReleaseCheck.Observation observed;
 
     ApiRequestPane(OpsWorkbench owner, ApiTemplate template, Registration initial) {
         this(owner,template,initial,null);
@@ -96,6 +98,7 @@ final class ApiRequestPane extends OpsPage {
         var save = button("api-save-template","另存模板…",() -> attempt(this::saveTemplate));
         var compare = button("api-compare","报文比对",() -> owner.tools(0,form.body()));
         var more = SqlActionMenus.menu("更多","api-more",save,compare,
+                button("api-release","现场验收",() -> attempt(this::release)),
                 button("api-offline-open","公开样例",() -> owner.offline(template)));
         var siteRow = row(sites,fill(temporary),fill(endpoint),detach,service,more);
         var badge = title(form.method.getValue());
@@ -213,6 +216,7 @@ final class ApiRequestPane extends OpsPage {
         submitted = -1;
         lastSummary = "";
         safeHandoff = "";
+        observed = null;
     }
 
     private void dirty() {
@@ -312,9 +316,16 @@ final class ApiRequestPane extends OpsPage {
         response.setText(stale ? "" : result.text());
         headers.setText(stale ? "" : result.responseHeaders());
         var s = result.sent();
+        observed = null;
+        if (s != null && !stale && result.state() != ExchangeResult.State.HEADERS
+                && result.httpStatus() >= 100 && result.httpStatus() <= 599 && bound != null
+                && template != null && template.risk() == Risk.QUERY && owner.workspace().isCurrent(bound)) {
+            observed = new ReleaseCheck.Observation(ReleaseCheck.scope(bound,template),service.environment(),
+                    result.started(),result.httpStatus(),s.peer().apiVersion(),s.peer().expires(),result.business());
+        }
         snapshot.setText(s == null || stale ? "" : s.time()+"\n"+s.method()+" "+s.path()+"\n头  "+s.headerNames()
                 +"\n时间戳  "+s.timestamp()+"\n随机串  "+s.nonce()+"\n正文 SHA-256  "+s.digest()
-                +"\n签名输入  "+s.inputBytes()+" 字节\n\n"+s.body());
+                +"\n签名输入  "+s.inputBytes()+" 字节\n"+s.peer().summary(result.started(),result.millis())+"\n\n"+s.body());
         safeHandoff = result.handoff(service.environment(),risk,template == null ? null : template.shortId());
         handoff.setText(safeHandoff);
         if (blocked) warning("后台释放未确认，本页停止发送");
@@ -344,6 +355,13 @@ final class ApiRequestPane extends OpsPage {
             var entry = ApiTemplate.capture(group.getText(),name.getText(),version.getText(),form.risk.getValue(),request);
             ApiLibraryPane.storeTemplate(this,owner,entry);
         }
+    }
+
+    private void release() {
+        if (observed == null || !owner.workspace().isCurrent(bound)) {
+            throw new IllegalArgumentException("请先用已登记现场的查询模板取得一次有效的 HTTP 响应");
+        }
+        owner.release(observed);
     }
 
     private void verifyData() {

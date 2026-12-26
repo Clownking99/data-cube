@@ -98,7 +98,7 @@ abstract class OpsPage extends BorderPane {
                 Throwable cause = failure instanceof CompletionException ? failure.getCause() : failure;
                 if (cause instanceof IllegalArgumentException invalid) warning(invalid(invalid));
                 else if (cause instanceof IOException) warning("本地文件不可用、已存在、已被其他窗口修改或超出限额。请核对后重试。");
-                else if (cause instanceof InterruptedException) warning("已取消本地操作");
+                else if (cause instanceof InterruptedException || cause instanceof java.util.concurrent.CancellationException) warning("已取消本地操作");
                 else warning("操作未完成，请核对目标、权限和配置");
             }
         }));

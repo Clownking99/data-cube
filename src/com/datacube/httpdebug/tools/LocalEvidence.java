@@ -46,6 +46,12 @@ public final class LocalEvidence {
     }
 
     public static String compare(Path first, Path second) throws IOException {
+        return changes(first,second).details();
+    }
+
+    public record Comparison(int count, String details) {}
+
+    public static Comparison changes(Path first, Path second) throws IOException {
         Map<String,String> a = read(first), b = read(second);
         var paths = new TreeSet<>(a.keySet());
         paths.addAll(b.keySet());
@@ -58,8 +64,8 @@ public final class LocalEvidence {
             details.append(!a.containsKey(path) ? "新增  " : !b.containsKey(path) ? "移除  " : "变化  ")
                     .append(path).append('\n');
         }
-        return "差异 " + changed + " 项" + (changed > MAX_HITS ? "（只列前 200 项）" : "")
-                + " · 仅显示配置项名称，不显示值\n" + details;
+        return new Comparison(changed,"差异 " + changed + " 项" + (changed > MAX_HITS ? "（只列前 200 项）" : "")
+                + " · 仅显示配置项名称，不显示值\n" + details);
     }
 
     private static Map<String,String> read(Path file) throws IOException {

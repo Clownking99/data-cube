@@ -2,6 +2,7 @@ package com.datacube.httpdebug.runtime;
 
 import com.datacube.httpdebug.protocol.JsonMessage;
 import com.datacube.httpdebug.protocol.RequestRecipe;
+import com.datacube.httpdebug.tools.ReleaseCheck;
 import com.datacube.httpdebug.workspace.ServiceBinding;
 import tools.jackson.databind.JsonNode;
 import java.net.http.HttpHeaders;
@@ -26,13 +27,16 @@ public record ExchangeResult(Instant started, long millis, int httpStatus, State
 
     /** No authorization, signature header, raw query or business header values in a retained snapshot. */
     public record Snapshot(String method, String path, String headerNames, String body, Instant time,
-                           String timestamp, String nonce, String digest, int inputBytes) {
+                           String timestamp, String nonce, String digest, int inputBytes, ReleaseCheck.Peer peer) {
         static Snapshot from(RequestRecipe.Frozen value) {
+            return from(value, ReleaseCheck.Peer.UNKNOWN);
+        }
+        static Snapshot from(RequestRecipe.Frozen value, ReleaseCheck.Peer peer) {
             String path = value.target().split("\\?", 2)[0];
             return new Snapshot(value.method(), path,
                     String.join(", ", value.headers().keySet().stream().sorted().toList()),
                     JsonMessage.preview(JsonMessage.decode(value.body())), value.createdAt(), value.material().timestamp(),
-                    value.material().nonce(), value.material().digest(), value.material().length());
+                    value.material().nonce(), value.material().digest(), value.material().length(),peer);
         }
         @Override public String toString() { return method + " · 发送快照"; }
     }
@@ -55,7 +59,7 @@ public record ExchangeResult(Instant started, long millis, int httpStatus, State
     }
 
     static ExchangeResult read(Instant start, long elapsed, int status, HttpHeaders headers,
-                               ResponseBody.Bytes body, RequestRecipe.Frozen frozen) {
+                               ResponseBody.Bytes body, RequestRecipe.Frozen frozen, java.util.Optional<javax.net.ssl.SSLSession> session) {
         State state = State.RESPONSE;
         String text = "";
         RequestRecipe.Business business = RequestRecipe.Business.UNKNOWN;
@@ -83,7 +87,8 @@ public record ExchangeResult(Instant started, long millis, int httpStatus, State
             }
         }
         return new ExchangeResult(start, elapsed, status, state, true, true, business,
-                Snapshot.from(frozen), allowedHeaders ? displayHeaders(headers) : "", JsonMessage.preview(text), body.value().length);
+                Snapshot.from(frozen, allowedHeaders ? ReleaseCheck.observe(session,headers) : ReleaseCheck.Peer.UNKNOWN),
+                allowedHeaders ? displayHeaders(headers) : "", JsonMessage.preview(text), body.value().length);
     }
 
     public boolean unknownEffect() {

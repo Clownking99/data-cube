@@ -145,7 +145,8 @@ public final class ApiTransport {
                 return new ResponseBody(ExchangeResult.headersWithinBudget(info.headers()) ? limit : 0);
             });
             var received = response.get(Math.max(1, remaining()), TimeUnit.NANOSECONDS);
-            return ExchangeResult.read(started, elapsed(), received.statusCode(), received.headers(), received.body(), frozen);
+            return ExchangeResult.read(started, elapsed(), received.statusCode(), received.headers(),
+                    received.body(), frozen, received.sslSession());
         }
 
         private void run(Ticket ticket) {

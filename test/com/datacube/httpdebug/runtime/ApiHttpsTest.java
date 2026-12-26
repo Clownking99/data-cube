@@ -64,6 +64,7 @@ class ApiHttpsTest {
                         h.getFirst("X-Signature"), h.get("Authorization").toString(), ""+h.get("X-Signature").size()));
                 byte[] data = "{\"code\":\"OK\"}".getBytes(UTF_8);
                 exchange.getResponseHeaders().add("Content-Type","application/json");
+                exchange.getResponseHeaders().add("X-API-Version","2.1");
                 exchange.sendResponseHeaders(200,data.length);
                 exchange.getResponseBody().write(data);
             }
@@ -80,6 +81,11 @@ class ApiHttpsTest {
             var result = call.completion().get(12,TimeUnit.SECONDS);
             assertEquals(RequestRecipe.Business.ACCEPTED, result.business(), result.summary());
             assertTrue(result.released());
+            var leaf = (java.security.cert.X509Certificate)keyStore.getCertificate("fixture");
+            assertEquals(leaf.getNotAfter().toInstant(),result.sent().peer().expires());
+            assertEquals(leaf.getNotBefore().toInstant(),result.sent().peer().notBefore());
+            assertEquals("2.1",result.sent().peer().apiVersion());
+            assertNotNull(result.sent().peer().responseDate());
             var observed = captures.get();
             assertEquals("POST",observed.get(0));
             assertEquals("/prefix" + PublicSample.PATH,observed.get(1));
