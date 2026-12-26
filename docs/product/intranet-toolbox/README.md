@@ -1,10 +1,10 @@
 # DataCube · 内网运维工作台
 
-**产品方向提案**　基于 `cc7a5d7e` 设计。保留 DataCube 名称、Windows 桌面和现有数据管理入口。以下新增能力均为设计目标。
+**方案与交付范围**　这份提案基于 `cc7a5d7e`，现已在 JavaFX 桌面实现接口联调、现场与模板管理、脱敏交接、本地工具、只读数据核对和升级验收。下文保留原始试点目标与后续候选项，实际行为以[现场使用指南](usage.md)及[验证说明](verification.md)为准。
 
-[打开离线交互原型](index.html)　·　[HTTP 联调详细规格](http-json.md)　·　[公开合成对照样例](example-vector.json)　·　[供应商接入确认单](partner-checklist.md)
+[上手指南](usage.md)　·　[离线演练包](examples/README.md)　·　[桌面验证](verification.md)　·　[打开离线交互原型](index.html)　·　[HTTP 联调详细规格](http-json.md)　·　[公开合成对照样例](example-vector.json)　·　[供应商接入确认单](partner-checklist.md)
 
-**三分钟试用**　将 `index.html` 保存到本地后用现代桌面浏览器打开，无需安装或登录。只使用演示数据。原型展示具体任务页，完整的主窗口导航和后续工具见下文。
+**早期原型试用**　将 `index.html` 保存到本地后用现代桌面浏览器打开，无需安装或登录。只使用演示数据。原型展示具体任务页，完整的主窗口导航和后续工具见下文。
 
 1. 进入“出库单查询”，点“查看原文”，对照第 4 行。关闭后点“改用秒”，核对字节数，再点“模拟发送”。试着在报文中加一个空格，观察摘要和上次结果。
 2. 进入“库存查询”，用有效样例替换过期 Token，在“自定义请求头”里填入示例并应用。模拟发送后查看“发送快照”，再打开交接记录，比较哪些内容被排除。
@@ -100,8 +100,8 @@
 | --- | --- |
 | [AppShell](../../../src/com/datacube/fx/AppShell.java)、[启动页](../../../src/com/datacube/fx/WorkspaceStartPane.java) | “新建请求”与“新建 SQL”同级。沿用主题、窗口和标签搜索。小窗口优先保留环境、目标、发送和取消 |
 | [受管标签](../../../src/com/datacube/fx/ContentTabPane.java)、[退出控制](../../../src/com/datacube/fx/WindowShutdownController.java) | 一个请求标签拥有独立任务及取消句柄。关闭确认、后台收尾、前台释放分开，沿用现有保护与强制退出流程 |
-| [启动入口](../../../src/com/datacube/DataCubeFx.java)、[代理选择器](../../../src/com/datacube/config/AppProxySelector.java) | 当前启动会触发 GitHub 更新检查。内网配置必须在首次启动前生效，停用外部更新和默认外部访问。API 路由独立配置，不直接继承更新或模型的代理 |
+| [启动入口](../../../src/com/datacube/DataCubeFx.java)、[代理选择器](../../../src/com/datacube/config/AppProxySelector.java) | 原有版本会在启动时检查 GitHub 更新。内网配置必须在首次启动前生效，停用外部更新和默认外部访问。API 路由独立配置，不直接继承更新或模型的代理 |
 | [连接环境](../../../src/com/datacube/spi/model/ConnectionEnvironment.java)、[连接配置](../../../src/com/datacube/spi/model/ConnConfig.java) | 当前旧环境缺失或无法识别时回到开发。API 新环境按“未绑定”处理，禁止发送，不改变旧连接语义。按 ID 引用既有数据库连接 |
 | [已有只读预览](../../../src/com/datacube/agent/catalog/PreviewJdbcReader.java)、[Redis 会话](../../../src/com/datacube/redis/RedisSession.java) | 借鉴独立连接、限额及资源清理。数据核对需有独立授权，不接管 SQL 标签事务，不给模型开放接口权限 |
 
-**推荐先做的工程任务**是在现有 Java 模块中先实现[离线签名核对与测试向量](http-json.md#3-一份可复算的合成协议)。第一项真实输入只需供应商提供脱敏字段说明、规则顺序和公开测试向量。生产凭据始终留在现场。
+**合作方试点**　请按[接入确认单](partner-checklist.md)提供脱敏字段说明、规则顺序和公开测试向量。生产凭据始终留在现场。

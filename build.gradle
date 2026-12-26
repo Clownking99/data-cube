@@ -219,6 +219,42 @@ tasks.matching { it.name in ['compileJava', 'jlink', 'jpackageImage', 'jpackage'
     dependsOn 'verifyApiTransportArtifacts'
 }
 
+// Keep the field kit available without Git or a network. Only named public fixtures go in the image.
+def apiGuideRoot = file('docs/product/intranet-toolbox')
+def apiGuideFiles = [
+    'usage.md', 'partner-checklist.md', 'example-vector.json', 'examples/README.md',
+    'examples/01-outbound.json', 'examples/02-stock.json', 'examples/03-receipt.json',
+    'examples/sample-log.txt', 'examples/before.json', 'examples/after.json'
+]
+tasks.named('jpackageImage') {
+    if (!System.getProperty('os.name').startsWith('Windows')) return
+    inputs.files(apiGuideFiles.collect { new File(apiGuideRoot, it) }, file('LICENSE'))
+    doLast {
+        def image = layout.buildDirectory.dir('jpackage/DataCube').get().asFile
+        if (!new File(image, 'app/DataCube.cfg').isFile()) throw new GradleException('API_IMAGE_MISSING')
+        def guide = new File(image, 'guide')
+        apiGuideFiles.each { relative ->
+            def to = new File(guide, relative)
+            to.parentFile.mkdirs()
+            to.bytes = new File(apiGuideRoot, relative).bytes
+        }
+        new File(image, 'LICENSE').bytes = file('LICENSE').bytes
+        configurations.runtimeClasspath.resolvedConfiguration.resolvedArtifacts.findAll {
+            apiTransportArtifacts.containsKey(it.moduleVersion.id.toString())
+        }.each { artifact ->
+            def folder = new File(guide, 'third-party/' + artifact.moduleVersion.id.name + '-' + artifact.moduleVersion.id.version)
+            folder.mkdirs()
+            new ZipFile(artifact.file).withCloseable { jar ->
+                ['LICENSE', 'NOTICE'].each { name ->
+                    def item = jar.getEntry('META-INF/' + name)
+                    if (!item) throw new GradleException('API_TRANSPORT_NOTICE_MISSING:' + artifact.name)
+                    new File(folder, name).bytes = jar.getInputStream(item).bytes
+                }
+            }
+        }
+    }
+}
+
 // Verify the three newly admitted JSON runtime artifacts before compilation or packaging.
 // Existing dependencies retain their prior admission; this is deliberately not trust of a whole cache.
 def agentJsonHashes = [
@@ -397,7 +433,9 @@ jlink {
         // MCP SDK bridge transport and stdio child assume these JDK modules.
         requires 'java.net.http'
         requires 'jdk.httpserver'
-        excludeRequires 'javafx.controls', 'javafx.graphics', 'javafx.base', 'java.net.http', 'jdk.httpserver'
+        // HttpClient 5 classic consults jdk.net.Sockets during connection operator initialization.
+        requires 'jdk.net'
+        excludeRequires 'javafx.controls', 'javafx.graphics', 'javafx.base', 'java.net.http', 'jdk.httpserver', 'jdk.net'
         // Reactor's optional integrations are absent from the admitted runtime graph;
         // keep their JAR entries intact but drop the invalid inferred provides clauses.
         excludeProvides service: 'io.micrometer.context.ContextAccessor'

@@ -1,0 +1,372 @@
+package com.datacube.fx;
+
+import com.datacube.config.AppSettings;
+import com.datacube.httpdebug.protocol.PublicSample;
+import com.datacube.httpdebug.runtime.ServiceTrust;
+import com.datacube.httpdebug.tools.LocalEvidence;
+import com.datacube.httpdebug.workspace.*;
+import com.sun.net.httpserver.HttpsConfigurator;
+import com.sun.net.httpserver.HttpsServer;
+import javafx.application.Platform;
+import javafx.scene.Node;
+import javafx.scene.Scene;
+import javafx.scene.control.*;
+import javafx.stage.Window;
+import javax.crypto.Mac;
+import javax.crypto.spec.SecretKeySpec;
+import javax.net.ssl.KeyManagerFactory;
+import javax.net.ssl.SSLContext;
+import java.net.InetSocketAddress;
+import java.nio.file.Files;
+import java.nio.file.Path;
+import java.security.KeyStore;
+import java.security.MessageDigest;
+import java.util.*;
+import java.util.concurrent.*;
+import java.util.concurrent.atomic.AtomicInteger;
+import java.util.concurrent.atomic.AtomicReference;
+
+import static java.nio.charset.StandardCharsets.UTF_8;
+import static com.datacube.httpdebug.workspace.ServiceBinding.Environment;
+
+/** Test-only entry point, compiled against the linked image and injected into an isolated child JVM. */
+public final class ApiDesktopImageProbe {
+    private static final String DEMO_TOKEN = "temporary-image-example";
+    private static final String DEMO_SECRET = "only-on-the-loopback";
+    private static final String STOCK_URI = "/lab/api/v1/stock?item=A%20B&warehouse=%E5%8C%97%26%E5%8D%97";
+    private static final String RECEIPT = "{\"receiptNo\":\"DEMO-7\",\"count\":3,\"confirmed\":true}";
+    private static final String REQUEST_BODY = PublicSample.BODY.replace("\n","\r\n") + " \r\n";
+    private static final AtomicInteger HITS = new AtomicInteger();
+    private static final AtomicReference<Throwable> RECEIVE_ERROR = new AtomicReference<>();
+    private static final Set<String> NONCES = ConcurrentHashMap.newKeySet();
+    private static Scene scene;
+    private static AppShell shell;
+    private static OpsWorkbench ops;
+    private static TabPane tabs;
+    private static Path trustFile;
+
+    private static void check(boolean ok,String message) {
+        if (!ok) throw new AssertionError(message);
+    }
+
+    private static <T> T fx(Callable<T> action) throws Exception {
+        var task = new FutureTask<T>(action);
+        Platform.runLater(task);
+        return task.get(18,TimeUnit.SECONDS);
+    }
+
+    private static void layout() { scene.getRoot().applyCss(); scene.getRoot().layout(); }
+
+    private static Node current() {
+        layout();
+        return tabs.getSelectionModel().getSelectedItem().getContent();
+    }
+
+    private static <T> T find(Node page,String id,Class<T> type) {
+        layout();
+        var component = page.lookup("#"+id);
+        if (component == null) throw new AssertionError("Control missing "+id);
+        return type.cast(component);
+    }
+
+    private static TextInputControl input(Node p,String id) { return find(p,id,TextInputControl.class); }
+    private static void fire(Node p,String id) { find(p,id,Button.class).fire(); }
+    private static void tab(Node p,String id,int index) { find(p,id,TabPane.class).getSelectionModel().select(index); }
+    private static void settle(OpsPage page) throws Exception {
+        long deadline = System.nanoTime()+TimeUnit.SECONDS.toNanos(24);
+        while (System.nanoTime() < deadline) {
+            if (fx(() -> !page.busy())) return;
+            Thread.sleep(25);
+        }
+        throw new AssertionError("Owned operation did not finish");
+    }
+
+    private static HttpsServer fixture(Path folder) throws Exception {
+        var store = KeyStore.getInstance(folder.resolve("loopback.p12").toFile(),"loopback-fixture".toCharArray());
+        trustFile = Files.write(folder.resolve("local.cer"),store.getCertificate("loopback").getEncoded());
+        var km = KeyManagerFactory.getInstance(KeyManagerFactory.getDefaultAlgorithm());
+        km.init(store,"loopback-fixture".toCharArray());
+        var context=SSLContext.getInstance("TLS");
+        context.init(km.getKeyManagers(),null,null);
+        var peer = HttpsServer.create(new InetSocketAddress("127.0.0.1",0),0);
+        peer.setHttpsConfigurator(new HttpsConfigurator(context));
+        peer.createContext("/", e -> {
+            try (e) {
+                int attempt = HITS.incrementAndGet();
+                String uri = e.getRequestURI().toASCIIString();
+                byte[] bytes = e.getRequestBody().readNBytes(4096);
+                var h = e.getRequestHeaders();
+                check(!h.containsKey("Cookie"),"cookie carryover");
+                if (attempt == 3) {
+                    check(STOCK_URI.equals(uri) && "GET".equals(e.getRequestMethod()) && bytes.length==0,"GET wire target");
+                    check(h.get("X-Access-Token").equals(List.of(DEMO_TOKEN)) && !h.containsKey("Authorization"),
+                            "custom token slot");
+                    check(h.get("X-Tenant-Id").equals(List.of("example")) && !h.containsKey("X-Signature"),"stock headers");
+                    check(Math.abs(Long.parseLong(h.getFirst("X-Time"))-System.currentTimeMillis())<30000,"GET time");
+                    var reply="{\"success\":true}".getBytes(UTF_8);
+                    e.getResponseHeaders().add("Content-Type","application/json");
+                    e.sendResponseHeaders(200,reply.length);
+                    e.getResponseBody().write(reply);
+                    return;
+                }
+                check(h.get("Authorization").equals(List.of("Bearer "+DEMO_TOKEN)),"authorization slot");
+                String nonce = h.getFirst("X-Nonce"), timestamp = h.getFirst("X-Timestamp");
+                check(NONCES.add(nonce) && !PublicSample.NONCE.equals(nonce),"reused nonce");
+                String digest = HexFormat.of().formatHex(MessageDigest.getInstance("SHA-256").digest(bytes));
+                var mac = Mac.getInstance("HmacSHA256");
+                mac.init(new SecretKeySpec(DEMO_SECRET.getBytes(UTF_8),"HmacSHA256"));
+                if (attempt == 4) {
+                    check("/lab/api/v1/receipts".equals(uri) && "POST".equals(e.getRequestMethod()),"receipt target");
+                    check(Arrays.equals(RECEIPT.getBytes(UTF_8),bytes),"typed receipt body");
+                    check(Math.abs(Long.parseLong(timestamp)-System.currentTimeMillis())<30000,"receipt time");
+                    check(h.get("X-Request-Id").equals(List.of("DEMO-7"))
+                            && h.get("X-Client-Id").equals(List.of("example")),"receipt headers");
+                    var record = String.join("|","POST",uri,"example","DEMO-7",timestamp,nonce,digest);
+                    var expected = Base64.getEncoder().encodeToString(mac.doFinal(record.getBytes(UTF_8)));
+                    check(h.get("X-Signature").equals(List.of(expected)),"receipt signature");
+                    return; // Deliberately lose the reply after receiving a complete write.
+                }
+                check(attempt < 3 && uri.equals("/ops"+PublicSample.PATH) && "POST".equals(e.getRequestMethod()),"target");
+                check(Arrays.equals(REQUEST_BODY.getBytes(UTF_8),bytes),"original UTF-8 and CRLF");
+                check(h.get("X-Tenant-Id").equals(List.of("example")),"custom header");
+                check(Math.abs(Long.parseLong(timestamp)-System.currentTimeMillis()/1000)<30,"wrong clock");
+                String signed = String.join("\n","POST",uri,"example",timestamp,nonce,digest);
+                var expected = HexFormat.of().formatHex(mac.doFinal(signed.getBytes(UTF_8)));
+                check(h.get("X-Signature").equals(List.of(expected)),"independent signature");
+                var data = "{\"code\":\"OK\",\"ext\":\"synthetic-response-only\"}".getBytes(UTF_8);
+                e.getResponseHeaders().add("Content-Type","application/json");
+                e.getResponseHeaders().add("X-API-Version","2.1");
+                e.getResponseHeaders().add("Set-Cookie","ignored=synthetic");
+                e.sendResponseHeaders(attempt == 1 ? 401 : 200, data.length);
+                e.getResponseBody().write(data);
+            } catch (Throwable error) { RECEIVE_ERROR.compareAndSet(null,error); }
+        });
+        peer.start();
+        return peer;
+    }
+
+    private static void approve(ApiRequestPane page, boolean send) throws Exception {
+        dialog(page,"api-send","生产",send,p -> {});
+    }
+
+    private static void dialog(ApiRequestPane page,String button,String heading,boolean confirm,
+                               java.util.function.Consumer<DialogPane> edit) throws Exception {
+        var decision = new CompletableFuture<Void>();
+        fx(() -> {
+            Platform.runLater(() -> {
+                try {
+                    var dialogs = Window.getWindows().stream().filter(Window::isShowing)
+                            .map(w -> w.getScene().getRoot()).filter(DialogPane.class::isInstance)
+                            .map(DialogPane.class::cast).toList();
+                    check(dialogs.size()==1,"exactly one confirmation");
+                    var panel = dialogs.getFirst();
+                    check(panel.getHeaderText().contains(heading),"wrong confirmation");
+                    edit.accept(panel);
+                    var yes = find(panel,"ops-confirm",Button.class);
+                    check(!yes.isDefaultButton(),"default action must be cancel");
+                    check(!confirm || !yes.isDisabled(),"dialog selection disabled");
+                    (confirm ? yes : (Button) panel.lookupButton(ButtonType.CANCEL)).fire();
+                    decision.complete(null);
+                } catch (Throwable error) {
+                    decision.completeExceptionally(error);
+                    List.copyOf(Window.getWindows()).forEach(Window::hide);
+                }
+            });
+            fire(page,button);
+            return null;
+        });
+        decision.get(5,TimeUnit.SECONDS);
+        settle(page);
+        if (RECEIVE_ERROR.get() != null) throw new AssertionError("Loopback verification failed",RECEIVE_ERROR.get());
+    }
+
+    private static ApiRequestPane open(ApiTemplate t,ApiWorkspace.Registration registration) throws Exception {
+        var page = fx(() -> {
+            ops.refresh();
+            ops.request(t,registration);
+            return (ApiRequestPane)current();
+        });
+        settle(page);
+        return page;
+    }
+
+    private static void exerciseKit(ApiWorkspace catalog,ServiceBinding prod,Path guide) throws Exception {
+        var examples = guide.resolve("examples");
+        var stock = TemplateFile.read(TemplateFile.loadLocal(examples.resolve("02-stock.json"),TemplateFile.LIMIT));
+        var receipt = TemplateFile.read(TemplateFile.loadLocal(examples.resolve("03-receipt.json"),TemplateFile.LIMIT));
+        catalog.add(stock);
+        catalog.add(receipt);
+        var lab = catalog.register(new ServiceBinding("演示",Environment.TEST,"演练服务",
+                prod.baseUrl().replace("/ops","/lab"),"",prod.caFile(),prod.caSha256(),"",""),null);
+        var get = open(stock,lab);
+        dialog(get,"api-fields","填写业务参数",true,p -> {
+            input(p,"api-query-0").setText("A B");
+            input(p,"api-query-1").setText("北&南");
+            check(input(p,"api-form-preview").getText().contains(STOCK_URI.substring(4)),"query preview");
+        });
+        fx(() -> {
+            tab(get,"api-editor",1);
+            check(input(get,"api-token").getText().isEmpty(),"authorization reused");
+            input(get,"api-token").setText(DEMO_TOKEN);
+            input(get,"api-headers").setText("X-Tenant-Id: example");
+            return null;
+        });
+        dialog(get,"api-send","联调",true,p -> {});
+        check(HITS.get()==3 && fx(() -> find(get,"api-result",Label.class).getText().contains("业务通过")),
+                "stock lookup did not complete");
+
+        var write = open(receipt,lab);
+        dialog(write,"api-fields","填写业务参数",true,p -> {
+            input(p,"api-value-0").setText("DEMO-7");
+            input(p,"api-value-1").setText("3.5");
+            input(p,"api-value-2").setText("true");
+            check(find(p,"ops-confirm",Button.class).isDisabled(),"decimal cannot fill integer");
+            input(p,"api-value-1").setText("3");
+            check(input(p,"api-form-preview").getText().contains(RECEIPT),"receipt preview");
+        });
+        fx(() -> {
+            tab(write,"api-editor",1);
+            input(write,"api-token").setText(DEMO_TOKEN);
+            input(write,"api-secret").setText(DEMO_SECRET);
+            input(write,"api-headers").setText("X-Request-Id: DEMO-7\nX-Client-Id: example");
+            return null;
+        });
+        dialog(write,"api-send","联调",true,p -> {});
+        fx(() -> {
+            check(HITS.get()==4 && NONCES.size()==3,"wrong receipt count");
+            check(find(write,"api-send",Button.class).isDisabled(),"uncertain write can be resent");
+            tab(write,"api-results",3);
+            String text = input(write,"api-handoff").getText();
+            check(text.contains("服务端结果未知") && !text.contains("DEMO-7") && !text.contains(DEMO_TOKEN),
+                    "uncertain write handoff");
+            return null;
+        });
+        dialog(write,"api-resolve","确认已查明处理结果",false,p -> {});
+        check(fx(() -> find(write,"api-send",Button.class).isDisabled()),"cancel should preserve protection");
+        dialog(write,"api-resolve","确认已查明处理结果",true,p -> {});
+        check(HITS.get()==4 && fx(() -> !find(write,"api-send",Button.class).isDisabled()),
+                "acknowledging the result must not replay");
+        System.out.println("PASS packaged form, custom Token GET, typed JSON receipt, Base64 HMAC, lost response and no replay");
+    }
+
+    private static void rehearse(HttpsServer peer,Path home,Path guide) throws Exception {
+        fx(() -> {
+            check(!new AppSettings().startupUpdateEnabled(),"startup check not opted out by default");
+            shell = new AppShell();
+            var window = AppShell.class.getDeclaredField("operations");
+            var content = AppShell.class.getDeclaredField("contentTabs");
+            window.setAccessible(true);
+            content.setAccessible(true);
+            ops = (OpsWorkbench)window.get(shell);
+            tabs = (TabPane)((ContentTabPane)content.get(shell)).getNode();
+            scene = new Scene(shell.getRoot(),1200,800);
+            shell.getThemeManager().register(scene);
+            layout();
+            fire(shell.getRoot(),"start-sign-inspect");
+            var offline = current();
+            check(input(offline,"check-digest").getText().contains("2dd7c75f"),"unit drift");
+            fire(offline,"check-use-seconds");
+            check(input(offline,"check-digest").getText().contains(PublicSample.EXPECTED_SIGNATURE),"public fixture");
+            return null;
+        });
+        var catalog = ops.load();
+        ApiTemplate t = TemplateFile.read(TemplateFile.write(ApiTemplate.sample()));
+        String endpoint = "https://127.0.0.1:" + peer.getAddress().getPort()+"/ops";
+        var test = new ServiceBinding("演示",Environment.PRODUCTION,"测试服务",endpoint,"",
+                trustFile.toString(),ServiceTrust.inspect(trustFile).fingerprint(),"","");
+        var granted = catalog.allowQuery(catalog.register(test,null),t,true);
+        var page = open(t,granted);
+        fx(() -> {
+            check(tabs.getSelectionModel().getSelectedItem().getText().startsWith("生产"),"wrong tab");
+            input(page,"api-body").setText(PublicSample.BODY + " \n");
+            find(page,"api-body-eol",ComboBox.class).getSelectionModel().select(1);
+            tab(page,"api-editor",1);
+            input(page,"api-token").setText(DEMO_TOKEN);
+            input(page,"api-secret").setText(DEMO_SECRET);
+            input(page,"api-headers").setText("X-Tenant-Id: example");
+            fire(page,"api-preflight");
+            check(input(page,"api-material").getText().contains("SHA-256"),"missing preflight");
+            return null;
+        });
+        approve(page,false);
+        check(HITS.get() == 0,"an unapproved exchange occurred");
+        approve(page,true);
+        check(HITS.get()==1,"expected one receipt, got "+HITS.get()+", "+fx(() ->
+                find(page,"api-result",Label.class).getText()+" / "+page.notice.getText()));
+        fx(() -> {
+            check(find(page,"api-result",Label.class).getText().contains("401"),"401 not shown");
+            check(!find(page,"api-result",Label.class).getText().contains("业务通过"),"401 misclassified");
+            return null;
+        });
+        approve(page,true);
+        check(HITS.get()==2 && NONCES.size()==2,"expected only two explicit sends");
+        fx(() -> {
+            check(find(page,"api-result",Label.class).getText().contains("业务通过"),"200 condition");
+            tab(page,"api-results",2);
+            String snapshot = input(page,"api-sent").getText();
+            check(snapshot.contains("HTTPS 叶证书有效期") && snapshot.contains("2.1"),"missing peer metadata");
+            var menu = find(page,"api-more",MenuButton.class);
+            menu.getItems().stream().filter(item -> "api-release".equals(item.getId())).findFirst().orElseThrow().fire();
+            var release = current();
+            check(input(release,"ops-release-preview").getText().contains("接口版本  2.1"),"release evidence");
+            ops.history();
+            var history = current();
+            check(find(history,"ops-history-entries",ListView.class).getItems().size()==2,"wrong history length");
+            String text = input(history,"ops-history-preview").getText();
+            check(text.contains("HTTP 200"),"handoff status");
+            for (String excluded : List.of(DEMO_SECRET,DEMO_TOKEN,"127.0.0.1","OUT-0268","synthetic-response-only")) {
+                check(!text.contains(excluded),"handoff disclosure");
+            }
+            return null;
+        });
+        exerciseKit(catalog,test,guide);
+        var outcome = fx(shell::shutdownAsync).toCompletableFuture().get(18,TimeUnit.SECONDS);
+        check(outcome == ShutdownOutcome.COMPLETED,"shutdown did not complete");
+        check(HITS.get()==4,"unrequested dispatch on close");
+        try (var files=Files.walk(home.resolve(".datacube/ops"))) {
+            for (Path file : files.filter(Files::isRegularFile).toList()) {
+                String text = Files.readString(file);
+                for (String excluded : List.of(DEMO_TOKEN,DEMO_SECRET,"OUT-0268","synthetic-response-only","DEMO-7","北&南")) {
+                    check(!text.contains(excluded),"raw message or credential on disk");
+                }
+            }
+        }
+    }
+
+    private static void verifyExamples(Path guide,Path home) throws Exception {
+        var folder = guide.resolve("examples");
+        var other = new ApiWorkspace(home.resolve("offline/workspace.json"));
+        var examples = Map.of("01-outbound.json","08d15822185b",
+                "02-stock.json","8b52d964e01d","03-receipt.json","a263773646f8");
+        for (var file : examples.entrySet()) {
+            var t = TemplateFile.read(TemplateFile.loadLocal(folder.resolve(file.getKey()),TemplateFile.LIMIT));
+            check(file.getValue().equals(t.shortId()),"public template identity");
+            other.add(t);
+        }
+        other.reload();
+        check(other.snapshot().templates().size()==4 && other.snapshot().services().isEmpty(),
+                "offline import must not add any service");
+        var trace = LocalEvidence.trace(folder.resolve("sample-log.txt"),"trial-A1");
+        check(trace.contains("匹配 2 行") && trace.contains("HTTP 401") && trace.contains("HTTP 200"),"log example");
+        check(LocalEvidence.changes(folder.resolve("before.json"),folder.resolve("after.json")).count()==3,
+                "configuration example");
+        check(Files.readString(guide.resolve("example-vector.json")).contains(PublicSample.EXPECTED_SIGNATURE),
+                "offline reference");
+        System.out.println("PASS portable templates, isolated catalog, log and configuration examples");
+    }
+
+    public static void main(String[] args) throws Exception {
+        Path home=Path.of(System.getProperty("user.home"));
+        check(!Files.exists(home.resolve(".datacube")),"empty test profile required");
+        verifyExamples(Path.of(args[0]),home);
+        var peer = fixture(Path.of(System.getProperty("java.io.tmpdir")));
+        try {
+            Platform.startup(() -> Platform.setImplicitExit(false));
+            rehearse(peer,home,Path.of(args[0]));
+            System.out.println("PASS linked desktop: offline sample, cancellation, 401 then 200, four explicit requests, release, redacted history, clean shutdown");
+        } finally {
+            peer.stop(0);
+            Platform.exit();
+        }
+    }
+}

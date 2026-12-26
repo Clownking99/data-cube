@@ -2,7 +2,7 @@
 
 [返回产品设计](README.md) · [离线交互原型](index.html) · [机器可读的合成样例](example-vector.json)
 
-本文供产品、研发和验收人员评审。初版范围来自现场需求，算法、头名、预算和界面默认值均为建议。合成协议仅说明工作流，不代表任何供应商的实际规则。
+这是初始设计与验收约定。实际实现见[现场使用指南](usage.md)和[验证说明](verification.md)。合成协议仅用于说明工作流。
 
 ## 1. 请求页
 
@@ -118,7 +118,7 @@ demo-8f20
 | 请求已交给传输层，随后取消、断线或超时 | 本地已停止等待，远端处理结果未知 | 按业务单号或幂等标识查状态。对可能写入的操作锁定快捷重发 |
 | 关闭时释放未完成 | 显示等待阶段和可选动作，不阻塞界面 | 复用既有退出保护。禁止重复清理，不让半透明遮罩成为唯一反馈 |
 
-[HTTP 语义](https://www.rfc-editor.org/rfc/rfc9110.html#section-9.2.2)与 [JDK 25 HttpClient 取消说明](https://docs.oracle.com/en/java/javase/25/docs/api/java.net.http/java/net/http/HttpClient.html)是上述收尾设计的依据。应用只调一次发送方法，不能证明网络层只派发一次。[JDK HTTP 客户端配置](https://docs.oracle.com/en/java/javase/25/docs/api/java.net.http/module-summary.html)包含重试选项。用合成服务实测连接中断、握手、跳转和复用连接的收到次数，不能满足要求的传输路径不开通写操作。不得为了新工具悄悄更改模型或更新链路的进程级设置。
+在合成服务收到 GET 后断流的用例中，原 JDK 客户端对一次调用产生了两次实收。当前联调通道为每次操作单独创建 Apache HttpClient，设置 `disableAutomaticRetries()`、禁止跳转和自动鉴权协商。再次执行同一测试只收到一次。此设置仅作用于 API 联调。网关和业务服务仍有各自的重试及幂等策略。参见 [Apache HttpClient 构建器文档](https://hc.apache.org/httpcomponents-client-5.7.x/current/httpclient5/apidocs/org/apache/hc/client5/http/impl/classic/HttpClientBuilder.html#disableAutomaticRetries()) 和 [HTTP 语义](https://www.rfc-editor.org/rfc/rfc9110.html#section-9.2.2)。
 
 ## 5. 数据边界和现场交接
 
@@ -130,14 +130,14 @@ demo-8f20
 
 ## 6. 研发拆分与回归清单
 
-沿用单个 Java 模块，建议新增下列包或类，均为待实现的接口边界。避免把协议逻辑堆进 `AppShell` 或把 HTTP 服务加入 `DbType`。
+沿用单个 Java 模块。桌面通过受管标签持有任务，协议与网络逻辑独立于 `AppShell`，HTTP 服务不会进入 `DbType`。
 
 | 范围 | 职责 | 首轮必须验证 |
 | --- | --- | --- |
 | `httpdebug.protocol` | 模板校验、变量类型、正文编码、签名输入、对照差异，注入时钟与随机值 | 正反样例、UTF-8 中文、多余 LF、重复键、数值精度、空串与 null、HEX 和 Base64 表示 |
 | `httpdebug.workspace` | 现场映射、授权引用、规则版本、发送审批失效、脱敏交接 | 同名服务不串用，切换环境没有旧 Token，模板导入无网络，禁止导出未准许字段 |
-| `httpdebug.runtime` | 单次运行所有权、JDK 传输适配、预算、分类结果、异步取消和关闭 | 回环服务核对收到的字节、头的唯一性和次数。代理、私有 CA、重定向、慢体、断流、取消与重复关闭 |
-| `fx/ApiRequestTabs` 与 `fx/ApiRequestPane` | 分栏、页签、确认、差异和状态。用 [受管标签工厂](../../../src/com/datacube/fx/AgentConversationTabs.java) 的生命周期模式 | 900×600 与 1200×800、明暗主题、快捷键隔离、切换 SQL、同时关闭 API 与事务标签、失效结果不回填 |
+| `httpdebug.runtime` | 单次运行所有权、Apache HttpClient 传输适配、预算、分类结果、异步取消和关闭 | 回环服务核对收到的字节、头的唯一性和次数。代理、私有 CA、重定向、慢体、断流、取消与重复关闭 |
+| `fx/OpsWorkbench` 与 `fx/ApiRequestPane` | 分栏、页签、确认、差异和状态。用 [受管标签工厂](../../../src/com/datacube/fx/AgentConversationTabs.java) 的生命周期模式 | 900×600 与 1200×800、明暗主题、快捷键隔离、切换 SQL、同时关闭 API 与事务标签、失效结果不回填 |
 | 主窗口与打包 | 首次启动策略、空工作区、工具入口、打包运行时 | 首次启动无公网动作，不操作时不解析目标。按[项目验证流程](../../maintenance/verification-guide.md)做定向、隔离全量、buildSrc、打包与镜像验证 |
 
 ### 第一批端到端用例
@@ -152,4 +152,4 @@ demo-8f20
 | 服务端收到写请求后断流 | 取消、切换标签、关闭软件，恢复后检查记录 | 服务端只收到一次；当页明确“结果未知”，恢复时不重放。默认没有跨重启原始报文 |
 | 收到 401 或 HTTP 200 业务失败 | 手工换 Token 或改规则，预览交接摘要 | 旧响应保持原版本，未点击发送前无第二次请求。原文、自定义头值和凭据均不进摘要 |
 
-**验收证据**分三层。纯函数对照样例证明算法实现与约定一致。合成接收端证明它实际收到哪些数据。经独立授权的现场测试才能证明某家供应商、网络、代理和证书链可用。当前原型仅使用公开演示材料，所有接口响应都在本机模拟。
+**验收证据**分三层。纯函数对照样例证明算法实现与约定一致。合成接收端证明它实际收到哪些数据。经独立授权的现场测试才能证明某家供应商、网络、代理和证书链可用。浏览器原型仅使用公开演示材料。桌面应用支持真实连接，本轮自动验收使用本机合成端点。

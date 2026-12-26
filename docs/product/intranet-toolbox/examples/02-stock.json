@@ -1,0 +1,32 @@
+{
+  "format" : "datacube-api/1",
+  "group" : "现场演练",
+  "name" : "库存查询",
+  "version" : "1.0",
+  "risk" : "QUERY",
+  "method" : "GET",
+  "path" : "/api/v1/stock",
+  "query" : [ "item", "warehouse" ],
+  "headers" : [ "X-Tenant-Id" ],
+  "bodyTypes" : "",
+  "auth" : "CUSTOM",
+  "authHeader" : "X-Access-Token",
+  "successPointer" : "/success",
+  "successJson" : "true",
+  "signing" : {
+    "algorithm" : "NONE",
+    "unit" : "MILLIS",
+    "separator" : "LF",
+    "output" : "HEX",
+    "keyFormat" : "UTF8",
+    "timeHeader" : "X-Time",
+    "nonceHeader" : "",
+    "signatureHeader" : "",
+    "parts" : [ ]
+  },
+  "publicExample" : {
+    "bodySha256" : "e3b0c44298fc1c149afbf4c8996fb92427ae41e4649b934ca495991b7852b855",
+    "input" : "",
+    "result" : ""
+  }
+}

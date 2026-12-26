@@ -1,0 +1,32 @@
+{
+  "format" : "datacube-api/1",
+  "group" : "现场演练",
+  "name" : "出库单查询",
+  "version" : "1.0",
+  "risk" : "QUERY",
+  "method" : "POST",
+  "path" : "/gateway/v1/outbound/query",
+  "query" : [ ],
+  "headers" : [ "X-Tenant-Id" ],
+  "bodyTypes" : "{\"orderNo\":\"TEXT\",\"warehouse\":\"TEXT\",\"includeLines\":\"BOOLEAN\"}",
+  "auth" : "BEARER",
+  "authHeader" : "",
+  "successPointer" : "/code",
+  "successJson" : "\"OK\"",
+  "signing" : {
+    "algorithm" : "HMAC_SHA256",
+    "unit" : "SECONDS",
+    "separator" : "LF",
+    "output" : "HEX",
+    "keyFormat" : "UTF8",
+    "timeHeader" : "X-Timestamp",
+    "nonceHeader" : "X-Nonce",
+    "signatureHeader" : "X-Signature",
+    "parts" : [ "method", "path", "header:X-Tenant-Id", "timestamp", "nonce", "body-sha256" ]
+  },
+  "publicExample" : {
+    "bodySha256" : "9381308df829ac4565bd4042e7cb89b32f8745046f7ce609226c0b036d035fd5",
+    "input" : "POST\n/gateway/v1/outbound/query\nexample\n1797560625\ndemo-8f20\n9381308df829ac4565bd4042e7cb89b32f8745046f7ce609226c0b036d035fd5",
+    "result" : "35a870b52d0205ef82567ad68203cf37f3200f8a38f9c63a303a359a6e659493"
+  }
+}

@@ -46,7 +46,12 @@ jobs:
         run: ${{ matrix.gradle }} clean :buildSrc:test test --no-daemon --console=plain
       - name: Windows linked image
         if: runner.os == 'Windows'
-        run: .\gradlew.bat jlink --no-daemon --console=plain
+        run: .\gradlew.bat jlink jpackageImage --no-daemon --console=plain
+      - name: Verify API desktop in the packaged runtime
+        if: runner.os == 'Windows'
+        shell: pwsh
+        run: |
+          python -I -S -B scripts/verification/run-api-image.py --image build/jpackage/DataCube --jdk "$env:JAVA_HOME" --owned-root "$env:RUNNER_TEMP"
 
   redis-integration:
     runs-on: ubuntu-latest

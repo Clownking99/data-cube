@@ -1,0 +1,32 @@
+{
+  "format" : "datacube-api/1",
+  "group" : "现场演练",
+  "name" : "入库回执",
+  "version" : "1.0",
+  "risk" : "WRITE",
+  "method" : "POST",
+  "path" : "/api/v1/receipts",
+  "query" : [ ],
+  "headers" : [ "X-Request-Id", "X-Client-Id" ],
+  "bodyTypes" : "{\"receiptNo\":\"TEXT\",\"count\":\"INTEGER\",\"confirmed\":\"BOOLEAN\"}",
+  "auth" : "BEARER",
+  "authHeader" : "",
+  "successPointer" : "/code",
+  "successJson" : "0",
+  "signing" : {
+    "algorithm" : "HMAC_SHA256",
+    "unit" : "MILLIS",
+    "separator" : "PIPE",
+    "output" : "BASE64",
+    "keyFormat" : "UTF8",
+    "timeHeader" : "X-Timestamp",
+    "nonceHeader" : "X-Nonce",
+    "signatureHeader" : "X-Signature",
+    "parts" : [ "method", "target", "header:X-Client-Id", "header:X-Request-Id", "timestamp", "nonce", "body-sha256" ]
+  },
+  "publicExample" : {
+    "bodySha256" : "3f80b1b023570e092508a633c8a59675e7cedf33439b39f3d874f49d094ada82",
+    "input" : "POST|/api/v1/receipts|example|example|1797560625123|demo-8f20|3f80b1b023570e092508a633c8a59675e7cedf33439b39f3d874f49d094ada82",
+    "result" : "68OKvBJf1uBf4Xp8cB5DkyjHw8EnM830sBuiDs8b4ao="
+  }
+}

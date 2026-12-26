@@ -19,7 +19,8 @@ public record ExchangeResult(Instant started, long millis, int httpStatus, State
     public enum State {
         RESPONSE("已收到响应"), CANCELLED("已取消等待"), TIMEOUT("等待超时"), TRANSPORT("连接失败或中断"),
         TRUST("证书或信任配置检查失败"), CHANGED("目标、策略或时效已变化，请重新核对"),
-        INVALID("请求校验未通过"), LIMIT("响应超限，已截断"), ENCODING("不支持的编码或压缩"),
+        INVALID("请求校验未通过"), RUNTIME("网络组件不可用，请核对运行包"),
+        LIMIT("响应超限，已截断"), ENCODING("不支持的编码或压缩"),
         INVALID_JSON("响应 JSON 无效"), FORMAT("未声明 JSON 或无正文"), HEADERS("响应头超出限额");
         public final String label;
         State(String label) { this.label = label; }

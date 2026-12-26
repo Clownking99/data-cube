@@ -173,8 +173,11 @@ public final class ApiTransport {
             } catch (InterruptedException | CancellationException e) {
                 result = failure(State.CANCELLED);
             } catch (ExecutionException e) {
-                result = failure(cancelled ? State.CANCELLED : e.getCause() instanceof SocketTimeoutException
+                result = failure(cancelled ? State.CANCELLED : e.getCause() instanceof LinkageError
+                        ? State.RUNTIME : e.getCause() instanceof SocketTimeoutException
                         ? State.TIMEOUT : e.getCause() instanceof SSLException ? State.TRUST : State.TRANSPORT);
+            } catch (LinkageError e) {
+                result = failure(State.RUNTIME);
             } catch (GeneralSecurityException | IOException e) {
                 result = failure(cancelled ? State.CANCELLED : State.TRUST);
             } catch (RuntimeException e) {

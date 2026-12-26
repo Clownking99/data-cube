@@ -1,8 +1,10 @@
-# DataCube — 数据库管理与迁移工具
+# DataCube 内网运维工作台
 
-面向 **Oracle**、**PostgreSQL** 与 **Redis** 的桌面数据库工具，通过 `DataCube.exe` 提供统一的图形化工作空间：
+在同一套 Windows 桌面中联调 HTTP 接口、查日志、核对 Oracle、PostgreSQL 和 Redis，并整理交接摘要。首次打开即可离线核对签名，无需登录或连接数据库。
 
-- **桌面应用（`DataCube.exe`）**：关系库连接/对象/SQL 管理，Redis 键浏览、五类型值编辑与安全命令控制台，结果导出（SQL / Excel / `pg_dump`）、Oracle→PostgreSQL 迁移、应用内自动更新。
+打开 `DataCube.exe`，选择 **离线签名核对** 体验秒与毫秒的差异，或选择 **新建请求** 进入联调。原有 SQL、Redis、导出和迁移入口保留。
+
+[现场使用指南](docs/product/intranet-toolbox/usage.md) · [合作方接入确认单](docs/product/intranet-toolbox/partner-checklist.md) · [联调实现与验证](docs/product/intranet-toolbox/verification.md)
 
 发布产物内置运行时（jlink），终端用户无需安装 Java。
 
@@ -10,6 +12,9 @@
 并为 16–32 px 小尺寸提供无底板版本。素材与维护方式见[图标说明](datacube-brand-assets/README.md)。
 
 ## 功能特性
+
+- **接口联调**支持 GET / POST、UTF-8 JSON、Query、Bearer 或自定义 Token 头、时间戳与 HMAC-SHA256。可先离线核对，再逐次确认发送。生产仅开放已核准的查询模板。
+- **现场与交接**分离本机服务绑定和可分享的版本化模板。凭据仅限当前请求页，会话列表只保留最近 32 条脱敏摘要。支持报文比对、时间换算、日志定位、只读数据核对及升级前后验收。
 
 - **多数据库支持**：通过 SPI 抽象（`spi/`）+ 提供者实现（`provider/oracle`、`provider/postgres`）统一 Oracle 与 PostgreSQL 的元数据读取、DDL 生成、SQL 方言与执行。
 - **Redis 管理**：零第三方依赖的 RESP2 客户端，支持单机/密码/ACL 连接、SCAN 分页键树、String/Hash/List/Set/ZSet 编辑、TTL 与命令控制台。
@@ -27,7 +32,7 @@
 - **pg_dump 客户端**：整表备份需要 PATH 中的 pg_dump/libpq 16+，并由使用者保证客户端与目标库兼容。导出隔离默认凭据文件并禁止 GSS/SSPI 隐式认证；不支持这些参数的旧客户端会失败，不自动降低隔离要求。客户端未安装或执行失败时显示固定提示，不展示子进程输出。
 - **迁移**：Oracle→PostgreSQL 的只读预检查、目标确认、逐表事务导入与有限范围文件对账；不提供覆盖或增量同步。
 - **Schema Diff**：在线比较 PostgreSQL↔PostgreSQL 或 Oracle↔Oracle 的单个 Schema，按语义差异生成稳定、有序且带安全门禁的同步计划。
-- **应用内更新**：启动时检查 GitHub Release；自动执行必须通过内置受信任公钥、签名清单和包摘要验证。当前尚未配置生产公钥，只提供官方手动下载。便携更新保留旧版与恢复状态，安装版只报告安装程序交接，不将下载完成视为升级成功。协议与待验边界见 [可信更新说明](docs/updates/trusted-update-protocol.md)。
+- **应用内更新**默认关闭启动时的 GitHub 更新检查，可在设置中选择启用。JVM 参数 `-Ddatacube.intranet=true` 强制停用启动检查。自动执行必须通过内置受信任公钥、签名清单和包摘要验证。当前尚未配置生产公钥，只提供官方手动下载。便携更新保留旧版与恢复状态，安装版只报告安装程序交接。详见[可信更新说明](docs/updates/trusted-update-protocol.md)。
 
 - **恢复结果列布局**：查询结果的“列”菜单提供“恢复列布局”，一次恢复本次结果初始的列顺序、列宽和显示状态（包括序号列），保留行筛选、行排序及选区，不重新查询或修改 SQL。恢复后复制/导出使用恢复后的可见列，行范围不扩大；“显示全部列”仍只恢复显示。同批次切换保留各结果自己的布局；新执行批次重置，不跨批次持久化。
 
@@ -73,6 +78,7 @@
 - Java 25（Gradle 工具链）
 - JavaFX 25（`javafx.controls`）
 - RichTextFX 0.11.6（SQL 编辑器）
+- Apache HttpClient 5.7（独立的 API 联调通道），Jackson 3.1.4（JSON）
 - Gradle + `org.beryx.jlink` 4.1.0（模块化运行时 + jpackage 打包）
 
 ## 本地构建与运行
