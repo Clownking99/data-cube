@@ -48,7 +48,8 @@ def main():
             previous and (out == previous.parent or previous.parent in out.parents)):
         raise ValueError("Use a new output directory outside the image")
     files = [source / x for x in ("build.py", "LocalPilot.java", "PilotWindow.java", "PilotTest.java", "PilotContractTest.java",
-                                   "CatalogRoundTrip.java", "Start-Local-Pilot.cmd", "README.md", "05-receipt-status.json")]
+                                   "CatalogRoundTrip.java", "CatalogBundleCheck.java", "Start-Local-Pilot.cmd",
+                                   "README.md", "05-receipt-status.json")]
     files += [examples / x for x in ("01-outbound.json", "02-stock.json", "03-receipt.json")]
 
     def snapshot():
@@ -88,10 +89,17 @@ def main():
             run(javac, "--system", previous, "-encoding", "UTF-8", "-implicit:none", "-proc:none",
                 "--add-modules", "com.datacube", "-classpath", empty, "--patch-module", "com.datacube=" + str(source),
                 "-d", patch, source / "CatalogRoundTrip.java")
-            for step, system in (("create", previous), ("upgrade", runtime), ("rollback", previous), ("reopen", runtime)):
+            bundle_patch = base / "bundle-compat"
+            run(javac, "--system", runtime, "-encoding", "UTF-8", "-implicit:none", "-proc:none",
+                "--add-modules", "com.datacube", "-classpath", empty, "--patch-module", "com.datacube=" + str(source),
+                "-d", bundle_patch, source / "CatalogBundleCheck.java")
+            for step, system in (("create", previous), ("upgrade", runtime), ("pack", runtime),
+                                 ("rollback", previous), ("reopen", runtime), ("verify", runtime)):
+                is_bundle = step in ("pack", "verify")
+                driver_name = "CatalogBundleCheck" if is_bundle else "CatalogRoundTrip"
                 run(system / "bin/java.exe", "-Xmx96m", f"-Duser.home={profile}", f"-Djava.io.tmpdir={tmp}",
-                    "-Dfile.encoding=UTF-8", "--patch-module", "com.datacube=" + str(patch),
-                    "-m", "com.datacube/com.datacube.httpdebug.workspace.CatalogRoundTrip", step, catalog,
+                    "-Dfile.encoding=UTF-8", "--patch-module", "com.datacube=" + str(bundle_patch if is_bundle else patch),
+                    "-m", "com.datacube/com.datacube.httpdebug.workspace." + driver_name, step, catalog,
                     examples / "02-stock.json", source / "05-receipt-status.json")
 
         compile_cmd = [javac, "--system", runtime, "-encoding", "UTF-8", "-implicit:none", "-proc:none"]

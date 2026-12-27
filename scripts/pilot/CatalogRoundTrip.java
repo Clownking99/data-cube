@@ -52,6 +52,12 @@ public final class CatalogRoundTrip {
                 denied(catalog, entry, update);
                 denied(catalog, entry, status);
                 if (args[0].equals("rollback")) {
+                    var installed = new ApiWorkspace(root.resolve("from-bundle.json"));
+                    require(installed.snapshot().templates().equals(catalog.snapshot().templates()));
+                    require(installed.snapshot().services().isEmpty());
+                    var oldSite = installed.register(SITE,null);
+                    require(oldSite.queries().isEmpty());
+                    denied(installed,oldSite,update);
                     catalog.allowQuery(entry, original, false);
                     require(!catalog.validOnDisk(entry));
                 }
