@@ -39,6 +39,13 @@ class CurlDraftTest {
                 RequestRecipe.Authorization.EMPTY));
     }
 
+    @Test void ordinaryNamesAreNotStrippedJustBecauseTheyEndWithSignOrTime() {
+        var parsed = parse("curl "+URL+" -H 'X-Design: label' -H 'Runtime: java' -H 'AppSign: demo'"
+                +" -H 'X-Request-Time: 1' -H 'X-Sign-Algorithm: demo' -H 'appTimestamp: 1'");
+        assertEquals(List.of("X-Design","Runtime"),parsed.structure().headerNames());
+        assertEquals(List.of("AppSign","X-Request-Time","X-Sign-Algorithm","appTimestamp"),parsed.manualHeaders());
+    }
+
     @Test void supportsExplicitMethodsLiteralUnicodeAndCommonCustomAuthWithoutGuessingRules() {
         var get = parse("curl.exe --request GET --url \""+URL+"?term=%E4%B8%AD\" -H \"X-Access-Token: "+SECRET+"\"").structure();
         assertEquals("GET",get.method());

@@ -19,6 +19,7 @@ final class ApiCurlPane extends OpsPage {
               --data-raw '{"orderNo":"DEMO-001","includeLines":true}'
             """;
     private final OpsWorkbench owner;
+    private static final String PROMPT = "粘贴一条已脱敏的 curl 命令，最多 128 KiB";
     private final StackPane source = new StackPane();
     private final TextArea result = view("curl-preview","解析后在这里检查固定路由、字段名和合成 JSON",12);
     private final CheckBox reviewed = new CheckBox("已核对路径和字段名，确认不含现场数据");
@@ -53,11 +54,14 @@ final class ApiCurlPane extends OpsPage {
 
     private void forgetCommand() {
         if (command != null) command.setText("");
-        command = text("curl-input","粘贴一条已脱敏的 curl 命令，最多 128 KiB",12);
+        command = text("curl-input",PROMPT,12);
         command.setWrapText(true);
         command.setTextFormatter(new TextFormatter<>(change -> {
-            if (change.getControlNewText().length() <= CurlDraft.LIMIT) return change;
-            warning("输入超过 128 KiB，请缩短样例。");
+            String next = change.getControlNewText();
+            if (next.length() <= CurlDraft.LIMIT / 3 || (next.length() <= CurlDraft.LIMIT
+                    && next.getBytes(java.nio.charset.StandardCharsets.UTF_8).length <= CurlDraft.LIMIT)) return change;
+            invalidate();
+            warning("输入超过 128 KiB，未替换原文。请缩短样例并重新预览。");
             return null;
         }));
         command.textProperty().addListener((o,a,b) -> invalidate());
@@ -66,6 +70,7 @@ final class ApiCurlPane extends OpsPage {
 
     private void invalidate() {
         draft = null;
+        command.setPromptText(PROMPT);
         result.clear();
         reviewed.setSelected(false);
         update();
@@ -77,8 +82,8 @@ final class ApiCurlPane extends OpsPage {
     }
 
     private void clear() {
-        invalidate();
         forgetCommand();
+        invalidate();
         status("只在本页解析，成功后清空原文。请勿粘贴真实凭据或业务报文。");
     }
 
@@ -96,6 +101,7 @@ final class ApiCurlPane extends OpsPage {
         background("正在本机提取请求结构…",() -> CurlDraft.parse(text),parsed -> {
             forgetCommand();
             draft = parsed;
+            command.setPromptText("原命令已清空。请在右侧核对路径和字段名。新建草稿后，再选现场并填写业务值和鉴权信息。粘贴下一条命令会清空本次预览。");
             result.setText(describe(parsed));
             result.positionCaret(0);
             update();

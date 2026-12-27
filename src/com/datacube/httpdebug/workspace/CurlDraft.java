@@ -16,7 +16,8 @@ public record CurlDraft(ApiTemplate structure,List<String> manualHeaders) {
     public static final int LIMIT = 128 * 1024;
     private static final int MAX_WORDS = 144;
     private static final Pattern CUSTOM = Pattern.compile("(?:[a-z0-9_-]*token|(?:x[-_])?api[-_]?key)");
-    private static final Pattern SIGNING = Pattern.compile(".*(?:sign|signature|timestamp|nonce|time|digest|hmac)(?:[-_].*)?");
+    private static final Pattern SIGNING = Pattern.compile(
+            "(?:.*(?:signature|timestamp|nonce|digest|hmac)|(?:.*[-_])?(?:x|api|app|req|request|client)?(?:sign|time))(?:[-_].*)?");
     private static final Pattern CONTENT = Pattern.compile("(?i)application/json(?:\\s*;\\s*charset\\s*=\\s*(?:utf-8|\"utf-8\"))?");
     private static final Pattern ROUTE = Pattern.compile("[a-zA-Z][a-zA-Z0-9._~-]{0,63}");
 

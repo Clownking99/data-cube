@@ -272,6 +272,21 @@ class ApiLibraryFlowTest {
                 assertTrue(find(importer,"curl-create",Button.class).isDisabled());
                 find(importer,"curl-reviewed",CheckBox.class).fire();
                 assertFalse(find(importer,"curl-create",Button.class).isDisabled());
+                input(importer,"curl-input").replaceText(0,0,"a".repeat(128*1024+1));
+                assertTrue(input(importer,"curl-input").getText().isEmpty());
+                assertTrue(input(importer,"curl-preview").getText().isEmpty());
+                assertFalse(find(importer,"curl-reviewed",CheckBox.class).isSelected());
+                assertTrue(find(importer,"curl-create",Button.class).isDisabled());
+                input(importer,"curl-input").replaceText(0,0,"仓".repeat(45_000));
+                assertTrue(input(importer,"curl-input").getText().isEmpty());
+                fire(importer,"curl-example");
+                fire(importer,"curl-parse");
+                return null;
+            });
+            await(importer);
+            fx(() -> {
+                find(importer,"curl-reviewed",CheckBox.class).fire();
+                assertFalse(find(importer,"curl-create",Button.class).isDisabled());
                 input(importer,"curl-input").setText("curl -o @synthetic-raw");
                 assertTrue(input(importer,"curl-preview").getText().isEmpty());
                 assertTrue(find(importer,"curl-create",Button.class).isDisabled());

@@ -63,7 +63,7 @@ final class ApiBundlePane extends OpsPage {
         list.setCellFactory(view -> new ListCell<>() {
             @Override protected void updateItem(ApiTemplate template,boolean empty) {
                 super.updateItem(template,empty);
-                if (empty || template == null) { setText(null); setTooltip(null); return; }
+                if (empty || template == null || closed()) { setText(null); setTooltip(null); return; }
                 var item = items.get(template);
                 String state = importing ? item.status(reviewed).toString() : item != null ? "已选" : "可选";
                 String sample = item != null && item.vector() != null ? "  ·  附对照" : "";
@@ -110,6 +110,7 @@ final class ApiBundlePane extends OpsPage {
     }
 
     private void update() {
+        if (closed()) return;
         var template = list.getSelectionModel().getSelectedItem();
         var current = items.get(template);
         boolean sample = current != null && current.vector() != null;

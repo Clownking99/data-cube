@@ -47,6 +47,8 @@ final class ApiLibraryPane extends OpsPage {
     private Registration selected;
     private boolean loading;
     private boolean ready;
+    private boolean filtering;
+    private ApiTemplate previewed;
 
     ApiLibraryPane(OpsWorkbench owner) { super("api-library"); this.owner = owner; }
 
@@ -69,7 +71,9 @@ final class ApiLibraryPane extends OpsPage {
                 setTooltip(entry == null ? null : new Tooltip(entry.details()));
             }
         });
-        list.getSelectionModel().selectedItemProperty().addListener((o,old,value) -> selection(value));
+        list.getSelectionModel().selectedItemProperty().addListener((o,old,value) -> {
+            if (!filtering) selection(value);
+        });
         list.setOnKeyPressed(e -> {
             if (e.getCode() == javafx.scene.input.KeyCode.ENTER) withTemplate(owner::request);
         });
@@ -184,9 +188,12 @@ final class ApiLibraryPane extends OpsPage {
         var results = directory.find(mode.getValue(),filter.getText());
         var was = list.getSelectionModel().getSelectedItem();
         list.setPlaceholder(label(directory.empty(mode.getValue(),filter.getText())));
-        list.getItems().setAll(results.stream().map(ApiTemplateDirectory.Entry::template).toList());
-        if (was != null && list.getItems().contains(was)) list.getSelectionModel().select(was);
-        else list.getSelectionModel().selectFirst();
+        filtering = true;
+        try {
+            list.getItems().setAll(results.stream().map(ApiTemplateDirectory.Entry::template).toList());
+            if (was != null && list.getItems().contains(was)) list.getSelectionModel().select(was);
+            else list.getSelectionModel().selectFirst();
+        } finally { filtering = false; }
         list.refresh();
         selection(list.getSelectionModel().getSelectedItem());
         count.setText(results.size()+" / "+directory.size()+" 个版本   ·   双击打开，空格分隔关键词");
@@ -196,7 +203,11 @@ final class ApiLibraryPane extends OpsPage {
         var entry = t == null ? null : owner.directory().entry(t);
         favorite.setDisable(entry == null);
         favorite.setText(entry != null && entry.favorite() ? "取消收藏" : "收藏");
-        preview.setText(t == null ? "" : TemplateFile.write(t));
+        if (!java.util.Objects.equals(previewed,t)) {
+            preview.setText(t == null ? "" : TemplateFile.write(t));
+            preview.positionCaret(0);
+            previewed = t;
+        }
     }
 
     private void saveNavigation(UnaryOperator<TemplateNavigation> change,String message) {
@@ -208,18 +219,20 @@ final class ApiLibraryPane extends OpsPage {
 
     private void favorite(ApiTemplate template) {
         var entry = owner.directory().entry(template);
+        if (entry == null) throw new IllegalArgumentException("模板目录已变化，请重载后重新选择版本");
         boolean add = !entry.favorite();
         saveNavigation(state -> state.favorite(entry.id(),add),(add ? "已收藏 " : "已取消收藏 ")+template.label());
     }
 
     private void move(ApiTemplate template) {
         var entry = owner.directory().entry(template);
+        if (entry == null) throw new IllegalArgumentException("模板目录已变化，请重载后重新选择版本");
         var module = new ComboBox<String>();
         module.setEditable(true);
         module.setId("api-module");
         module.setMaxWidth(Double.MAX_VALUE);
         module.getItems().setAll(owner.directory().navigation.modules().values().stream().distinct().sorted().toList());
-        module.getEditor().setText(entry.module());
+        module.setValue(entry.module());
         module.setPromptText("如 供应链/出库，留空移回分组");
         var content = column(label(template.group()+" / "+template.name()+" 的所有版本"),module,
                 hint("输入或选择本机模块，最多三级，用 / 分隔。留空移回分组。模块名会保存在本机，请勿填写现场资料。"));
