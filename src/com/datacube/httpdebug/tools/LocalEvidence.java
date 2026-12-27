@@ -8,41 +8,15 @@ import java.io.IOException;
 import java.io.StringReader;
 import java.nio.file.Path;
 import java.util.*;
-import java.util.regex.Pattern;
 
 /** Local, bounded diagnostics. Never display a raw log line or values from configuration files. */
 public final class LocalEvidence {
-    private static final Pattern TIME = Pattern.compile("\\b\\d{4}[-/]\\d\\d[-/]\\d\\d[ T]\\d\\d:\\d\\d:\\d\\d(?:[.,]\\d{1,9})?(?:Z|[+-]\\d\\d:\\d\\d)?");
-    private static final Pattern LEVEL = Pattern.compile("\\b(INFO|WARN|WARNING|ERROR|DEBUG|TRACE|FATAL)\\b");
-    private static final Pattern STATUS = Pattern.compile("(?i)\\b(?:http(?:/\\d[.]\\d)?|status(?:code)?)\\s{0,8}[:= ]\\s{0,8}([1-5]\\d{2})\\b");
     private static final int MAX_HITS = 200;
 
     private LocalEvidence() {}
 
     public static String trace(Path file, String id) throws IOException {
-        if (!id.matches("[a-zA-Z0-9][a-zA-Z0-9._:-]{2,127}")) throw new IllegalArgumentException("跟踪标识需为 3 至 128 个字母、数字或常用分隔符");
-        String text = TemplateFile.loadLocal(file, 8 << 20);
-        Pattern needle = Pattern.compile("(?<![a-zA-Z0-9_.-])" + Pattern.quote(id) + "(?![a-zA-Z0-9_.-])");
-        var output = new StringBuilder();
-        int lineNo = 0, count = 0;
-        try (var lines = text.lines()) {
-            var iter = lines.iterator();
-            while (iter.hasNext()) {
-                if (Thread.currentThread().isInterrupted()) throw new IOException("CANCELLED");
-                String line = iter.next();
-                lineNo++;
-                if (!needle.matcher(line).find()) continue;
-                if (++count > MAX_HITS) break;
-                var time = TIME.matcher(line);
-                var level = LEVEL.matcher(line);
-                var status = STATUS.matcher(line);
-                output.append("L").append(lineNo).append("  ").append(time.find() ? time.group() : "时间未知")
-                        .append("  ").append(level.find() ? level.group() : "级别未知")
-                        .append(status.find() ? "  HTTP " + status.group(1) : "").append('\n');
-            }
-        }
-        return "匹配 " + Math.min(count,MAX_HITS) + " 行" + (count > MAX_HITS ? "（已截断）" : "")
-                + " · 仅提取行号、时间、级别与状态，未命中不能排除已处理\n" + output;
+        return LogTimeline.find(file,id,null).details();
     }
 
     public static String compare(Path first, Path second) throws IOException {

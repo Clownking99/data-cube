@@ -7,15 +7,10 @@ import org.junit.jupiter.api.Test;
 import org.junit.jupiter.params.ParameterizedTest;
 import org.junit.jupiter.params.provider.EnumSource;
 import org.junit.jupiter.params.provider.ValueSource;
-import java.io.StringReader;
-import java.lang.reflect.InvocationHandler;
-import java.lang.reflect.Proxy;
-import java.sql.*;
-import java.util.ArrayList;
+import java.sql.SQLException;
 import java.util.List;
 import java.util.Map;
 import java.util.concurrent.CancellationException;
-import java.util.concurrent.atomic.AtomicInteger;
 
 import static com.datacube.httpdebug.tools.DataCheck.Kind;
 import static org.junit.jupiter.api.Assertions.*;
@@ -42,11 +37,13 @@ class DataCheckTest {
 
     @ParameterizedTest @EnumSource(value=DbType.class,names={"POSTGRESQL","ORACLE"})
     void readOnlyQueryUsesABoundValueAndAlwaysRollsBack(DbType type) throws Exception {
-        var h = new MockJdbc(21);
+        var h = new LookupJdbcFixture(21);
         String input = "SYNTHETIC ' ? ORDER";
         var observation = new DataCheck().read(h.connection(),type,PLAN,input);
         assertTrue(observation.result().contains("20 行（已截断）"));
         assertTrue(observation.result().contains("单元格已截断"));
+        assertEquals(new DataCheck.Rows(type,20,true,true),observation.facts());
+        assertFalse(observation.facts().summary().contains("XXXX"));
         assertFalse(observation.result().contains("unread"));
         assertEquals("SET TRANSACTION READ ONLY", h.commands.getFirst());
         assertEquals(type == DbType.POSTGRESQL, h.commands.contains("SET LOCAL search_path = pg_catalog"));
@@ -60,15 +57,18 @@ class DataCheckTest {
     }
 
     @Test void emptyDoesNotClaimRemoteFailure() throws Exception {
-        var result = new DataCheck().read(new MockJdbc(0).connection(),DbType.POSTGRESQL,PLAN,"one");
+        var result = new DataCheck().read(new LookupJdbcFixture(0).connection(),DbType.POSTGRESQL,PLAN,"one");
         assertTrue(result.result().contains("不能证明"));
+        assertTrue(result.facts().summary().contains("不能证明"));
+        assertEquals(DataCheck.Cache.INVISIBLE,DataCheck.redisResult("private-name",-2).facts());
+        assertFalse(DataCheck.redisResult("private-name",4).facts().summary().contains("private-name"));
         assertTrue(DataCheck.redisResult("string",-2).result().contains("不可见"));
         assertTrue(DataCheck.redisResult("hash",-1).result().contains("无过期时间"));
         assertThrows(IllegalArgumentException.class, () -> DataCheck.redisResult("bad\n",-1));
     }
 
     @Test void setupFailureAndCancellationDontFallThrough() {
-        var mock = new MockJdbc(2);
+        var mock = new LookupJdbcFixture(2);
         mock.failSetup = true;
         assertThrows(SQLException.class, () -> new DataCheck().read(mock.connection(),DbType.ORACLE,PLAN,"a"));
         assertTrue(mock.rollback);
@@ -77,53 +77,5 @@ class DataCheckTest {
         check.cancel();
         assertThrows(CancellationException.class, () -> check.read(mock.connection(),DbType.ORACLE,PLAN,"a"));
         assertEquals(1,mock.commands.size());
-    }
-
-    private static <T> T fake(Class<T> type, InvocationHandler call) {
-        return type.cast(Proxy.newProxyInstance(type.getClassLoader(),new Class<?>[]{type},call));
-    }
-
-    private static class MockJdbc {
-        final List<String> commands = new ArrayList<>();
-        int max;
-        boolean rollback, rowsClosed,statementClosed,failSetup;
-        String value;
-        final int rows;
-        MockJdbc(int rows) { this.rows = rows; }
-
-        Connection connection() {
-            var index = new AtomicInteger();
-            ResultSet data = fake(ResultSet.class,(p,m,a) -> switch(m.getName()) {
-                case "next" -> index.incrementAndGet() <= rows;
-                case "getCharacterStream" -> new StringReader(index.get()==21 ? "unread" : "X".repeat(600));
-                case "close" -> { rowsClosed = true; yield null; }
-                default -> throw new AssertionError(m);
-            });
-            Statement setup = fake(Statement.class,(p,m,a) -> switch (m.getName()) {
-                case "setQueryTimeout", "close" -> null;
-                case "execute" -> {
-                    commands.add((String)a[0]);
-                    if(failSetup) throw new SQLException();
-                    yield false;
-                }
-                default -> throw new AssertionError(m);
-            });
-            PreparedStatement select = fake(PreparedStatement.class,(p,m,a) -> switch (m.getName()) {
-                case "setQueryTimeout","setFetchSize" -> null;
-                case "setMaxRows" -> { max = (int)a[0]; yield null; }
-                case "setString" -> { assertEquals(1,a[0]); value = (String)a[1]; yield null; }
-                case "executeQuery" -> data;
-                case "close" -> { statementClosed=true; yield null; }
-                default -> throw new AssertionError(m);
-            });
-            return fake(Connection.class,(p,m,a) -> switch(m.getName()) {
-                case "setAutoCommit" -> { assertEquals(false,a[0]); yield null; }
-                case "getAutoCommit" -> false;
-                case "createStatement" -> setup;
-                case "prepareStatement" -> { commands.add((String)a[0]); yield select; }
-                case "rollback" -> { rollback=true; yield null; }
-                default -> throw new AssertionError(m);
-            });
-        }
     }
 }

@@ -123,10 +123,14 @@ final class ApiRequestForm {
         var draft = new ApiParameterEditor(source,applied).open(page);
         if (draft == null || page.closed()) return;
         if (bindingEpoch != current) throw new IllegalArgumentException("现场已变化，未应用旧参数");
+        apply(draft);
+        page.status("草稿已生成，请核对实际内容");
+    }
+
+    void apply(ApiParameterEditor.Draft draft) {
         target.setText(draft.path());
         message.load(draft.body());
         applied = draft;
-        page.status("草稿已生成，请核对实际内容");
     }
 
     RequestRecipe read() {

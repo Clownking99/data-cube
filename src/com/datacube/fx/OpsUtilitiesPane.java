@@ -3,6 +3,7 @@ package com.datacube.fx;
 import com.datacube.httpdebug.protocol.JsonMessage;
 import com.datacube.httpdebug.protocol.SignatureRule;
 import com.datacube.httpdebug.tools.LocalEvidence;
+import com.datacube.httpdebug.tools.LogTimeline;
 import javafx.geometry.Orientation;
 import javafx.scene.Node;
 import javafx.scene.control.*;
@@ -16,13 +17,25 @@ import static com.datacube.fx.OpsUi.*;
 final class OpsUtilitiesPane extends OpsPage {
     private final int initial;
     private String source;
+    private OpsHistoryPane.Row origin;
+    private final TextField trace = input("ops-trace","Trace ID 或已知关联标识");
+    private final TextField zone = input("ops-log-zone","如 Asia/Shanghai");
+    private final TextField margin = input("ops-log-margin","0 – 3600");
+    private final Label range = hint("");
+    private final Button contribute = button("ops-log-note","追加到原交接单…",() -> attempt(this::contribute));
+    private LogTimeline.Counts counts;
     private ApiMessageEditor before,after;
     private final TextArea output = view("ops-evidence","仅显示摘要，不会打开或上传原始日志。",10);
 
     OpsUtilitiesPane(int initial,String source) {
+        this(initial,source,null);
+    }
+
+    OpsUtilitiesPane(int initial,String source,OpsHistoryPane.Row origin) {
         super("ops-local");
         this.initial = initial;
         this.source = source;
+        this.origin = origin;
     }
 
     @Override void init() {
@@ -75,20 +88,69 @@ final class OpsUtilitiesPane extends OpsPage {
     }
 
     private Node logs() {
-        var trace = input("ops-trace","Trace ID 或已知关联标识");
         if (initial == 2) trace.setText(source);
-        trace.textProperty().addListener((o,a,b) -> output.clear());
-        return column(title("定位本机日志"),row(fill(trace),primary("ops-log-open","选择日志并查找…",() -> attempt(() -> {
+        zone.setText(ZoneId.systemDefault().getId());
+        margin.setText("60");
+        margin.setMaxWidth(86);
+        range.setId("ops-log-window");
+        var timing = column(row(label("无偏移时间按"),fill(zone),label("前后各加（秒）"),margin),range);
+        show(timing,origin != null);
+        for (var field : java.util.List.of(trace,zone,margin)) field.textProperty().addListener((o,a,b) -> invalidateLog());
+        invalidateLog();
+        var panel = column(title("定位本机日志"),row(fill(trace),primary("ops-log-open","选择日志并查找…",() -> attempt(() -> {
             var path = choose(this,"选择一个 UTF-8 日志文件",null);
-            var id = trace.getText();
-            if (path != null) background("正在查找…",() -> LocalEvidence.trace(path,id),this::result);
-        }))),hint("单文件最多 8 MiB，只展示命中位置及时间、级别和 HTTP 状态。"),
+            if (path != null) search(path);
+        }))),timing,hint("单文件最多 8 MiB，只展示命中位置及时间、级别和 HTTP 状态。"),contribute,
+                fill(output),
                 title("比较升级前后配置"),wrap(button("ops-config-compare","选择两个配置文件…",() -> attempt(() -> {
                     var a = choose(this,"选择基准配置",null);
                     if (a == null) return;
                     var b = choose(this,"选择对照配置",null);
-                    if (b != null) background("正在比较…",() -> LocalEvidence.compare(a,b),this::result);
-                })),hint("支持 JSON 和 UTF-8 .properties，每份最多 1 MiB。")),fill(output));
+                    if (b != null) {
+                        invalidateLog();
+                        background("正在比较…",() -> LocalEvidence.compare(a,b),this::result);
+                    }
+                })),hint("支持 JSON 和 UTF-8 .properties，每份最多 1 MiB。")));
+        var scroll = scroll(panel);
+        scroll.setFitToHeight(true);
+        return scroll;
+    }
+
+    private LogTimeline.Window window() {
+        return origin == null ? null : origin.window(margin.getText(),zone.getText());
+    }
+
+    private void invalidateLog() {
+        counts = null;
+        show(contribute,false);
+        output.clear();
+        if (origin == null) return;
+        try { range.setText("原请求时间窗（UTC）  "+window().range()); }
+        catch (IllegalArgumentException error) { range.setText(error.getMessage()); }
+    }
+
+    void search(java.nio.file.Path path) {
+        invalidateLog();
+        String id = trace.getText();
+        var current = window();
+        background("正在查找…",() -> LogTimeline.find(path,id,current),report -> {
+            if (!trace.getText().equals(id) || !java.util.Objects.equals(current,window())) {
+                warning("查找条件已变化，请重新查找");
+                return;
+            }
+            counts = report.counts();
+            result(report.details());
+            show(contribute,origin != null);
+        });
+    }
+
+    private void contribute() {
+        var observation = counts;
+        if (origin != null && observation != null && origin.offer(this,observation,() -> counts == observation)) {
+            counts = null;
+            show(contribute,false);
+            status("已追加脱敏计数，未带出标识、文件名或日志原文");
+        }
     }
 
     private void result(String value) {
@@ -97,6 +159,9 @@ final class OpsUtilitiesPane extends OpsPage {
     }
 
     @Override void dispose() {
+        origin = null;
+        trace.setText("");
+        counts = null;
         if (before != null) before.dispose();
         if (after != null) after.dispose();
         output.setText("");

@@ -92,8 +92,16 @@ final class ApiParameterEditor {
     Node panel() { return panel; }
     Draft draft() { return draft; }
 
+    void seed(int queryIndex, String pointer, String value) {
+        (queryIndex >= 0 ? query.get(queryIndex) : inputs.get(pointer)).setText(value);
+    }
+
     Draft open(Node owner) {
+        return open(owner,"填写业务参数","应用到草稿");
+    }
+
+    Draft open(Node owner, String heading, String action) {
         if (query.isEmpty() && inputs.isEmpty()) throw new IllegalArgumentException("模板没有可填写的 Query 或正文字段");
-        return confirm(owner,"填写业务参数",panel,"应用到草稿",invalid,760) ? draft : null;
+        return confirm(owner,heading,panel,action,invalid,760) ? draft : null;
     }
 }

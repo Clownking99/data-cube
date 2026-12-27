@@ -40,7 +40,33 @@ public final class DataCheck {
         }
     }
 
-    public record Observation(Instant time, String result) {
+    /** Closed vocabulary for optional disclosure. Never derive this by parsing the local result text. */
+    public sealed interface Facts permits Rows, Cache {
+        String summary();
+    }
+
+    public record Rows(DbType type, int visible, boolean moreRows, boolean clippedCell) implements Facts {
+        public Rows {
+            if ((type != DbType.ORACLE && type != DbType.POSTGRESQL) || visible < 0 || visible > 20
+                    || moreRows && visible != 20) throw new IllegalArgumentException();
+        }
+        @Override public String summary() {
+            return type.name()+" · 当前账号"+(moreRows ? "至少可见 21 行，已截断" : "可见 "+visible+" 行")
+                    +(clippedCell ? " · 单元格已截断" : "")
+                    +(visible == 0 ? "。没有可见行不能证明远端未处理。" : "。仅代表本次只读观察。");
+        }
+    }
+
+    public enum Cache implements Facts {
+        INVISIBLE("键不可见"), PERSISTENT("无过期时间"), EXPIRING("有过期时间");
+        private final String label;
+        Cache(String label) { this.label = label; }
+        @Override public String summary() {
+            return "Redis · 读取 TTL 时"+label+"。未读取键值，不能据此判定远端处理结果。";
+        }
+    }
+
+    public record Observation(Instant time, String result, Facts facts) {
         @Override public String toString() { return time + " · 只读观察"; }
     }
 
@@ -91,12 +117,8 @@ public final class DataCheck {
         if (control.cancellationRequested() || Thread.currentThread().isInterrupted()) throw new CancellationException();
     }
 
-    public Observation run(ConnectionManager manager, ServiceBinding binding, ConnConfig target,
-                           Lookup lookup, String value, BooleanSupplier valid)
-            throws SQLException, IOException {
-        if (!used.compareAndSet(false,true)) throw new IllegalStateException("本次核对已经执行");
+    public static void validateValue(Lookup lookup, String value) {
         boolean redis = lookup == null;
-        validate(binding,target,redis);
         if (value == null || value.isBlank() || value.length() > 512 || value.chars().anyMatch(Character::isISOControl)) {
             throw new IllegalArgumentException("请提供 1 至 512 个字符的精确业务值");
         }
@@ -106,6 +128,15 @@ public final class DataCheck {
         if (!redis && lookup.kind() == Kind.NUMBER && !value.matches("-?[0-9]{1,38}(?:\\.[0-9]{1,18})?")) {
             throw new IllegalArgumentException("数值参数格式错误");
         }
+    }
+
+    public Observation run(ConnectionManager manager, ServiceBinding binding, ConnConfig target,
+                           Lookup lookup, String value, BooleanSupplier valid)
+            throws SQLException, IOException {
+        if (!used.compareAndSet(false,true)) throw new IllegalStateException("本次核对已经执行");
+        boolean redis = lookup == null;
+        validate(binding,target,redis);
+        validateValue(lookup,value);
         try {
             check();
             if (!valid.getAsBoolean() || !target.equals(manager.config(target.id()))) throw new IllegalStateException("连接已变化");
@@ -118,6 +149,7 @@ public final class DataCheck {
                     if (!valid.getAsBoolean() || !target.equals(manager.config(target.id()))) throw new IllegalStateException();
                     String type = session.type(value);
                     check();
+                    if (!valid.getAsBoolean() || !target.equals(manager.config(target.id()))) throw new IllegalStateException();
                     long ttl = session.ttl(value);
                     check();
                     result = redisResult(type,ttl);
@@ -140,7 +172,8 @@ public final class DataCheck {
         }
         return new Observation(Instant.now(),"TYPE  "+type+"\nTTL  "+
                 (ttl == -2 ? "读取 TTL 时键不可见" : ttl == -1 ? "无过期时间" : ttl+" 秒")
-                + "\n两次独立读取，期间状态可能变化。未读取键值。");
+                + "\n两次独立读取，期间状态可能变化。未读取键值。",
+                ttl == -2 ? Cache.INVISIBLE : ttl == -1 ? Cache.PERSISTENT : Cache.EXPIRING);
     }
 
     private void configure(Connection c, String text) throws SQLException {
@@ -173,16 +206,17 @@ public final class DataCheck {
                 try {
                     if (!control.timeoutSupported()) throw new SQLException("QUERY_TIMEOUT_REQUIRED");
                     control.ensureNotCancelled(owner);
-                    try (var rows = s.executeQuery()) { return inspect(rows); }
+                    try (var rows = s.executeQuery()) { return inspect(rows,type); }
                 } finally { control.release(owner); }
             }
         } finally { c.rollback(); }
     }
 
-    private Observation inspect(ResultSet rows) throws SQLException, IOException {
+    private Observation inspect(ResultSet rows, DbType type) throws SQLException, IOException {
         var result = new StringBuilder();
         int count = 0;
         boolean clipped = false;
+        boolean clippedCell = false;
         while (rows.next()) {
             check();
             if (count == 20) { clipped = true; break; }
@@ -197,6 +231,7 @@ public final class DataCheck {
                         text.append(Character.isISOControl(ch) ? ' ' : (char)ch);
                     }
                     if (text.length() > 512) {
+                        clippedCell = true;
                         int end = Character.isHighSurrogate(text.charAt(511)) ? 511 : 512;
                         text.setLength(end);
                         text.append("…（单元格已截断）");
@@ -208,6 +243,7 @@ public final class DataCheck {
         }
         check();
         return new Observation(Instant.now(), "当前账号可见 "+count+" 行"+(clipped ? "（已截断）" : "")
-                + "\n" + result + (count == 0 ? "没有可见行不能证明远端未处理。" : "仅代表本次只读观察。"));
+                + "\n" + result + (count == 0 ? "没有可见行不能证明远端未处理。" : "仅代表本次只读观察。"),
+                new Rows(type,count,clipped,clippedCell));
     }
 }

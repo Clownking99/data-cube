@@ -145,8 +145,17 @@ final class OpsWorkbench {
         open("API · 新版本草稿", () -> new ApiRequestPane(this,null,null).derive(template));
     }
 
-    void verifyData(ApiWorkspace.Registration binding,String selected) {
-        open("数据核对 · "+binding.service().site(),() -> new OpsDataPane(this,binding,selected));
+    void followUp(ApiWorkspace.Registration binding, ApiFollowUp.Plan plan) {
+        open("API · 查询状态",() -> new ApiRequestPane(this,plan.template(),binding).prepared(plan.draft()));
+    }
+
+    void verifyData(ApiWorkspace.Registration binding,String selected,OpsHistoryPane.Row source) {
+        open("数据核对 · "+binding.service().site(),() -> new OpsDataPane(this,binding,selected,source));
+    }
+
+    void logs(String value,OpsHistoryPane.Row source) {
+        showTools.run();
+        open("日志核对",() -> new OpsUtilitiesPane(2,value,source));
     }
 
     void offline(ApiTemplate template) {

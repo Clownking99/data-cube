@@ -1,27 +1,86 @@
 package com.datacube.fx;
 
 import com.datacube.httpdebug.runtime.ExchangeResult;
+import com.datacube.httpdebug.tools.DataCheck;
+import com.datacube.httpdebug.tools.LogTimeline;
 import com.datacube.httpdebug.workspace.ServiceBinding;
 import com.datacube.httpdebug.workspace.TemplateFile;
+import javafx.beans.property.ReadOnlyStringWrapper;
 import javafx.collections.ObservableList;
 import javafx.scene.control.ListView;
 import javafx.scene.control.TextArea;
 import javafx.scene.input.Clipboard;
 import javafx.scene.input.ClipboardContent;
+import java.time.Instant;
 import java.time.ZoneId;
 import java.time.format.DateTimeFormatter;
+import java.util.function.BooleanSupplier;
 
 import static com.datacube.fx.OpsUi.*;
 
 /** Retain only text derived from the disclosure allowlist. No reference to a request, tab, service or response. */
 final class OpsHistoryPane extends OpsPage {
-    record Row(String caption, String handoff) {
+    static final class Row {
+        private final String caption;
+        private final ReadOnlyStringWrapper summary;
+        private final Instant started;
+        private final long millis;
+        private int additions;
+
+        Row(String caption, String handoff) { this(caption,handoff,null,0); }
+
+        private Row(String caption, String handoff, Instant started, long millis) {
+            this.caption = caption;
+            this.summary = new ReadOnlyStringWrapper(handoff);
+            this.started = started;
+            this.millis = millis;
+        }
+
         static Row from(ExchangeResult result, ServiceBinding.Environment environment,
                         ServiceBinding.Risk risk,String templateId) {
             var localTime = DateTimeFormatter.ofPattern("MM-dd HH:mm:ss").withZone(ZoneId.systemDefault());
             return new Row(localTime.format(result.started())+"   ·   "+environment+"   ·   "+result.summary(),
-                    result.handoff(environment,risk,templateId));
+                    result.handoff(environment,risk,templateId),result.dispatched() ? result.started() : null,result.millis());
         }
+
+        boolean sent() { return started != null; }
+        LogTimeline.Window window(String margin, String zone) {
+            if (!sent()) throw new IllegalArgumentException("没有实发时间窗");
+            return LogTimeline.Window.around(started,millis,margin,zone);
+        }
+        String handoff() { return summary.get(); }
+        void showIn(TextArea display) {
+            display.textProperty().unbind();
+            display.textProperty().bind(summary.getReadOnlyProperty());
+        }
+
+        /** A child page can append observations to only its originating exchange, never unlock a write. */
+        boolean offer(OpsPage page, DataCheck.Observation observation, BooleanSupplier current) {
+            return offer(page,"只读核对  "+observation.time()+"\n"+observation.facts().summary(),current);
+        }
+
+        boolean offer(OpsPage page, LogTimeline.Counts log, BooleanSupplier current) {
+            if (log.window() == null) throw new IllegalArgumentException("请先按原请求时间窗查找");
+            return offer(page,log.summary(),current);
+        }
+
+        private boolean offer(OpsPage page, String note, BooleanSupplier current) {
+            if (!sent() || !current.getAsBoolean()) throw new IllegalArgumentException("核对来源已变化");
+            if (additions >= 8) throw new IllegalArgumentException("本条记录已追加 8 项，请先交接已有结果");
+            String original = handoff();
+            String next = original+"\n\n补充观察 "+(additions+1)+" · 人工关联\n"+note;
+            var review = view("ops-note-preview","",12);
+            review.setText(next);
+            if (!confirm(page,"追加到原请求的交接单",column(review,
+                    hint("仅更新原记录，不改变业务判断或解除重发限制。不会写入文件。")),"确认追加")) return false;
+            if (page.closed() || !current.getAsBoolean() || !original.equals(handoff())) {
+                throw new IllegalArgumentException("核对来源或交接单已变化，请重新预览");
+            }
+            additions++;
+            summary.set(next);
+            return true;
+        }
+
         @Override public String toString() { return caption; }
     }
 
@@ -38,8 +97,11 @@ final class OpsHistoryPane extends OpsPage {
         list.setPlaceholder(hint("尚未收到本次会话的请求结果"));
         list.setPrefHeight(175);
         list.setMinHeight(60);
-        list.getSelectionModel().selectedItemProperty().addListener((o,old,row) ->
-                text.setText(row == null ? "" : row.handoff));
+        list.getSelectionModel().selectedItemProperty().addListener((o,old,row) -> {
+            text.textProperty().unbind();
+            if (row == null) text.clear();
+            else row.showIn(text);
+        });
         if (!list.getItems().isEmpty()) list.getSelectionModel().selectFirst();
         var clear = button("ops-history-reset","清空列表…",() -> attempt(() -> {
             if (!list.getItems().isEmpty() && confirm(this,"清空本次联调记录",
@@ -70,11 +132,12 @@ final class OpsHistoryPane extends OpsPage {
 
     private String selected() {
         var row = list.getSelectionModel().getSelectedItem();
-        if (row == null || !text.getText().equals(row.handoff)) throw new IllegalArgumentException("请先选择一项记录");
-        return row.handoff;
+        if (row == null || !text.getText().equals(row.handoff())) throw new IllegalArgumentException("请先选择一项记录");
+        return row.handoff();
     }
 
     @Override void dispose() {
+        text.textProperty().unbind();
         list.setItems(javafx.collections.FXCollections.observableArrayList());
         text.clear();
     }
