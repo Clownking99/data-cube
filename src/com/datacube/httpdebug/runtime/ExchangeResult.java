@@ -59,11 +59,15 @@ public record ExchangeResult(Instant started, long millis, int httpStatus, State
                 .collect(Collectors.joining("\n"));
     }
 
-    static ExchangeResult read(Instant start, long elapsed, int status, HttpHeaders headers,
-                               ResponseBody body, RequestRecipe.Frozen frozen, java.util.Optional<javax.net.ssl.SSLSession> session) {
+    /** Shared validation before either a business result or an isolated authorization reply is interpreted. */
+    record Payload(State state, String text, JsonNode json) {
+        @Override public String toString() { return state.label; }
+    }
+
+    static Payload decode(HttpHeaders headers, ResponseBody body) {
         State state = State.RESPONSE;
         String text = "";
-        RequestRecipe.Business business = RequestRecipe.Business.UNKNOWN;
+        JsonNode tree = null;
         List<String> types = headers.allValues("Content-Type");
         String type = types.size() == 1 ? types.getFirst().toLowerCase(Locale.ROOT) : "";
         String mime = type.split(";", 2)[0].strip();
@@ -81,15 +85,23 @@ public record ExchangeResult(Instant started, long millis, int httpStatus, State
             if (state == State.RESPONSE) {
                 if (json && !text.isEmpty()) {
                     try {
-                        JsonNode tree = JsonMessage.parse(text, JsonMessage.RESPONSE_BYTES);
-                        if (status >= 200 && status < 300) business = frozen.response().assess(tree);
+                        tree = JsonMessage.parse(text, JsonMessage.RESPONSE_BYTES);
                     } catch (IllegalArgumentException e) { state = State.INVALID_JSON; }
                 } else state = State.FORMAT;
             }
         }
-        return new ExchangeResult(start, elapsed, status, state, true, true, business,
+        return new Payload(state,text,tree);
+    }
+
+    static ExchangeResult read(Instant start, long elapsed, int status, HttpHeaders headers,
+                               ResponseBody body, RequestRecipe.Frozen frozen, java.util.Optional<javax.net.ssl.SSLSession> session) {
+        var payload = decode(headers,body);
+        boolean allowedHeaders = payload.state != State.HEADERS;
+        var business = status >= 200 && status < 300 && payload.state == State.RESPONSE
+                ? frozen.response().assess(payload.json) : RequestRecipe.Business.UNKNOWN;
+        return new ExchangeResult(start, elapsed, status, payload.state, true, true, business,
                 Snapshot.from(frozen, allowedHeaders ? ReleaseCheck.observe(session,headers) : ReleaseCheck.Peer.UNKNOWN),
-                allowedHeaders ? displayHeaders(headers) : "", JsonMessage.preview(text), body.value().length);
+                allowedHeaders ? displayHeaders(headers) : "", JsonMessage.preview(payload.text), body.value().length);
     }
 
     public boolean unknownEffect() {

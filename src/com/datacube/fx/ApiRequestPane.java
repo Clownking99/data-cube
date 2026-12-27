@@ -3,6 +3,7 @@ package com.datacube.fx;
 import com.datacube.httpdebug.protocol.*;
 import com.datacube.httpdebug.runtime.ApiTransport;
 import com.datacube.httpdebug.runtime.ExchangeResult;
+import com.datacube.httpdebug.runtime.TokenExchange;
 import com.datacube.httpdebug.tools.ReleaseCheck;
 import com.datacube.httpdebug.workspace.*;
 import javafx.geometry.Orientation;
@@ -59,6 +60,8 @@ final class ApiRequestPane extends OpsPage {
     private boolean blocked;
     private volatile long revision;
     private volatile ApiTransport.Call operation;
+    private volatile TokenExchange tokenRule;
+    private TokenExchange.Call login;
     private long submitted = -1;
     private boolean modified;
     private String lastSummary = "";
@@ -91,7 +94,8 @@ final class ApiRequestPane extends OpsPage {
 
     @Override void init() {
         filling = true;
-        form = new ApiRequestForm(this,template,this::dirty);
+        form = new ApiRequestForm(this,template,this::dirty,() -> attempt(this::configureLogin),
+                () -> attempt(this::fetchToken),() -> attempt(this::revokeLogin));
         sites.setId("api-site-choice");
         sites.setPromptText("临时联调");
         sites.setPrefWidth(208);
@@ -138,7 +142,7 @@ final class ApiRequestPane extends OpsPage {
         reveal.setTooltip(new Tooltip("原文可能含业务头、Query 或正文。仅在本页查看，交接不包含原文。"));
         show(reveal,false);
         reveal.selectedProperty().addListener((o,old,value) -> {
-            if (inspection != null) local.setText(inspection.render(value));
+            if (inspection != null) local.setText(renderInspection(value));
         });
         local.setPromptText(template == null ? "先填路径和 JSON，再在「鉴权与头」配置 Token。点「本地核对」查看头来源、正文摘要和签名顺序。"
                 : template.label()+"\n\n1   选择服务或输入联调地址\n2   使用「填写参数」替换合成值\n3   按模板填写鉴权与业务头\n4   点「本地核对」检查签名材料");
@@ -207,8 +211,78 @@ final class ApiRequestPane extends OpsPage {
         detach.setText(addressLocked ? "换址…" : "解绑");
         temporary.setEditable(!addressLocked && !uncertain);
         detach.setDisable(busy() || uncertain);
-        show(cancel,operation != null && busy());
+        show(cancel,(operation != null || login != null) && busy());
         show(resolve,uncertain && !busy());
+        form.loginState(loginAvailable(),tokenRule,blocked || uncertain);
+    }
+
+    private boolean loginAvailable() {
+        return template != null && template.auth() != RequestRecipe.Auth.NONE && bound != null
+                && bound.service().tls() && bound.service().environment() != Environment.PRODUCTION;
+    }
+
+    private boolean canLogin(Registration entry, long rev) {
+        return loginAvailable() && !closed() && !busy() && !blocked && !uncertain && bound == entry
+                && revision == rev && owner.workspace().isCurrent(entry);
+    }
+
+    private void configureLogin() {
+        var entry = bound;
+        long rev = revision;
+        if (!canLogin(entry,rev)) throw new IllegalArgumentException("请先绑定可用的 HTTPS 联调或预发布服务");
+        var next = ApiTokenDialogs.configure(this,owner.workspace(),entry,template,tokenRule,() -> canLogin(entry,rev));
+        if (next == null) return;
+        if (!canLogin(entry,rev) || !next.covers(entry,template)) throw new IllegalArgumentException("原现场或模板已变化");
+        tokenRule = next;
+        form.clearToken();
+        controls();
+        status("本页已核准鉴权接口，未发出请求。请点「取 Token」逐次确认。");
+    }
+
+    private void revokeLogin() {
+        tokenRule = null;
+        form.clearToken();
+        controls();
+        status("已清除本页 Token 和鉴权规则，未向服务端发送注销请求。");
+    }
+
+    private void fetchToken() {
+        var entry = bound;
+        long before = revision;
+        var grant = tokenRule;
+        if (grant == null || !canLogin(entry,before) || !grant.covers(entry,template)) {
+            throw new IllegalArgumentException("请先核准本页的鉴权接口和响应字段");
+        }
+        ApiTokenDialogs.login(this,entry,template,grant,(identity,secret) -> {
+            if (!canLogin(entry,before) || grant != tokenRule || !grant.covers(entry,template)) {
+                throw new IllegalArgumentException("原现场或模板已变化，未鉴权");
+            }
+            form.clearToken();
+            long rev = revision;
+            var call = grant.start(identity,secret,() -> !closed() && revision == rev && tokenRule == grant);
+            login = call;
+            track("正在单独取 Token · 业务请求不会自动发送",call.completion(),call::cancel,receipt -> {
+                login = null;
+                if (!receipt.released()) {
+                    failedRelease();
+                    blocked = true;
+                    warning("鉴权连接未确认释放，本页停止发送。");
+                } else if (!canLogin(entry,rev) || tokenRule != grant || !grant.covers(bound,template)) {
+                    call.cancel();
+                    warning("本页已变化，未接收鉴权结果。");
+                } else {
+                    var issued = call.take();
+                    if (issued != null) {
+                        form.accept(issued);
+                        status("已取得本页 Token。请重新核对业务请求，确认后再发送。");
+                    } else {
+                        String code = receipt.httpStatus() == 0 ? "" : "HTTP "+receipt.httpStatus()+" · ";
+                        warning(code+receipt.state().label+" · 未取得有效 Token。请核对授权、响应字段和有效期。");
+                    }
+                }
+                controls();
+            });
+        });
     }
 
     private void switchSite(Registration next) {
@@ -227,6 +301,7 @@ final class ApiRequestPane extends OpsPage {
         filling = true;
         try {
             bound = next;
+            tokenRule = null;
             addressLocked = false;
             sites.setValue(next);
             temporary.setText("");
@@ -264,6 +339,8 @@ final class ApiRequestPane extends OpsPage {
             sites.getItems().setAll(workspace.snapshot().services());
             if (bound != null && !workspace.isCurrent(bound)) {
                 if (operation != null) operation.cancel();
+                if (login != null) login.cancel();
+                tokenRule = null;
                 revision++;
                 bound = null;
                 addressLocked = false;
@@ -310,6 +387,12 @@ final class ApiRequestPane extends OpsPage {
 
     private void dirty() {
         if (closed() || filling) return;
+        form.loginState(loginAvailable(),tokenRule,blocked || uncertain);
+        // Expiry invalidates previews, but cannot invalidate the receipt of a request already sent.
+        if (operation != null && busy() && form.expiring()) {
+            clearInspection();
+            return;
+        }
         revision++;
         modified = true;
         clearInspection();
@@ -332,8 +415,12 @@ final class ApiRequestPane extends OpsPage {
         reveal.setSelected(false);
         show(reveal,!inspection.signingInput().isEmpty());
         check.setText("本机计算 · 未发送");
-        local.setText(inspection.render(false));
+        local.setText(renderInspection(false));
         return frozen;
+    }
+
+    private String renderInspection(boolean reveal) {
+        return inspection.render(reveal)+(form.auth() == RequestRecipe.Auth.NONE ? "" : "\n授权来源  "+form.tokenSource());
     }
 
     private void inspect() {
@@ -368,6 +455,7 @@ final class ApiRequestPane extends OpsPage {
                 + "\n路由  " + (service.proxy().isEmpty() ? "直连" : service.proxy())
                 + "\n信任  " + (service.caFile().isEmpty() ? "JDK 默认" : "本站 CA · " + service.caSha256().substring(0,12))
                 + "\n正文  " + inspected.body().length + " 字节 · 鉴权 " + request.auth() + " · " + request.signing().algorithm()
+                + (request.auth() == RequestRecipe.Auth.NONE ? "" : "\n授权来源  "+form.tokenSource())
                 + "\n协议  " + (template == null ? "临时请求" : template.label())
                 + (!service.tls() ? "\n\n明文 HTTP，仅可使用无敏感数据的合成请求。确认表示报文、Query 和请求头均满足此条件。" : "")
                 + (risk == Risk.QUERY ? "" : "\n\n可能产生业务写入。超时或取消后须先核对处理结果。");
@@ -537,7 +625,7 @@ final class ApiRequestPane extends OpsPage {
     }
 
     @Override boolean confirmClose() {
-        if (operation != null || uncertain) return confirm(this,"关闭请求标签",
+        if (operation != null || login != null || uncertain) return confirm(this,"关闭请求标签",
                 "本机将停止等待，远端可能已处理。关闭会清空原始报文，退出应用也会清空会话摘要。","关闭标签");
         return !modified || confirm(this,"放弃当前请求草稿","未保存的正文和授权仅在本页，关闭后不会恢复。","关闭标签");
     }
@@ -549,6 +637,9 @@ final class ApiRequestPane extends OpsPage {
         forgetResults();
         queryDraft = null;
         operation = null;
+        tokenRule = null;
+        if (login != null) login.cancel();
+        login = null;
         bound = null;
         tab = null;
     }

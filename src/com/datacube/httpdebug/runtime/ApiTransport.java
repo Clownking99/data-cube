@@ -74,9 +74,13 @@ public final class ApiTransport {
     }
 
     public Call start(Ticket ticket) {
+        return start(ticket,null);
+    }
+
+    Call start(Ticket ticket, TokenExchange.Sink authorization) {
         if (!ticket.consumed.compareAndSet(false, true)) throw new IllegalStateException("此请求已使用，请重新核对");
         if (!SLOTS.tryAcquire()) throw new IllegalStateException("已有 4 个请求在执行，请稍后再试");
-        var call = new Call();
+        var call = new Call(authorization);
         try {
             Thread.ofVirtual().name("datacube-api-request").start(() -> {
                 try { call.run(ticket); }
@@ -102,7 +106,9 @@ public final class ApiTransport {
         private HttpUriRequestBase request;
         private Future<ExchangeResult> response;
 
-        private Call() {}
+        private final TokenExchange.Sink authorization;
+
+        private Call(TokenExchange.Sink authorization) { this.authorization = authorization; }
 
         public CompletableFuture<ExchangeResult> completion() { return done.copy(); }
         public boolean dispatched() { return dispatched; }
@@ -118,7 +124,7 @@ public final class ApiTransport {
 
         private ExchangeResult failure(State state) {
             return new ExchangeResult(started, elapsed(), status, state, dispatched, true, RequestRecipe.Business.UNKNOWN,
-                    !dispatched || frozen == null ? null : ExchangeResult.Snapshot.from(frozen), "", "", 0);
+                    authorization != null || !dispatched || frozen == null ? null : ExchangeResult.Snapshot.from(frozen), "", "", 0);
         }
 
         private ExchangeResult send(Ticket t, ExecutorService executor)
@@ -157,6 +163,7 @@ public final class ApiTransport {
                 boolean accepted = ExchangeResult.headersWithinBudget(headers);
                 ResponseBody body = accepted ? ResponseBody.read(reply,limit) : new ResponseBody(new byte[0],true);
                 if (!accepted || body.truncated()) request.cancel();
+                if (authorization != null) return authorization.read(started,elapsed(),status,headers,body);
                 return ExchangeResult.read(started,elapsed(),status,headers,body,frozen,session);
             }
         }

@@ -1,6 +1,7 @@
 package com.datacube.fx;
 
 import com.datacube.httpdebug.protocol.*;
+import com.datacube.httpdebug.runtime.TokenExchange;
 import com.datacube.httpdebug.workspace.ApiTemplate;
 import com.datacube.httpdebug.workspace.ServiceBinding.Risk;
 import javafx.scene.Node;
@@ -23,6 +24,12 @@ final class ApiRequestForm {
     private final PasswordField token = secret("api-token","只填 Token 值");
     private final PasswordField secret = secret("api-secret","仅在本页使用");
     private final TextField expiration = input("api-expiry","Unix 秒，未知留空");
+    private final Label loginStatus = hint("");
+    private final javafx.animation.PauseTransition expiryWatch = new javafx.animation.PauseTransition();
+    private final Button configureLogin, getToken, revokeLogin;
+    private final Runnable changed;
+    private TokenExchange.Issued issued;
+    private boolean expiring;
     private final TextArea business = text("api-headers","每行一个业务请求头，如 X-Tenant-Id: east-01",5);
     private final TextField pointer = input("api-success-pointer","如 /code，不判断则留空");
     private final TextField expected = input("api-success","如 0、true 或 \"OK\"");
@@ -33,9 +40,16 @@ final class ApiRequestForm {
     private ApiParameterEditor.Draft applied;
     private long bindingEpoch;
 
-    ApiRequestForm(OpsPage page, ApiTemplate source, Runnable changed) {
+    ApiRequestForm(OpsPage page, ApiTemplate source, Runnable changed,
+                   Runnable configure, Runnable fetch, Runnable revoke) {
         this.page = page;
         this.source = source;
+        this.changed = changed;
+        configureLogin = button("api-login-setup","设置取 Token 规则…",configure);
+        getToken = button("api-login-fetch","取 Token…",fetch);
+        revokeLogin = button("api-login-revoke","撤销规则",revoke);
+        loginStatus.setId("api-login-state");
+        expiryWatch.setOnFinished(e -> watchExpiry());
         signing = new ApiRuleEditor(changed);
         message = new ApiMessageEditor(page,"api-body",() -> { applied = null; changed.run(); });
         target.textProperty().addListener((o,a,b) -> applied = null);
@@ -59,6 +73,10 @@ final class ApiRequestForm {
             signing.apply(source.signing());
             for (Node item : List.of(method,risk,auth,tokenName,pointer,expected,signing.node())) item.setDisable(true);
             target.setEditable(false);
+            if (source.auth() != Auth.NONE) {
+                authPanel.getChildren().add(4,wrap(configureLogin,getToken,revokeLogin));
+                authPanel.getChildren().add(5,loginStatus);
+            }
             var fill = button("api-fields","填写参数…",() -> page.attempt(this::form));
             authPanel.getChildren().add(hint("仅填写模板声明的业务头值。头名称、顺序和签名规则受版本约束。"));
             message.prepend(fill);
@@ -78,10 +96,59 @@ final class ApiRequestForm {
         }
     }
 
-    void clearSecrets() {
+    void loginState(boolean available, TokenExchange grant, boolean locked) {
+        configureLogin.setDisable(!available || locked);
+        show(getToken,grant != null);
+        show(revokeLogin,grant != null);
+        getToken.setDisable(locked);
+        loginStatus.setText(!available ? "手填 Token。取 Token 仅限已登记的 HTTPS 联调或预发布现场。"
+                : grant == null ? "可手填 Token，或核准本页鉴权接口。"
+                : "已核准 POST "+grant.profile().path()+" · "+tokenSource());
+    }
+
+    String tokenSource() { return issued == null ? "手工填写" : "本页鉴权接口 · 不回显"; }
+    boolean expiring() { return expiring; }
+
+    void clearToken() {
+        expiryWatch.stop();
+        boolean fetched = issued != null;
+        issued = null;
         token.setText("");
-        secret.setText("");
         expiration.setText("");
+        token.setEditable(true);
+        token.setPromptText("只填 Token 值");
+        expiration.setEditable(true);
+        if (fetched) changed.run();
+    }
+
+    void accept(TokenExchange.Issued value) {
+        clearToken();
+        issued = value;
+        token.setEditable(false);
+        token.setPromptText("已取得本页 Token，不回显");
+        expiration.setEditable(false);
+        if (value.expires() != null) expiration.setText(Long.toString(value.expires().getEpochSecond()));
+        changed.run();
+        watchExpiry();
+    }
+
+    private void watchExpiry() {
+        if (issued == null || issued.expires() == null || page.closed()) return;
+        long remaining = issued.expires().toEpochMilli()-System.currentTimeMillis();
+        if (remaining <= 0) {
+            expiring = true;
+            try { clearToken(); }
+            finally { expiring = false; }
+            if (!page.busy()) page.warning("本页 Token 已到期并清除。请手动更新，不会自动重发。");
+        } else {
+            expiryWatch.setDuration(javafx.util.Duration.millis(Math.min(remaining,60_000)));
+            expiryWatch.playFromStart();
+        }
+    }
+
+    void clearSecrets() {
+        clearToken();
+        secret.setText("");
     }
 
     void resetPayload() {
@@ -144,6 +211,7 @@ final class ApiRequestForm {
     }
 
     Authorization authorization() {
+        if (issued != null) return new Authorization(issued.value(),secret.getText(),issued.expires());
         return new Authorization(token.getText(),secret.getText(), expiration.getText().isBlank() ? null :
                 SignatureRule.Unit.SECONDS.parse(expiration.getText()));
     }

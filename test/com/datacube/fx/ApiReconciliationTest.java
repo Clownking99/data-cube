@@ -4,6 +4,7 @@ import com.datacube.httpdebug.protocol.RequestRecipe;
 import com.datacube.httpdebug.protocol.SignatureRule;
 import com.datacube.httpdebug.protocol.JsonMessage;
 import com.datacube.httpdebug.protocol.PublicSample;
+import com.datacube.httpdebug.runtime.ApiTestTlsPeer;
 import com.datacube.httpdebug.workspace.PublicVector;
 import com.datacube.httpdebug.tools.LookupJdbcFixture;
 import com.datacube.httpdebug.workspace.ApiTemplate;
@@ -45,6 +46,140 @@ class ApiReconciliationTest {
     private static final ApiTemplate QUERY = ApiTemplate.capture("演练","回执状态","2.0",Risk.QUERY,
             new RequestRecipe("GET","/status?receipt=one&other=two","",List.of(),RequestRecipe.Auth.NONE,"",
                     SignatureRule.none(),RequestRecipe.ResponseRule.NONE));
+
+    @Test void explicitLoginFillsOnlyThisTemplateSlotAndNeverSendsOrRecordsTheBusinessRequest() throws Exception {
+        var tabs = fx(ContentTabPane::new);
+        var managed = fx(() -> (TabPane)tabs.getNode());
+        var owner = fx(() -> {
+            new Scene(new StackPane(managed),900,600);
+            return new OpsWorkbench(tabs,dir.resolve("sites.json"),() -> true,null,List::of);
+        });
+        var serverFixture = ApiTestTlsPeer.create(dir,true);
+        var server = serverFixture.server();
+        var loginHits = new AtomicInteger();
+        var businessHits = new AtomicInteger();
+        var failure = new AtomicReference<Throwable>();
+        server.createContext("/",e -> {
+            try (e) {
+                String path = e.getRequestURI().toString();
+                String body = new String(e.getRequestBody().readAllBytes(),java.nio.charset.StandardCharsets.UTF_8);
+                String json;
+                if (path.equals("/test/auth/token")) {
+                    loginHits.incrementAndGet();
+                    assertEquals("{\"clientId\":\"fake-id\",\"clientSecret\":\"fake-input\"}",body);
+                    assertNull(e.getRequestHeaders().getFirst("X-Access-Token"));
+                    json = "{\"access\":\"returned-fixture-only\",\"ttl\":120,\"ignored\":\"PRIVATE-REPLY\"}";
+                } else {
+                    businessHits.incrementAndGet();
+                    assertEquals("/test/check",path);
+                    assertEquals(List.of("returned-fixture-only"),e.getRequestHeaders().get("X-Access-Token"));
+                    assertEquals("",body);
+                    json = "{\"code\":\"YES\"}";
+                }
+                byte[] bytes = json.getBytes(java.nio.charset.StandardCharsets.UTF_8);
+                e.getResponseHeaders().add("Content-Type","application/json");
+                e.sendResponseHeaders(200,bytes.length);
+                e.getResponseBody().write(bytes);
+            } catch (Throwable error) { failure.set(error); }
+        });
+        server.start();
+        try {
+            var book = owner.load();
+            var purpose = ApiTemplate.capture("演示","状态","1",Risk.QUERY,
+                    new RequestRecipe("GET","/check","",List.of(),RequestRecipe.Auth.CUSTOM,"X-Access-Token",
+                            SignatureRule.none(),new RequestRecipe.ResponseRule("/code","\"YES\"")));
+            book.add(purpose);
+            var binding = book.register(new ServiceBinding("试点",Environment.TEST,"演示服务",
+                    "https://127.0.0.1:"+server.getAddress().getPort()+"/test","",serverFixture.cert().toString(),
+                    serverFixture.trust().fingerprint(),"",""),null);
+            var page = fx(() -> {
+                owner.request(purpose,binding);
+                return (ApiRequestPane)active(managed);
+            });
+            await(page);
+            fx(() -> {
+                find(page,"api-editor",TabPane.class).getSelectionModel().select(1);
+                input(page,"api-token").setText("prior-local");
+                dialogs(() -> fire(page,"api-login-setup"),p -> {
+                    input(p,"api-login-path").setText("/auth/token");
+                    input(p,"api-login-pointer").setText("/access");
+                    find(p,"api-login-expiry-mode",ComboBox.class).getSelectionModel().select(1);
+                    input(p,"api-login-expiry-pointer").setText("/ttl");
+                },p -> assertTrue(p.getHeaderText().contains("核准")));
+                assertEquals(0,loginHits.get());
+                assertTrue(input(page,"api-token").getText().isEmpty());
+                dialogs(() -> fire(page,"api-login-fetch"),p -> {
+                    assertTrue(find(p,"ops-confirm",Button.class).isDisabled());
+                    input(p,"api-login-id").setText("fake-id");
+                    input(p,"api-login-secret").setText("fake-input");
+                });
+                fire(page,"api-login-fetch");
+                return null;
+            });
+            await(page);
+            fx(() -> {
+                assertNull(failure.get());
+                assertEquals(1,loginHits.get(),page.notice.getText());
+                assertEquals(0,businessHits.get());
+                assertTrue(input(page,"api-token").getText().isEmpty());
+                assertFalse(input(page,"api-token").isEditable(),page.notice.getText());
+                assertFalse(input(page,"api-expiry").isEditable());
+                assertTrue(Long.parseLong(input(page,"api-expiry").getText())>Instant.now().getEpochSecond());
+                assertEquals("尚未发送",find(page,"api-result",Label.class).getText());
+                owner.history();
+                assertTrue(find(active(managed),"ops-history-entries",ListView.class).getItems().isEmpty());
+                managed.getSelectionModel().select(0);
+                dialogs(() -> fire(page,"api-send"),p -> assertTrue(p.getHeaderText().contains("确认发送")));
+                return null;
+            });
+            await(page);
+            var other = fx(() -> {
+                assertNull(failure.get());
+                assertEquals(1,businessHits.get());
+                assertEquals(1,loginHits.get());
+                assertTrue(find(page,"api-result",Label.class).getText().contains("业务通过"));
+                find(page,"api-results",TabPane.class).getSelectionModel().select(2);
+                String snap = input(page,"api-sent").getText();
+                assertTrue(snap.contains("X-Access-Token"));
+                owner.history();
+                var history = active(managed);
+                var rows = find(history,"ops-history-entries",ListView.class);
+                assertEquals(1,rows.getItems().size());
+                rows.getSelectionModel().selectFirst();
+                String report = input(history,"ops-history-preview").getText();
+                for (var text : List.of("returned-fixture-only","PRIVATE-REPLY","fake-id","fake-input","/auth/token")) {
+                    assertFalse(snap.contains(text));
+                    assertFalse(report.contains(text));
+                }
+                owner.request(purpose,binding);
+                return (ApiRequestPane)active(managed);
+            });
+            await(other);
+            fx(() -> {
+                find(other,"api-editor",TabPane.class).getSelectionModel().select(1);
+                assertTrue(input(other,"api-token").getText().isEmpty());
+                assertTrue(input(other,"api-token").isEditable());
+                assertFalse(find(other,"api-login-fetch",Button.class).isVisible());
+                fire(other,"api-send");
+                assertTrue(other.notice.getText().contains("Token"));
+                managed.getSelectionModel().select(0);
+                fire(page,"api-login-revoke");
+                assertTrue(input(page,"api-token").isEditable());
+                assertTrue(input(page,"api-expiry").getText().isEmpty());
+                assertFalse(find(page,"api-login-fetch",Button.class).isVisible());
+                assertEquals(1,businessHits.get());
+                return null;
+            });
+            String disk = Files.readString(dir.resolve("sites.json"));
+            for (var text : List.of("returned-fixture-only","PRIVATE-REPLY","fake-id","fake-input","/auth/token")) {
+                assertFalse(disk.contains(text));
+            }
+        } finally {
+            server.stop(0);
+            assertEquals(TabCloseOutcome.COMPLETED,
+                    fx(tabs::closeAllManagedTabsMandatory).toCompletableFuture().get(8,TimeUnit.SECONDS));
+        }
+    }
 
     @Test void productionTransferChecksTheExactCurrentRegistrationAndVersion() throws Exception {
         var workspace = new ApiWorkspace(dir.resolve("sites.json"));
