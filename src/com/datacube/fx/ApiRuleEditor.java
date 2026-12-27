@@ -1,6 +1,7 @@
 package com.datacube.fx;
 
 import com.datacube.httpdebug.protocol.SignatureRule;
+import com.datacube.httpdebug.protocol.RequestInspection;
 import javafx.scene.Node;
 import javafx.scene.control.ComboBox;
 import javafx.scene.control.TextArea;
@@ -62,6 +63,36 @@ final class ApiRuleEditor {
     }
 
     Node node() { return root; }
+
+    /** Versioned protocols are readable instructions, even when the editor itself is locked. */
+    Node reference(SignatureRule value) {
+        var summary = column(title(value.algorithm() == Algorithm.NONE ? "此版本未启用签名" : "HMAC-SHA256 · 模板规则"));
+        summary.setId("api-rule-reference");
+        if (!value.timestampHeader().isEmpty()) {
+            String clock = value.unit() == Unit.SECONDS ? "Unix 秒" : "Unix 毫秒";
+            summary.getChildren().add(field("时间戳",label(clock+" → "+value.timestampHeader())));
+        }
+        if (!value.nonceHeader().isEmpty()) summary.getChildren().add(field("随机串",label("UUID → "+value.nonceHeader())));
+        if (value.algorithm() != Algorithm.NONE) {
+            var ordered = new StringBuilder();
+            for (int i=0;i<value.parts().size();i++) {
+                var part = value.parts().get(i);
+                if (i>0) ordered.append('\n');
+                ordered.append(i+1).append(".  ");
+                if (part.startsWith("header:")) ordered.append("业务头  ");
+                ordered.append(RequestInspection.describePart(part));
+            }
+            var sequence = label(ordered.toString());
+            sequence.setId("api-rule-sequence");
+            summary.getChildren().addAll(field("拼接顺序",sequence),
+                    field("分隔符",label(separator.getConverter().toString(value.separator()))),
+                    field("密钥编码",label(value.keyFormat().name())),
+                    field("输出",label(output.getConverter().toString(value.output())+" → "+value.signatureHeader())));
+        }
+        summary.getChildren().add(hint("要修改协议，请在模板管理中派生新版。"));
+        return summary;
+    }
+
     void setUnit(Unit value) { unit.setValue(value); }
 
     void apply(SignatureRule value) {

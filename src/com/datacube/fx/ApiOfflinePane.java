@@ -73,7 +73,8 @@ final class ApiOfflinePane extends OpsPage {
         explanation.getStyleClass().add("ops-warning");
         show(append,original != null);
         append.setTooltip(new Tooltip("载入本版公开对照文件并核对后，可手动追加分类结论。模板自检和编辑过的样例不参与交接。"));
-        var right = scroll(column(result,source,explanation,append,actual,digest,row(label("预期原文"),eol),reference,output,
+        digest.setPrefRowCount(9);
+        var right = scroll(column(result,source,explanation,append,title("本机签名原文"),actual,digest,row(label("预期原文"),eol),reference,output,
                 hint("按原文字节核对。材料不同时只指出差异，不推断服务端失败原因。")));
         setTop(controls);
         setCenter(split(Orientation.HORIZONTAL,.52,left,right));
@@ -193,7 +194,9 @@ final class ApiOfflinePane extends OpsPage {
         if (enabled && changed.isEmpty() && comparison.result() == PublicSample.Result.TIME_UNIT) {
             suggested = other;
             changeUnit.setText(seconds ? "改用毫秒" : "改用秒");
-            explanation.setText("签名原文仅时间戳单位不同 · " + (seconds ? "当前为秒，样例为毫秒。" : "当前为毫秒，样例为秒。"));
+            int delta = material.timestamp().length()-other.value(instant).length();
+            explanation.setText((seconds ? "当前为秒，样例为毫秒。" : "当前为毫秒，样例为秒。")
+                    +(delta == 0 ? "" : "本机输入"+(delta > 0 ? "多 " : "少 ")+Math.abs(delta)+" 个字节。"));
             show(explanation,true);
             show(changeUnit,true);
         }

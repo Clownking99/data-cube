@@ -36,7 +36,7 @@ public record RequestInspection(String overview, String signingInput) {
             out.append("\n\n签名  未启用");
         } else {
             out.append("\n\n签名  HMAC-SHA256 · ").append(rule.output())
-                    .append("\n输入顺序  ").append(rule.parts().stream().map(RequestInspection::describe)
+                    .append("\n输入顺序  ").append(rule.parts().stream().map(RequestInspection::describePart)
                             .collect(Collectors.joining(" → ")))
                     .append("\n分隔符  ").append(rule.separator()).append(" · 共 ").append(material.length()).append(" 字节")
                     .append("\n签名输入 SHA-256  ").append(material.inputDigest())
@@ -45,7 +45,7 @@ public record RequestInspection(String overview, String signingInput) {
         return new RequestInspection(out.toString(),JsonMessage.preview(material.input().replace("\r","␍")));
     }
 
-    private static String describe(String part) {
+    public static String describePart(String part) {
         return switch (part) {
             case "method" -> "方法";
             case "path" -> "路径";

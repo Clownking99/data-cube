@@ -385,6 +385,40 @@ class ApiDesktopTest {
         }
     }
 
+    @Test void aLockedTemplateShowsReadableHeaderAndSigningSourcesAndRetiresManualTokens() throws Exception {
+        var page = fx(() -> {
+            var owner = new OpsWorkbench(new ContentTabPane(),dir.resolve("ops.json"),()->true,null,List::of);
+            var pane = new ApiRequestPane(owner,ApiTemplate.sample(),null);
+            new Scene(new StackPane(pane),900,600);
+            pane.init();
+            return pane;
+        });
+        try {
+            eventually(() -> !page.busy());
+            fx(() -> {
+                layout(page);
+                var editor = find(page,"api-editor",TabPane.class);
+                editor.getSelectionModel().select(2);
+                var order = find(page,"api-rule-sequence",Label.class);
+                assertFalse(order.isDisabled());
+                assertTrue(order.getText().contains("3.  业务头  X-Tenant-Id"));
+                assertTrue(order.getText().contains("4.  时间戳"));
+                editor.getSelectionModel().select(1);
+                assertTrue(label(page,"api-auth-description").contains("Bearer"));
+                input(page,"api-token").setText("temporary-local-example");
+                input(page,"api-expiry").setText("1");
+                return null;
+            });
+            eventually(() -> input(page,"api-token").getText().isEmpty());
+            fx(() -> {
+                assertTrue(input(page,"api-expiry").getText().isEmpty());
+                assertTrue(page.notice.getText().contains("已到期"));
+                assertEquals("尚未发送",label(page,"api-result"));
+                return null;
+            });
+        } finally { fx(() -> { page.finalizeOnFx(); return null; }); }
+    }
+
     @Test void configuredBodyFieldsStayDraftPlaceholdersUntilEachActualExchange() throws Exception {
         var received = new AtomicReference<List<String>>();
         var server = HttpServer.create(new InetSocketAddress("127.0.0.1",0),0);

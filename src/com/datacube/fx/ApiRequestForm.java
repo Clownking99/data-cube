@@ -6,6 +6,7 @@ import com.datacube.httpdebug.workspace.ApiTemplate;
 import com.datacube.httpdebug.workspace.ServiceBinding.Risk;
 import javafx.scene.Node;
 import javafx.scene.control.*;
+import java.time.Instant;
 import java.util.*;
 import java.util.stream.Collectors;
 import static com.datacube.fx.OpsUi.*;
@@ -62,12 +63,14 @@ final class ApiRequestForm {
         message = new ApiMessageEditor(page,"api-body",() -> { applied = null; changed.run(); });
         target.textProperty().addListener((o,a,b) -> applied = null);
         target.setText("/");
-        var authPanel = column(field("方式",auth),field("授权头",tokenName),field("Token",token),field("到期时间",expiration),
-                field("签名密钥",secret),button("api-forget-auth","清除会话凭据",this::clearSecrets),
-                hint("Token 与密钥仅限本页，不写入模板和历史。切换现场或授权方式后需要重新填写。"),
-                title("业务请求头"),business,hint("请勿在这里填写凭据或签名结果，动态请求头由签名规则生成。"));
-        var outcome = column(field("操作影响",risk),field("成功指针",pointer),field("成功值",expected),
-                hint("成功指针采用 JSON Pointer，例如 /data/code。成功值按 JSON 类型匹配。缺少判断条件或字段时显示结果未知。"));
+        var authPanel = authPanel();
+        var outcome = source == null
+                ? column(field("操作影响",risk),field("成功指针",pointer),field("成功值",expected),
+                    hint("成功指针采用 JSON Pointer，例如 /data/code。成功值按 JSON 类型匹配。缺少判断条件或字段时显示结果未知。"))
+                : column(title("操作影响 · "+source.risk()),source.response().pointer().isEmpty()
+                    ? label("此版本未声明业务成功条件，收到响应后仍需人工核实。")
+                    : field("成功条件",label(source.response().pointer()+" = "+source.response().expectedJson())),
+                    hint("按 JSON 类型匹配。字段缺失时结果未知，HTTP 状态单独显示。"));
         dynamicHint.setId("api-body-dynamic");
         show(dynamicHint,false);
         var bodyTab = tab("JSON 正文",column(dynamicHint,fill(message.node())));
@@ -78,7 +81,10 @@ final class ApiRequestForm {
         slots.visibleProperty().bind(method.valueProperty().isEqualTo("POST")
                 .or(timeSlot.textProperty().isNotEmpty()).or(nonceSlot.textProperty().isNotEmpty()));
         slots.managedProperty().bind(slots.visibleProperty());
-        editor = tabs("api-editor",bodyTab,tab("鉴权与头",scroll(authPanel)),tab("签名规则",scroll(column(signing.node(),slots))),
+        Node protocol = source == null ? signing.node() : signing.reference(source.signing());
+        var settings = column(protocol,slots);
+        settings.setPadding(javafx.geometry.Insets.EMPTY);
+        editor = tabs("api-editor",bodyTab,tab("鉴权与头",scroll(authPanel)),tab("签名规则",scroll(settings)),
                 tab("业务判断",scroll(outcome)));
         if (source != null) {
             method.setValue(source.method());
@@ -90,15 +96,7 @@ final class ApiRequestForm {
             signing.apply(source.signing());
             for (Node item : List.of(method,risk,auth,tokenName,pointer,expected,signing.node())) item.setDisable(true);
             target.setEditable(false);
-            if (ApiSiteIdentity.supported(source)) {
-                authPanel.getChildren().add(0,column(identityAction,identityStatus));
-            }
-            if (source.auth() != Auth.NONE) {
-                int at = ApiSiteIdentity.supported(source) ? 5 : 4;
-                authPanel.getChildren().add(at,column(wrap(configureLogin,getToken,revokeLogin),loginStatus));
-            }
             var fill = button("api-fields","填写参数…",() -> page.attempt(this::form));
-            authPanel.getChildren().add(hint("仅填写模板声明的业务头值。头名称、顺序和签名规则受版本约束。"));
             message.prepend(fill);
             resetPayload();
         }
@@ -114,10 +112,53 @@ final class ApiRequestForm {
         for (var input : List.<TextInputControl>of(target,business,tokenName,token,secret,expiration,pointer,expected)) {
             input.textProperty().addListener((o,old,v) -> changed.run());
         }
+        expiration.focusedProperty().addListener((o,old,focused) -> rescheduleManualExpiry());
+        expiration.textProperty().addListener((o,old,v) -> rescheduleManualExpiry());
+        token.textProperty().addListener((o,old,v) -> rescheduleManualExpiry());
         for (var slot : List.of(timeSlot,nonceSlot)) slot.textProperty().addListener((o,old,v) -> {
             show(dynamicHint,!timeSlot.getText().isEmpty() || !nonceSlot.getText().isEmpty());
             changed.run();
         });
+    }
+
+    private Node authPanel() {
+        var panel = column();
+        var items = panel.getChildren();
+        if (source == null) items.addAll(field("方式",auth),field("授权头",tokenName));
+        else {
+            var description = title(switch (source.auth()) {
+                case NONE -> "此版本无需 Token";
+                case BEARER -> "授权头  Authorization · 自动添加 Bearer 前缀";
+                case CUSTOM -> "授权头  "+source.authName()+" · 直接写入 Token 值";
+            });
+            description.setId("api-auth-description");
+            items.add(description);
+        }
+        boolean usesToken = source == null || source.auth() != Auth.NONE;
+        boolean signed = source == null || source.signing().algorithm() != SignatureRule.Algorithm.NONE;
+        var tokenField = field("Token",token);
+        var expiresField = field("到期时间",expiration);
+        var keyField = field("签名密钥",secret);
+        show(tokenField,usesToken);
+        show(expiresField,usesToken);
+        show(keyField,signed);
+        items.addAll(tokenField,expiresField);
+        if (source != null && usesToken) items.addAll(wrap(configureLogin,getToken,revokeLogin),loginStatus);
+        items.add(keyField);
+        if (usesToken || signed) {
+            items.addAll(button("api-forget-auth","清除会话凭据",this::clearSecrets),
+                    hint("凭据仅限本页，不写入模板和历史。切换现场或授权方式后请重新填写。"));
+        }
+        if (source == null || !source.headerNames().isEmpty()) {
+            items.add(title("业务请求头"));
+            if (ApiSiteIdentity.supported(source)) items.addAll(identityAction,identityStatus);
+            items.addAll(business,hint(source == null ? "请勿填写凭据或签名结果，动态头由签名规则生成。"
+                    : "请保留模板头名和顺序。已从现场读取的头请留空值。"));
+        } else {
+            show(business,false);
+            items.addAll(label("此版本没有需要填写的业务头。"),business);
+        }
+        return panel;
     }
 
     void production(boolean production) {
@@ -174,16 +215,35 @@ final class ApiRequestForm {
         watchExpiry();
     }
 
+    private void rescheduleManualExpiry() {
+        if (issued != null || expiring || page.closed()) return;
+        expiryWatch.stop();
+        // Do not interpret a partially typed Unix time (e.g. "1") as a completed expiry.
+        if (token.getText().isEmpty() || expiration.isFocused() || expiration.getText().isBlank()) return;
+        expiryWatch.setDuration(javafx.util.Duration.millis(50));
+        expiryWatch.playFromStart();
+    }
+
+    private Instant expires() {
+        if (issued != null) return issued.expires();
+        return expiration.getText().isBlank() ? null : SignatureRule.Unit.SECONDS.parse(expiration.getText());
+    }
+
     private void watchExpiry() {
-        if (issued == null || issued.expires() == null || page.closed()) return;
-        long remaining = issued.expires().toEpochMilli()-System.currentTimeMillis();
-        if (remaining <= 0) {
+        if (page.closed() || (issued == null && token.getText().isEmpty())) return;
+        Instant until;
+        try { until = expires(); }
+        catch (IllegalArgumentException invalid) { return; } // Preflight will ask the operator to correct this field.
+        if (until == null) return;
+        var now = Instant.now();
+        if (!now.isBefore(until)) {
             expiring = true;
             try { clearToken(); }
             finally { expiring = false; }
             if (!page.busy()) page.warning("本页 Token 已到期并清除。请手动更新，不会自动重发。");
         } else {
-            expiryWatch.setDuration(javafx.util.Duration.millis(Math.min(remaining,60_000)));
+            long remaining = until.isAfter(now.plusSeconds(60)) ? 60_000 : until.toEpochMilli()-now.toEpochMilli();
+            expiryWatch.setDuration(javafx.util.Duration.millis(Math.max(remaining,1)));
             expiryWatch.playFromStart();
         }
     }
@@ -257,9 +317,12 @@ final class ApiRequestForm {
     }
 
     Authorization authorization() {
-        if (issued != null) return new Authorization(issued.value(),secret.getText(),issued.expires());
-        return new Authorization(token.getText(),secret.getText(), expiration.getText().isBlank() ? null :
-                SignatureRule.Unit.SECONDS.parse(expiration.getText()));
+        Instant until = expires();
+        if (until != null && !Instant.now().isBefore(until)) {
+            clearToken();
+            throw new IllegalArgumentException("Token 已过期并清除，请手动更新");
+        }
+        return new Authorization(issued != null ? issued.value() : token.getText(),secret.getText(),until);
     }
 
     void dispose() {
