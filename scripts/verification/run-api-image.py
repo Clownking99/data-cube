@@ -43,7 +43,7 @@ def main():
     recorded = [admitted(image / "DataCube.exe"), admitted(runtime / "lib/modules"), admitted(image / "app/DataCube.cfg")]
     expected = [digest(p) for p in recorded]
     guide = admitted(image / "guide")
-    for entry in ("LICENSE", "guide/usage.md", "guide/example-vector.json", "guide/partner-checklist.md",
+    for entry in ("LICENSE", "guide/usage.md", "guide/pilot.md", "guide/example-vector.json", "guide/partner-checklist.md",
                   "guide/examples/README.md", "guide/examples/04-outbound-vector.json"):
         if not admitted(image / entry).is_file():
             raise RuntimeError("Missing offline guide")
