@@ -16,8 +16,23 @@ import static com.datacube.fx.OpsUi.*;
 
 /** Resolve one selected business value to an explicitly chosen query field, without an authorization or a send. */
 final class ApiFollowUp {
-    record Plan(ApiTemplate template, ApiParameterEditor.Draft draft) {
+    record Plan(ApiTemplate template, ApiParameterEditor.Draft draft, OpsHistoryPane.Row origin) {
+        Link link() {
+            return origin == null ? null : new Link(origin,digest(draft.path()),digest(draft.body()));
+        }
         @Override public String toString() { return "待核对的查询草稿"; }
+    }
+
+    // Kept in this tab only. Neither the selected ID nor these fingerprints go into a handoff.
+    record Link(OpsHistoryPane.Row origin, String target, String body) {
+        boolean matches(RequestRecipe request) {
+            return !request.slots().active() && target.equals(digest(request.target())) && body.equals(digest(request.body()));
+        }
+        @Override public String toString() { return "原查询参数"; }
+    }
+
+    private static String digest(String value) {
+        return SignatureRule.sha256(value.getBytes(java.nio.charset.StandardCharsets.UTF_8));
     }
     private record Field(int queryIndex, String pointer, String label) {
         @Override public String toString() { return label; }
@@ -75,18 +90,21 @@ final class ApiFollowUp {
         return fields;
     }
 
-    Plan open(Node page) {
+    Plan open(Node page, OpsHistoryPane.Row origin) {
         var route = hint("");
         query.valueProperty().addListener((o,a,b) -> route.setText(b == null ? "" : b.method()+"  "+b.path()));
         var panel = column(title(binding.service().caption()),label(binding.service().baseUrl()),
                 field("选中单号",label(value)),field("查询模板",query),route,field("目标字段",field),
-                hint("仅限业务单号，请勿带入凭据。新标签只带入所选值，不沿用原请求的授权、头或其他业务值。"));
+                hint("仅限业务单号，请勿带入凭据。新标签不沿用原请求的授权、头或其他业务值。"
+                        +"保留原单号并按预览参数查询后，可在交接预览中手动追加查询结论。"));
         if (!confirm(page,"同现场查询处理状态",panel,"填写并预览",field.valueProperty().isNull(),600)) return null;
         var chosen = query.getValue();
         var dest = field.getValue();
         var form = new ApiParameterEditor(chosen,null);
         form.seed(dest.queryIndex(),dest.pointer(),value);
         var draft = form.open(page,"核对查询参数 · "+binding.service().caption(),"仅新建草稿");
-        return draft == null ? null : new Plan(chosen,draft);
+        if (draft == null) return null;
+        String actual = dest.queryIndex() >= 0 ? draft.query().get(dest.queryIndex()) : draft.values().get(dest.pointer());
+        return new Plan(chosen,draft,value.equals(actual) ? origin : null);
     }
 }

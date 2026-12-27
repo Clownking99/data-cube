@@ -157,6 +157,8 @@ final class OpsWorkbench {
         summaries.addFirst(row);
     }
 
+    boolean retained(OpsHistoryPane.Row row) { return summaries.contains(row); }
+
     void history() {
         for (var page : pages) if (page instanceof OpsHistoryPane && !page.closed() && tabs.selectExistingContent(page)) return;
         open("联调记录",() -> new OpsHistoryPane(summaries));
@@ -168,7 +170,7 @@ final class OpsWorkbench {
     }
 
     void followUp(ApiWorkspace.Registration binding, ApiFollowUp.Plan plan) {
-        open("API · 查询状态",() -> new ApiRequestPane(this,plan.template(),binding).prepared(plan.draft()));
+        open("API · 查询状态",() -> new ApiRequestPane(this,plan.template(),binding).prepared(plan));
     }
 
     void verifyData(ApiWorkspace.Registration binding,String selected,OpsHistoryPane.Row source) {

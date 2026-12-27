@@ -4,6 +4,7 @@ import com.datacube.httpdebug.protocol.PublicSample;
 import com.datacube.httpdebug.runtime.ExchangeResult;
 import com.datacube.httpdebug.tools.DataCheck;
 import com.datacube.httpdebug.tools.LogTimeline;
+import com.datacube.httpdebug.tools.ReleaseCheck;
 import com.datacube.httpdebug.workspace.ServiceBinding;
 import com.datacube.httpdebug.workspace.TemplateFile;
 import javafx.beans.property.ReadOnlyStringWrapper;
@@ -58,6 +59,17 @@ final class OpsHistoryPane extends OpsPage {
         /** A child page can append observations to only its originating exchange, never unlock a write. */
         boolean offer(OpsPage page, DataCheck.Observation observation, BooleanSupplier current) {
             return offer(page,"只读核对  "+observation.time()+"\n"+observation.facts().summary(),current);
+        }
+
+        boolean offer(OpsPage page, ReleaseCheck.Observation query, String templateId, BooleanSupplier current) {
+            if (!templateId.matches("[a-f0-9]{12}")) throw new IllegalArgumentException("查询模板版本标识无效");
+            String outcome = switch (query.business()) {
+                case ACCEPTED -> "符合查询成功条件";
+                case REJECTED -> "未符合查询成功条件";
+                case UNKNOWN -> "查询业务结果未知";
+            };
+            return offer(page,"同现场查询  "+templateId+" · "+query.captured()+"\nHTTP "+query.status()+" · "+outcome
+                    +"\n仅说明这次查询的结果。原业务是否完成仍需独立核实。",current);
         }
 
         boolean offer(OpsPage page, LogTimeline.Counts log, BooleanSupplier current) {

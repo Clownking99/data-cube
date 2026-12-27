@@ -38,7 +38,10 @@ final class ApiRequestPane extends OpsPage {
     private TabPane resultTabs;
     private int sentStart = -1, sentEnd = -1;
     private OpsHistoryPane.Row record;
-    private ApiParameterEditor.Draft queryDraft;
+    private ApiFollowUp.Plan queryDraft;
+    private ApiFollowUp.Link queryLink;
+    private boolean linkedReply;
+    private final Button appendQuery = button("api-query-note","追加到原交接单…",() -> attempt(this::appendQuery));
     private final Label summary = label("尚未发送");
     private final Label check = title("本地核对");
     private final CheckBox reveal = new CheckBox("显示签名原文");
@@ -73,7 +76,7 @@ final class ApiRequestPane extends OpsPage {
 
     ApiRequestPane derive(ApiTemplate from) { derivedFrom = from; return this; }
 
-    ApiRequestPane prepared(ApiParameterEditor.Draft draft) { queryDraft = draft; return this; }
+    ApiRequestPane prepared(ApiFollowUp.Plan draft) { queryDraft = draft; return this; }
 
     ApiRequestPane(OpsWorkbench owner, ApiTemplate template, Registration initial, BiPredicate<String,String> confirmation) {
         this(owner,template,initial,confirmation,null);
@@ -169,7 +172,7 @@ final class ApiRequestPane extends OpsPage {
         var copy = button("api-copy-report","复制这份摘要",() -> attempt(this::copy));
         var saveRecord = button("api-save-report","导出…",() -> attempt(this::saveReport));
         resultTabs = tabs("api-results",tab("返回报文",response),tab("响应头",headers),
-                tab("发送快照",snapshot),tab("交接预览",column(fill(handoff),wrap(copy,saveRecord))));
+                tab("发送快照",snapshot),tab("交接预览",column(fill(handoff),wrap(copy,saveRecord,appendQuery))));
         var lookup = button("api-to-data","数据核对…",() -> attempt(this::verifyData));
         lookup.setTooltip(new Tooltip("可在返回报文或发送快照的正文中选中单号，带入同一现场的只读核对页"));
         var lower = column(row(fill(summary),resolve,lookup),fill(resultTabs));
@@ -199,8 +202,10 @@ final class ApiRequestPane extends OpsPage {
                     warning("原现场或许可已变化，未带入任何参数。");
                     return;
                 }
-                form.apply(prepared);
-                status("已带入查询草稿，未发送。请核对现场和参数，按需重新填写授权和业务头。");
+                form.apply(prepared.draft());
+                queryLink = prepared.link();
+                status(queryLink == null ? "原单号已更改，已新建独立草稿。未发送，也不会关联原交接单。"
+                        : "已带入查询草稿，未发送。核对参数并补齐授权，按预览发送后可在「交接预览」追加查询结论。");
             }
         });
     }
@@ -215,6 +220,7 @@ final class ApiRequestPane extends OpsPage {
         detach.setDisable(busy() || uncertain);
         show(cancel,(operation != null || login != null) && busy());
         show(resolve,uncertain && !busy());
+        show(appendQuery,linkedReply && !busy() && !blocked);
         form.loginState(loginAvailable(),tokenRule,blocked || uncertain);
         form.identityState(bound != null && bound.service().tls(),blocked || uncertain);
         form.production(bound != null && bound.service().environment() == Environment.PRODUCTION);
@@ -402,6 +408,9 @@ final class ApiRequestPane extends OpsPage {
     private void forgetResults() {
         handoff.textProperty().unbind();
         record = null;
+        queryLink = null;
+        linkedReply = false;
+        show(appendQuery,false);
         sentStart = sentEnd = -1;
         response.setText("");
         headers.setText("");
@@ -431,6 +440,8 @@ final class ApiRequestPane extends OpsPage {
         }
         revision++;
         modified = true;
+        linkedReply = false;
+        show(appendQuery,false);
         clearInspection();
         if (submitted >= 0 && submitted != revision) summary.setText(lastSummary+" · 草稿已变更");
         if (!busy() && !uncertain) status("当前草稿尚未核对");
@@ -513,7 +524,9 @@ final class ApiRequestPane extends OpsPage {
         String authorization = request.auth() == RequestRecipe.Auth.NONE ? "无"
                 : (request.auth() == RequestRecipe.Auth.BEARER ? "Authorization · Bearer" : request.authName())
                 +" · "+form.tokenSource()+" · "+(creds.expiresAt() == null ? "有效期未知" : "到期 "+creds.expiresAt());
+        boolean matchesQuery = queryLink != null && bound == initial && risk == Risk.QUERY && queryLink.matches(request);
         operation = owner.transport.start(ticket);
+        linkedReply = false;
         if (registration == null) addressLocked = true;
         submitted = rev;
         check.setText("发送前预览 · 非实发快照");
@@ -527,11 +540,11 @@ final class ApiRequestPane extends OpsPage {
             return result;
         });
         track("发送中 · 取消等待不代表远端停止",completion,operation::cancel,
-                result -> display(result,service,risk,rev,saved.get(),authorization));
+                result -> display(result,service,risk,rev,saved.get(),authorization,matchesQuery));
     }
 
     private void display(ExchangeResult result, ServiceBinding service, Risk risk, long rev,
-                         OpsHistoryPane.Row row, String authorization) {
+                         OpsHistoryPane.Row row, String authorization, boolean matchesQuery) {
         operation = null;
         modified = false;
         boolean stale = rev != revision;
@@ -571,6 +584,8 @@ final class ApiRequestPane extends OpsPage {
             }
         }
         record = stale ? null : row;
+        linkedReply = matchesQuery && queryLink != null && s != null && observed != null && result.released()
+                && queryLink.body().equals(s.digest()) && owner.retained(queryLink.origin());
         row.showIn(handoff);
         if (blocked) warning("后台释放未确认，本页停止发送");
         else if (uncertain) warning("服务端结果未知。可从发送快照正文选单号，点「数据核对」或「更多」查状态。请勿直接重发。");
@@ -641,13 +656,29 @@ final class ApiRequestPane extends OpsPage {
         if (source == null || !source.sent() || !owner.workspace().isCurrent(registration)) {
             throw new IllegalArgumentException("请从已登记现场的一次实发结果中选择业务单号");
         }
-        var next = new ApiFollowUp(owner.workspace().snapshot(),registration,selectedValue(false)).open(this);
+        var next = new ApiFollowUp(owner.workspace().snapshot(),registration,selectedValue(false)).open(this,source);
         if (next == null || closed()) return;
         if (busy() || record != source || bound != registration
                 || !ApiFollowUp.accepts(owner.workspace().snapshot(),registration,next.template())) {
             throw new IllegalArgumentException("来源、现场或查询许可已变化，未带入");
         }
         owner.followUp(registration,next);
+    }
+
+    private void appendQuery() {
+        var link = queryLink;
+        var reply = observed;
+        var source = record;
+        if (link == null || reply == null || source == null || !linkedReply) return;
+        if (link.origin().offer(this,reply,template.shortId(),() -> linkedReply && !busy() && !blocked
+                && queryLink == link && observed == reply && record == source && bound == initial && submitted == revision
+                && owner.retained(link.origin()) && owner.retained(source)
+                && ApiFollowUp.accepts(owner.workspace().snapshot(),bound,template)
+                && reply.scope().equals(ReleaseCheck.scope(bound,template)))) {
+            linkedReply = false;
+            show(appendQuery,false);
+            status("已追加查询结论。未带出单号或报文，原请求的业务判断和重发限制不变。");
+        }
     }
 
     private void release() {

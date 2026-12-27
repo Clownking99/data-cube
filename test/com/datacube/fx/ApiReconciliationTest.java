@@ -300,6 +300,50 @@ class ApiReconciliationTest {
         assertFalse(ApiFollowUp.accepts(workspace.snapshot(),revoked,QUERY));
     }
 
+    @Test void followUpCanEditOtherFieldsButCannotAttachADifferentReceiptOrRawBody() throws Exception {
+        var workspace = new ApiWorkspace(dir.resolve("sites.json"));
+        var target = ApiTemplate.capture("演练","按单号查询","1",Risk.QUERY,
+                new RequestRecipe("POST","/receipt/status","{\"id\":\"example\",\"page\":1}",List.of(),
+                        RequestRecipe.Auth.NONE,"",SignatureRule.none(),RequestRecipe.ResponseRule.NONE));
+        workspace.add(target);
+        var site = workspace.register(new ServiceBinding("演练",Environment.TEST,"测试","http://127.0.0.1:7777",
+                "","","","",""),null);
+        var origin = new OpsHistoryPane.Row("原记录","原请求");
+        fx(() -> {
+            var host = new StackPane();
+            new Scene(host,900,600);
+            for (var number : List.of("OTHER",ID)) {
+                var selector = new ApiFollowUp(workspace.snapshot(),site,ID);
+                var plan = new AtomicReference<ApiFollowUp.Plan>();
+                dialogs(() -> plan.set(selector.open(host,origin)),p -> {
+                    var available = find(p,"api-follow-query",ComboBox.class);
+                    available.getSelectionModel().select(available.getItems().indexOf(target));
+                    find(p,"api-follow-field",ComboBox.class).getSelectionModel().selectFirst();
+                },p -> {
+                    assertEquals(ID,input(p,"api-value-0").getText());
+                    input(p,"api-value-0").setText(number);
+                    input(p,"api-value-1").setText("2");
+                });
+                var link = plan.get().link();
+                if (!number.equals(ID)) {
+                    assertNull(link);
+                    continue;
+                }
+                assertSame(origin,link.origin());
+                assertFalse(link.toString().contains(ID));
+                assertFalse(plan.get().toString().contains(ID));
+                var draft = plan.get().draft();
+                assertTrue(link.matches(new RequestRecipe("POST",draft.path(),draft.body(),List.of(),
+                        RequestRecipe.Auth.NONE,"",SignatureRule.none(),RequestRecipe.ResponseRule.NONE)));
+                for (String changed : List.of(draft.body()+" ",draft.body().replace(ID,"OTHER"))) {
+                    assertFalse(link.matches(new RequestRecipe("POST",draft.path(),changed,List.of(),
+                            RequestRecipe.Auth.NONE,"",SignatureRule.none(),RequestRecipe.ResponseRule.NONE)));
+                }
+            }
+            return null;
+        });
+    }
+
     @Test void loadingPublicMaterialClearsOldKeysAndComparesExactMixedLineEndings() throws Exception {
         var rule = new SignatureRule(SignatureRule.Algorithm.HMAC_SHA256,List.of("method","body"),
                 SignatureRule.Unit.SECONDS,SignatureRule.Separator.CRLF,SignatureRule.Output.HEX,SignatureRule.KeyFormat.UTF8,
@@ -395,7 +439,13 @@ class ApiReconciliationTest {
         peer.createContext("/",exchange -> {
             try (exchange) {
                 exchange.getRequestBody().readAllBytes();
-                hits.incrementAndGet(); // Lost response after the complete receipt.
+                hits.incrementAndGet();
+                if (exchange.getRequestURI().getPath().equals("/status")) {
+                    byte[] body = "{\"state\":\"PRIVATE-STATUS\"}".getBytes(java.nio.charset.StandardCharsets.UTF_8);
+                    exchange.getResponseHeaders().set("Content-Type","application/json");
+                    exchange.sendResponseHeaders(200,body.length);
+                    exchange.getResponseBody().write(body);
+                } // The initial write still loses its response after the complete receipt.
             }
         });
         peer.start();
@@ -529,9 +579,58 @@ class ApiReconciliationTest {
                 assertTrue(input(query,"api-secret").getText().isEmpty());
                 assertTrue(input(query,"api-headers").getText().isEmpty());
                 assertEquals(1,hits.get());
+                input(query,"api-path").setText("/status?receipt=OTHER&other=");
+                dialogs(() -> fire(query,"api-send"),p -> assertTrue(p.getHeaderText().contains("确认发送")));
                 return null;
             });
-            workspace.register(binding.service(),binding);
+            await(query);
+            fx(() -> {
+                assertEquals(2,hits.get());
+                find(query,"api-results",TabPane.class).getSelectionModel().select(3);
+                assertFalse(find(query,"api-query-note",Button.class).isVisible());
+                input(query,"api-path").setText("/status?receipt="+ID+"&other=");
+                dialogs(() -> fire(query,"api-send"),p -> assertTrue(p.getHeaderText().contains("确认发送")));
+                return null;
+            });
+            await(query);
+            fx(() -> {
+                assertEquals(3,hits.get());
+                find(query,"api-results",TabPane.class).getSelectionModel().select(3);
+                assertTrue(find(query,"api-query-note",Button.class).isVisible());
+                dialogs(() -> fire(query,"api-query-note"),p -> {
+                    String text = input(p,"ops-note-preview").getText();
+                    assertTrue(text.contains("同现场查询  "+QUERY.shortId()));
+                    assertTrue(text.contains("HTTP 200 · 查询业务结果未知"));
+                    assertTrue(text.contains("服务端结果未知"));
+                    assertTrue(text.contains("窗内 1 行"));
+                    for (String excluded : List.of(ID,"OTHER","PRIVATE","127.0.0.1","receipt=","/status","db.invalid")) {
+                        assertFalse(text.contains(excluded));
+                    }
+                });
+                var button = find(query,"api-query-note",Button.class);
+                assertFalse(button.isVisible());
+                button.fire();
+                assertEquals(3,hits.get());
+                managed.getSelectionModel().select(0);
+                find(page,"api-results",TabPane.class).getSelectionModel().select(3);
+                assertEquals(1,input(page,"api-handoff").getText().split("同现场查询",-1).length-1);
+                assertTrue(find(page,"api-send",Button.class).isDisabled());
+                managed.getSelectionModel().select(managed.getTabs().stream().filter(t -> t.getContent()==query).findFirst().orElseThrow());
+                dialogs(() -> fire(query,"api-send"),p -> {});
+                return null;
+            });
+            await(query);
+            fx(() -> {
+                find(query,"api-results",TabPane.class).getSelectionModel().select(3);
+                dialogs(() -> fire(query,"api-query-note"),p -> {
+                    // Simulate a registration revocation while the approval is open.
+                    try { workspace.register(binding.service(),binding); }
+                    catch (java.io.IOException ex) { throw new AssertionError(ex); }
+                });
+                assertTrue(query.notice.getText().contains("已变化"));
+                assertEquals(4,hits.get());
+                return null;
+            });
             fx(() -> {
                 owner.refresh();
                 assertFalse(input(query,"api-path").getText().contains(ID));
