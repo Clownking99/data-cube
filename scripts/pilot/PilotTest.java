@@ -1,0 +1,44 @@
+package datacube.pilot;
+
+import java.nio.file.Files;
+import java.nio.file.Path;
+import java.util.List;
+import java.util.concurrent.TimeUnit;
+
+/** Test-only launcher. The test and JavaFX driver are never packaged. */
+public final class PilotTest {
+    public static void main(String[] args) throws Exception {
+        var pilot = new LocalPilot();
+        try (pilot) {
+            if (!pilot.server.getAddress().getAddress().isLoopbackAddress()
+                    || Files.exists(pilot.folder.resolve("pilot.p12"))) throw new AssertionError("profile isolation");
+            var child = pilot.desktop();
+            var cmd = child.command();
+            cmd.set(0,Path.of(System.getProperty("java.home"),"bin/java.exe").toString());
+            cmd.addAll(cmd.indexOf("-m"),List.of("-Dprism.order=sw","--patch-module","com.datacube="+args[0]));
+            cmd.set(cmd.size()-1,"com.datacube/com.datacube.fx.PilotContractTest");
+            var app = child.redirectOutput(ProcessBuilder.Redirect.INHERIT).start();
+            try {
+                if (!app.waitFor(120,TimeUnit.SECONDS) || app.exitValue()!=0) throw new AssertionError("pilot UI failed");
+            } finally {
+                if (app.isAlive()) app.destroyForcibly().waitFor(5,TimeUnit.SECONDS);
+            }
+            var first = Files.readAllLines(pilot.log);
+            var second = Files.readAllLines(pilot.stageLog);
+            if (first.size()!=9 || second.size()!=2 || first.stream().anyMatch(l -> !l.contains("site=演练甲"))
+                    || second.stream().anyMatch(l -> !l.contains("site=演练乙"))) throw new AssertionError("mixed sites");
+            var lines = java.util.stream.Stream.concat(first.stream(),second.stream()).sorted(
+                    java.util.Comparator.comparingInt(s -> Integer.parseInt(s.split(" n=")[1]))).toList();
+            var events = lines.stream().map(l -> l.split(" event=")[1].split(" ")[0]).toList();
+            if (!events.equals(List.of("denied","login-denied","login","stock","outbound-rejected","outbound",
+                    "recorded-no-response","status-recorded","denied","status-absent","duplicate"))) {
+                throw new AssertionError("missing request, automatic retry, or wrong event: "+events);
+            }
+            if (lines.stream().anyMatch(line -> line.contains("lab-demo") || line.contains("stage-demo")
+                    || line.contains("sample") || line.contains("trial") || line.contains("OUT-0268"))) {
+                throw new AssertionError("request material logged");
+            }
+        }
+        System.out.println("PASS 11 explicit actions, two sites, one lost receipt, no automatic sends and closed listener");
+    }
+}
