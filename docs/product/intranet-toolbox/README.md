@@ -1,8 +1,8 @@
 # DataCube · 内网运维工作台
 
-**方案与交付范围**　这份提案基于 `cc7a5d7e`，现已在 JavaFX 桌面实现接口联调、现场与模板管理、脱敏交接、本地工具、只读数据核对和升级验收。下文保留原始试点目标与后续候选项，实际行为以[现场使用指南](usage.md)及[验证说明](verification.md)为准。
+**方案与交付范围**　这份提案基于 `cc7a5d7e`。下文保留原始试点目标与后续候选项。请先看[方案对照与试点待办](progress-20261227.md)，区分 `v3.2.16` 已交付功能、本轮开发改动和待现场验证的条件。实际操作见[现场使用指南](usage.md)，参加试点可复制[试用记录表](pilot.md)。
 
-[上手指南](usage.md)　·　[离线演练包](examples/README.md)　·　[桌面验证](verification.md)　·　[打开离线交互原型](index.html)　·　[HTTP 联调详细规格](http-json.md)　·　[公开合成对照样例](example-vector.json)　·　[供应商接入确认单](partner-checklist.md)
+[上手指南](usage.md)　·　[离线演练包](examples/README.md)　·　[双环境本机演练](../../../scripts/pilot/README.md)　·　[本轮验收](verification-20261227.md)　·　[基线验证](verification.md)　·　[打开离线交互原型](index.html)　·　[HTTP 联调详细规格](http-json.md)　·　[公开合成对照样例](example-vector.json)　·　[供应商接入确认单](partner-checklist.md)
 
 **早期原型试用**　将 `index.html` 保存到本地后用现代桌面浏览器打开，无需安装或登录。只使用演示数据。原型展示具体任务页，完整的主窗口导航和后续工具见下文。
 

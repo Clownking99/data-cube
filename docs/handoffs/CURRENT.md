@@ -1,12 +1,24 @@
 # DataCube 当前状态
 
-更新日期为 2026-12-26（Asia/Shanghai）。此页是后续会话的首个入口，历史交接中的“当前/最新”均按各自日期理解。
+更新日期为 2026-12-27（Asia/Shanghai）。此页是后续会话的首个入口，历史交接中的“当前/最新”均按各自日期理解。
+
+## 2026-12-27 内网运维工作台试点准备
+
+本轮从已发布的 `v3.2.16` 开始，开发分支为 `codex/intranet-ops-workbench-20261226`。应用和随包指南对应 `2cb64ece15ff`。优先覆盖三个现场问题。独立公开向量帮助核对签名输入，取 Token 需单次核准，回执断流后可从实发正文选单号，在同一现场新建独立状态查询。查单、日志、数据和样例核对仅在人工预览后补充原交接单，不能自动解锁或重发。
+
+请先读[方案对照与试点待办](../product/intranet-toolbox/progress-20261227.md)、[现场指南](../product/intranet-toolbox/usage.md)、[本机演练](../../scripts/pilot/README.md)和[本轮验证](../product/intranet-toolbox/verification-20261227.md)。独立预览包从 `pilot/Start-Local-Pilot.cmd` 启动临时双环境练习。日常入口仍为 `DataCube.exe`。测试驱动未打入预览包，日常入口不会启动演练服务。
+
+演练组件对应 `4cfd1f74dea0`。定向 438 项通过，全量 6,602 项通过、3 项实库测试跳过，buildSrc 另有 8 项通过。完整预览包的普通启动、独立演练、双环境查单、旧版目录回退和关闭均按本机合成路径复验。
+
+本轮仅本地开发和验证。Windows 预览构建参数 `3.2.17` 仅用于本机打包，没有创建对应发布标签。下一步先取得获准的合作方公开协议材料，再在两个隔离环境复核，安排第二台离线电脑和三人交叉计时。不得将合成测试作为真实现场验收。
 
 ## 2026-12-26 内网运维工作台
 
 本地分支 `codex/intranet-ops-workbench-20261226` 从 `cc7a5d7e` 开发到应用提交 `5c85fcc50683`。从启动页选择“离线签名核对”或“新建请求”。HTTP + JSON、手工 Token、业务头、时间戳和 HMAC-SHA256 可独立于数据连接使用。工作台已加入分现场模板、脱敏交接、日志和配置比对、只读数据核对与升级验收。启动检查 GitHub 更新默认关闭。参见[现场指南](../product/intranet-toolbox/usage.md)、[演练包](../product/intranet-toolbox/examples/README.md)与[验证记录](../product/intranet-toolbox/verification.md)。
 
-Windows 隔离定向 396 项通过。clean 全量 6,560 项通过、3 项实库测试按条件跳过，buildSrc 强制重跑 8 项通过。打包与全量输入摘要一致。成品在本机 HTTPS 合成服务上独立验证三轮，每轮覆盖四次显式发送、授权失败、回执断流与防重发。解压副本实际启动 DataCube.exe，正常关闭一次后退出。仅限本地试用，未运行外部 CI 或发布。
+Windows 隔离定向 396 项通过。clean 全量 6,560 项通过、3 项实库测试按条件跳过，buildSrc 强制重跑 8 项通过。打包与全量输入摘要一致。成品在本机 HTTPS 合成服务上独立验证三轮，每轮覆盖四次显式发送、授权失败、回执断流与防重发。解压副本实际启动 DataCube.exe，正常关闭一次后退出。
+
+后续发布完成。`main` 和 [v3.2.16](https://github.com/Clownking99/data-cube/releases/tag/v3.2.16) 的提交为 `bc57d4558f1a9bdb1f8c4871aec14068dac9c7aa`，当次 [Verify](https://github.com/Clownking99/data-cube/actions/runs/51891462092) 和 [Build and Release](https://github.com/Clownking99/data-cube/actions/runs/51892796937) 均通过。发布证据只适用该提交。
 
 现场试点还需用[合作方确认单](../product/intranet-toolbox/partner-checklist.md)取得获准的公开对照材料，另行实测授权联调环境、数据库和缓存。保持使用独立测试账号和脱敏交接。
 

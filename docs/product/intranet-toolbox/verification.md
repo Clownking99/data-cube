@@ -1,5 +1,7 @@
 # 内网运维工作台 · 本机验证记录
 
+本页保留 2026-12-26 的本机验证口径。后续发布情况和新增能力分别见[交接记录](../../handoffs/CURRENT.md)与[2026-12-27 本轮验证](verification-20261227.md)。
+
 [使用指南](usage.md) · [演练材料](examples/README.md) · [接入确认单](partner-checklist.md) · [设计范围](README.md)
 
 2026-12-26 在 Windows x64、JDK 25.0.1、Gradle 9.2.0 上验证，开发基线为 `cc7a5d7e`。产品和交付材料对应 `5c85fcc5068377537d13ff8e6363c1c1040b74fa`。[本机验证摘要](verification.json) 记录实际套件计数、跳过项、输入清单摘要和应用镜像标识。此处仅记录本机结果，外部 CI、合作方协议与现场测试需各自验收。
