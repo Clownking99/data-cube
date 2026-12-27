@@ -1,0 +1,153 @@
+{
+  "format": "datacube-api-bundle/1",
+  "items": [
+    {
+      "template": {
+        "format": "datacube-api/1",
+        "group": "现场演练",
+        "name": "出库单查询",
+        "version": "1.0",
+        "risk": "QUERY",
+        "method": "POST",
+        "path": "/gateway/v1/outbound/query",
+        "query": [],
+        "headers": [
+          "X-Tenant-Id"
+        ],
+        "bodyTypes": "{\"orderNo\":\"TEXT\",\"warehouse\":\"TEXT\",\"includeLines\":\"BOOLEAN\"}",
+        "auth": "BEARER",
+        "authHeader": "",
+        "successPointer": "/code",
+        "successJson": "\"OK\"",
+        "signing": {
+          "algorithm": "HMAC_SHA256",
+          "unit": "SECONDS",
+          "separator": "LF",
+          "output": "HEX",
+          "keyFormat": "UTF8",
+          "timeHeader": "X-Timestamp",
+          "nonceHeader": "X-Nonce",
+          "signatureHeader": "X-Signature",
+          "parts": [
+            "method",
+            "path",
+            "header:X-Tenant-Id",
+            "timestamp",
+            "nonce",
+            "body-sha256"
+          ]
+        },
+        "publicExample": {
+          "bodySha256": "9381308df829ac4565bd4042e7cb89b32f8745046f7ce609226c0b036d035fd5",
+          "input": "POST\n/gateway/v1/outbound/query\nexample\n1797560625\ndemo-8f20\n9381308df829ac4565bd4042e7cb89b32f8745046f7ce609226c0b036d035fd5",
+          "result": "35a870b52d0205ef82567ad68203cf37f3200f8a38f9c63a303a359a6e659493"
+        }
+      },
+      "vector": {
+        "format": "datacube-public-vector/1",
+        "template": "08d15822185ba1e3c281be710b15ded8aca02a314eb0493311dfc956f854cd19",
+        "method": "POST",
+        "prefix": "",
+        "target": "/gateway/v1/outbound/query",
+        "timeMillis": "1797560625123",
+        "nonce": "demo-8f20",
+        "headers": [
+          {
+            "name": "X-Tenant-Id",
+            "value": "east-01"
+          }
+        ],
+        "bodyUtf8": "{\n  \"orderNo\": \"OUT-0268\",\n  \"warehouse\": \"中心库\",\n  \"includeLines\": false\n}",
+        "expectedInput": "POST\n/gateway/v1/outbound/query\neast-01\n1797560625\ndemo-8f20\n864c6551f104b17965be9810d80546b7bdf4a095527247f5c25d21261027bdac",
+        "expectedOutput": "9b455c05c5696148caa7c7b67a788d9ee823ab079477b76868ed69030572017d"
+      }
+    },
+    {
+      "template": {
+        "format": "datacube-api/1",
+        "group": "现场演练",
+        "name": "库存查询",
+        "version": "1.0",
+        "risk": "QUERY",
+        "method": "GET",
+        "path": "/api/v1/stock",
+        "query": [
+          "item",
+          "warehouse"
+        ],
+        "headers": [
+          "X-Tenant-Id"
+        ],
+        "bodyTypes": "",
+        "auth": "CUSTOM",
+        "authHeader": "X-Access-Token",
+        "successPointer": "/success",
+        "successJson": "true",
+        "signing": {
+          "algorithm": "NONE",
+          "unit": "MILLIS",
+          "separator": "LF",
+          "output": "HEX",
+          "keyFormat": "UTF8",
+          "timeHeader": "X-Time",
+          "nonceHeader": "",
+          "signatureHeader": "",
+          "parts": []
+        },
+        "publicExample": {
+          "bodySha256": "e3b0c44298fc1c149afbf4c8996fb92427ae41e4649b934ca495991b7852b855",
+          "input": "",
+          "result": ""
+        }
+      },
+      "vector": null
+    },
+    {
+      "template": {
+        "format": "datacube-api/1",
+        "group": "现场演练",
+        "name": "入库回执",
+        "version": "1.0",
+        "risk": "WRITE",
+        "method": "POST",
+        "path": "/api/v1/receipts",
+        "query": [],
+        "headers": [
+          "X-Request-Id",
+          "X-Client-Id"
+        ],
+        "bodyTypes": "{\"receiptNo\":\"TEXT\",\"count\":\"INTEGER\",\"confirmed\":\"BOOLEAN\"}",
+        "auth": "BEARER",
+        "authHeader": "",
+        "successPointer": "/code",
+        "successJson": "0",
+        "signing": {
+          "algorithm": "HMAC_SHA256",
+          "unit": "MILLIS",
+          "separator": "PIPE",
+          "output": "BASE64",
+          "keyFormat": "UTF8",
+          "timeHeader": "X-Timestamp",
+          "nonceHeader": "X-Nonce",
+          "signatureHeader": "X-Signature",
+          "parts": [
+            "method",
+            "target",
+            "header:X-Client-Id",
+            "header:X-Request-Id",
+            "timestamp",
+            "nonce",
+            "body-sha256"
+          ]
+        },
+        "publicExample": {
+          "bodySha256": "3f80b1b023570e092508a633c8a59675e7cedf33439b39f3d874f49d094ada82",
+          "input": "POST|/api/v1/receipts|example|example|1797560625123|demo-8f20|3f80b1b023570e092508a633c8a59675e7cedf33439b39f3d874f49d094ada82",
+          "result": "68OKvBJf1uBf4Xp8cB5DkyjHw8EnM830sBuiDs8b4ao="
+        }
+      },
+      "vector": null
+    }
+  ],
+  "itemsSha256": "597935963edbdd4f957caabb8763c743c75f687d277b9ea9d9c39dd6c927cfcb"
+}

@@ -150,6 +150,97 @@ class ApiLibraryFlowTest {
         }
     }
 
+    @Test void reviewPackCheckReferenceAndSaveOnlyAfterConfirmation() throws Exception {
+        var examples = Path.of("docs/product/intranet-toolbox/examples");
+        var packageFile = examples.resolve("practice-bundle.json");
+        var target = dir.resolve("sites.json");
+        try (var ui = fx(() -> new Window(target))) {
+            var library = ui.library();
+            fx(() -> { library.openFile(packageFile); return null; });
+            await(library);
+            var review = fx(() -> {
+                assertEquals(1,ui.owner.workspace().snapshot().templates().size());
+                var page = ui.active(ApiBundlePane.class);
+                assertTrue(find(page,"bundle-count",Label.class).getText().contains("新增 3"));
+                assertEquals(64,input(page,"bundle-file-hash").getLength());
+                assertTrue(input(page,"api-bundle-public").getText().contains("expectedInput"));
+                fire(page,"bundle-inspect");
+                var offline = ui.active(ApiOfflinePane.class);
+                assertTrue(find(offline,"check-source",Label.class).getText().contains("联调包公开对照"));
+                assertTrue(find(offline,"check-result",Label.class).getText().contains("输出未核实"));
+                find(offline,"check-tabs",TabPane.class).getSelectionModel().select(1);
+                assertTrue(input(offline,"check-key").getText().isEmpty());
+                input(offline,"check-key").setText("DataCube-public-fixture-only-2026");
+                fire(offline,"check-run");
+                assertTrue(find(offline,"check-result",Label.class).getText().contains("与该对照样例一致"));
+                assertTrue(ui.tabs.selectExistingContent(page));
+                return page;
+            });
+            assertFalse(Files.exists(target));
+            fx(() -> {
+                dialogs(() -> fire(review,"bundle-install"),dialog -> {
+                    assertEquals(3,input(dialog,"bundle-install-summary").getText().lines().count());
+                    assertEquals(1,ui.owner.workspace().snapshot().templates().size());
+                });
+                return null;
+            });
+            await(review);
+            assertEquals(4,new ApiWorkspace(target).snapshot().templates().size());
+            assertFalse(Files.readString(target).contains("east-01"));
+            var export = fx(() -> {
+                assertTrue(find(review,"bundle-install",Button.class).isDisabled());
+                assertTrue(find(review,"bundle-count",Label.class).getText().contains("已有 3"));
+                ui.owner.library(false);
+                input(library,"api-filter").setText("现场演练 出库");
+                assertEquals(1,list(library).getItems().size());
+                fire(library,"api-bundle");
+                var page = ui.active(ApiBundlePane.class);
+                page.attachFile(examples.resolve("04-outbound-vector.json"));
+                return page;
+            });
+            await(export);
+            fx(() -> {
+                assertTrue(find(export,"bundle-count",Label.class).getText().contains("1 份对照"));
+                fire(export,"bundle-detach");
+                assertTrue(find(export,"bundle-count",Label.class).getText().contains("0 份对照"));
+                var entries = find(export,"bundle-templates",ListView.class);
+                entries.getSelectionModel().selectLast();
+                fire(export,"bundle-include");
+                assertTrue(find(export,"bundle-count",Label.class).getText().contains("已选 2"));
+                export.attachFile(examples.resolve("04-outbound-vector.json"));
+                return null;
+            });
+            await(export);
+            fx(() -> {
+                assertTrue(export.notice.getText().contains("不匹配"),export.notice.getText());
+                assertTrue(find(export,"bundle-count",Label.class).getText().contains("0 份对照"));
+                return null;
+            });
+        }
+        assertFalse(Files.exists(dir.resolve("sites.json.navigation.json")));
+    }
+
+    @Test void conflictShowsSameNumberProtocolDifferencesAndDisablesAllWrites() throws Exception {
+        var file = dir.resolve("ops.json");
+        var old = query("演练","1","/a");
+        var book = new ApiWorkspace(file);
+        book.add(old);
+        var bundle = new TemplateBundle(List.of(new TemplateBundle.Item(query("演练","1","/b"),null),
+                new TemplateBundle.Item(query("演练","2","/later"),null)));
+        try (var ui = fx(() -> new Window(file))) {
+            ui.owner.load();
+            fx(() -> {
+                ui.owner.reviewBundle(bundle,bundle.sha256());
+                var page = ui.active(ApiBundlePane.class);
+                assertTrue(find(page,"bundle-install",Button.class).isDisabled());
+                assertTrue(find(page,"bundle-count",Label.class).getText().contains("冲突 1"));
+                assertTrue(input(page,"api-review-differences").getText().contains("方法或路径"));
+                return null;
+            });
+        }
+        assertEquals(book.snapshot(),new ApiWorkspace(file).snapshot());
+    }
+
     private static final class Window implements AutoCloseable {
         final ContentTabPane tabs = new ContentTabPane();
         final TabPane managed = (TabPane)tabs.getNode();

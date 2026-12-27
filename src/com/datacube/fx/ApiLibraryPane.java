@@ -95,8 +95,9 @@ final class ApiLibraryPane extends OpsPage {
                         button("api-compare-versions","对比版本…",() -> withTemplate(this::compareVersions)),
                         button("api-vector-blank","导出对照格式…",() -> withTemplate(this::exportVector)),
                         button("api-derive","派生新版",() -> withTemplate(owner::derive)),
-                        button("api-import","导入…",() -> attempt(this::importTemplate)),
-                        button("api-export","导出…",() -> withTemplate(this::exportTemplate))),
+                        button("api-import","导入模板或包…",() -> attempt(this::importTemplate)),
+                        button("api-export","导出模板…",() -> withTemplate(this::exportTemplate)),
+                        button("api-bundle","制作联调包…",() -> withTemplate(owner::pack))),
                 fill(split(Orientation.HORIZONTAL,.41,directory,column(title("可分享内容"),fill(preview)))),
                 hint("模板只包含类型、规则和公开合成样例。每个版本独立保留，双击左栏可重新打开旧版。"));
         services.setId("api-saved-sites");
@@ -245,10 +246,24 @@ final class ApiLibraryPane extends OpsPage {
     }
 
     private void importTemplate() {
-        Path file = choose(this,"选择 DataCube API 模板",null);
-        if (file == null) return;
-        background("正在核对文件结构和公开样例…",
-                () -> TemplateFile.read(TemplateFile.loadLocal(file,TemplateFile.LIMIT)), t -> storeTemplate(this,owner,t,null));
+        Path file = choose(this,"选择 DataCube API 模板或联调包",null);
+        if (file != null) openFile(file);
+    }
+
+    void openFile(Path file) {
+        record Loaded(ApiTemplate template,TemplateBundle bundle,String digest) {}
+        background("正在核对文件结构和公开样例…",() -> {
+            String text = TemplateFile.loadLocal(file,TemplateBundle.LIMIT);
+            if (!TemplateBundle.isBundle(text)) return new Loaded(TemplateFile.read(text),null,"");
+            String hash = com.datacube.httpdebug.protocol.SignatureRule.sha256(text.getBytes(java.nio.charset.StandardCharsets.UTF_8));
+            return new Loaded(null,TemplateBundle.read(text),hash);
+        }, loaded -> {
+            if (loaded.bundle() == null) storeTemplate(this,owner,loaded.template(),null);
+            else {
+                status("已在独立标签打开联调包，请核对后再保存。");
+                owner.reviewBundle(loaded.bundle(),loaded.digest());
+            }
+        });
     }
 
     private void compareVersions(ApiTemplate template) {

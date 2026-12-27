@@ -82,6 +82,23 @@ public final class ApiWorkspace {
         add(template);
     }
 
+    /** Check the entire selection against the reviewed snapshot before a single atomic catalog update. */
+    public synchronized int install(TemplateBundle bundle, Snapshot reviewed) throws IOException {
+        if (current != reviewed) throw new IllegalArgumentException("预览后本机目录已变化，请重新核对联调包");
+        var next = new ArrayList<>(reviewed.templates);
+        for (var item : bundle.items()) {
+            switch (item.status(reviewed)) {
+                case CONFLICT -> throw new IllegalArgumentException("存在同版本冲突，未导入联调包");
+                case NEW -> next.add(item.template());
+                case SAME -> { }
+            }
+        }
+        int added = next.size()-reviewed.templates.size();
+        if (added != 0) write(snapshot -> new Snapshot(snapshot.services,next));
+        else if (!diskHash.equals(hash(diskText()))) throw new IOException("工作区已变更，请重载");
+        return added;
+    }
+
     /** Any re-binding revokes old approvals even if the previous address is later restored. */
     public synchronized Registration register(ServiceBinding service, Registration replacing) throws IOException {
         Registration created = new Registration(service, UUID.randomUUID(), Set.of());

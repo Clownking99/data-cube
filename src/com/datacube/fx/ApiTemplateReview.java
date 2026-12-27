@@ -20,7 +20,7 @@ final class ApiTemplateReview {
         previous.setMaxWidth(Double.MAX_VALUE);
         previous.setPromptText("没有其他版本");
         previous.getItems().setAll(state.templates().reversed().stream()
-                .filter(t -> !t.key().equals(target.key()) && TemplateReview.sameInterface(t,target)).toList());
+                .filter(t -> !t.equals(target) && TemplateReview.sameInterface(t,target)).toList());
         var diff = view("api-review-differences","",13);
         var document = view("api-share-preview","",13);
         document.setText(TemplateFile.write(target));
@@ -30,13 +30,20 @@ final class ApiTemplateReview {
         };
         if (previous.getItems().isEmpty()) previous.setDisable(true);
         else if (derivedFrom != null && previous.getItems().contains(derivedFrom)) previous.setValue(derivedFrom);
-        else previous.getSelectionModel().selectFirst();
+        else previous.setValue(previous.getItems().stream().filter(t -> t.key().equals(target.key())).findFirst()
+                .orElse(previous.getItems().getFirst()));
         previous.valueProperty().addListener((o,before,after) -> update.run());
         update.run();
         panel = tabs("api-review-pages",tab("版本差异",column(field("对照版本",previous),fill(diff))),
                 tab("可分享内容",column(fill(document))));
         if (previous.getItems().isEmpty()) panel.getSelectionModel().select(1);
         panel.setPrefHeight(350);
+    }
+
+    void attachPublicSample(String json) {
+        var content = view("api-bundle-public","",13);
+        content.setText(json);
+        panel.getTabs().add(tab("公开对照",column(fill(content))));
     }
 
     Node node() { return panel; }

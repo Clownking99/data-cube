@@ -4,6 +4,7 @@ import com.datacube.httpdebug.protocol.*;
 import com.datacube.httpdebug.workspace.ApiTemplate;
 import com.datacube.httpdebug.workspace.PublicVector;
 import com.datacube.httpdebug.workspace.TemplateFile;
+import com.datacube.httpdebug.workspace.TemplateBundle;
 import javafx.geometry.Orientation;
 import javafx.scene.control.*;
 import java.nio.file.Path;
@@ -29,6 +30,7 @@ final class ApiOfflinePane extends OpsPage {
     private final Label explanation = label("");
     private final Label source = hint("");
     private PublicVector baseline;
+    private PublicVector bundled;
     private String exactInput;
     private String origin = "手工对照";
     private final Button changeUnit = button("check-use-seconds","改用秒",this::applySuggestion);
@@ -51,12 +53,18 @@ final class ApiOfflinePane extends OpsPage {
         this.original = original;
     }
 
+    static ApiOfflinePane fromBundle(TemplateBundle.Item item) {
+        var pane = new ApiOfflinePane(item.template());
+        pane.bundled = java.util.Objects.requireNonNull(item.vector());
+        return pane;
+    }
+
     @Override void init() {
         result.setId("check-result");
         explanation.setId("check-explanation");
         source.setId("check-source");
         var loadFile = button("check-open-vector","载入公开对照…",() -> attempt(() -> {
-            Path file = choose(this,"选择本模板版本的公开对照文件",null);
+            Path file = choose(this,"选择本模板版本的公开对照或联调包",null);
             if (file != null) openVector(file);
         }));
         show(loadFile,template != null && template.signing().algorithm() != SignatureRule.Algorithm.NONE);
@@ -86,7 +94,11 @@ final class ApiOfflinePane extends OpsPage {
         }
         method.valueProperty().addListener((o,a,b) -> dirty());
         eol.valueProperty().addListener((o,a,b) -> { exactInput = null; dirty(); });
-        if (template == null) sample(true);
+        if (bundled != null) {
+            var vector = bundled;
+            bundled = null;
+            attempt(() -> inspectVector(vector,"联调包公开对照"));
+        } else if (template == null) sample(true);
         else {
             var request = template.synthetic();
             var expected = TemplateFile.syntheticCheck(template);
@@ -144,12 +156,15 @@ final class ApiOfflinePane extends OpsPage {
         if (closed() || busy() || template == null) return;
         clear();
         background("正在核对模板版本、字段和材料…",
-                () -> PublicVector.read(template,TemplateFile.loadLocal(file,PublicVector.LIMIT)),vector -> {
-                    origin = "本机对照文件 · "+template.label()+" · 来源需人工确认";
-                    load(vector,"");
-                    fromFile = true;
-                    check();
-                });
+                () -> TemplateBundle.readVector(template,TemplateFile.loadLocal(file,TemplateBundle.LIMIT)),
+                vector -> inspectVector(vector,"本机对照文件"));
+    }
+
+    private void inspectVector(PublicVector vector,String label) {
+        origin = label+" · "+template.label()+" · 来源需人工确认";
+        load(vector,"");
+        fromFile = true;
+        check();
     }
 
     private void load(PublicVector vector, String secret) {

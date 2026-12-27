@@ -110,7 +110,7 @@ public final class TemplateFile {
     }
 
     public static String loadLocal(Path path, int limit) throws IOException {
-        if (!Files.isRegularFile(path, LinkOption.NOFOLLOW_LINKS) || path.toString().startsWith("\\\\")) {
+        if (path.toString().startsWith("\\\\") || !Files.isRegularFile(path, LinkOption.NOFOLLOW_LINKS)) {
             throw new IOException("本机普通文件不可用");
         }
         try (var stream = Files.newInputStream(path, LinkOption.NOFOLLOW_LINKS)) {
@@ -121,7 +121,11 @@ public final class TemplateFile {
     }
 
     public static void saveNew(Path path, String content) throws IOException {
+        saveNew(path,content,LIMIT);
+    }
+
+    static void saveNew(Path path,String content,int limit) throws IOException {
         if (path.toString().startsWith("\\\\")) throw new IOException("请选择本机文件");
-        Files.write(path, JsonMessage.utf8(content, LIMIT), StandardOpenOption.CREATE_NEW, StandardOpenOption.WRITE);
+        Files.write(path, JsonMessage.utf8(content, limit), StandardOpenOption.CREATE_NEW, StandardOpenOption.WRITE);
     }
 }

@@ -5,6 +5,7 @@ import com.datacube.httpdebug.tools.ReleaseCheck;
 import com.datacube.httpdebug.workspace.ApiTemplate;
 import com.datacube.httpdebug.workspace.ApiWorkspace;
 import com.datacube.httpdebug.workspace.TemplateNavigation;
+import com.datacube.httpdebug.workspace.TemplateBundle;
 import com.datacube.service.ConnectionManager;
 import com.datacube.spi.model.ConnConfig;
 import javafx.application.Platform;
@@ -211,6 +212,19 @@ final class OpsWorkbench {
     void offline(ApiTemplate template,OpsHistoryPane.Row source) {
         showTools.run();
         open("签名核对",() -> new ApiOfflinePane(template,source));
+    }
+
+    void inspectVector(TemplateBundle.Item item) {
+        showTools.run();
+        open("签名核对",() -> ApiOfflinePane.fromBundle(item));
+    }
+
+    void pack(ApiTemplate template) {
+        open("制作联调包",() -> ApiBundlePane.pack(this,template));
+    }
+
+    void reviewBundle(TemplateBundle bundle,String digest) {
+        open("核对联调包",() -> ApiBundlePane.review(this,bundle,digest));
     }
 
     void tools(int index, String first) {
