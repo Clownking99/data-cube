@@ -13,9 +13,13 @@ import java.util.regex.Pattern;
 public final class LogTimeline {
     private static final int DISPLAY_LINES = 200;
     private static final Pattern TIME = Pattern.compile("\\b\\d{4}[-/]\\d\\d[-/]\\d\\d[ T]\\d\\d:\\d\\d:\\d\\d"
-            + "(?:[.,]\\d{1,9})?(?:Z|[+-]\\d\\d:?\\d\\d)?(?![\\w:+-]|[.,]\\d)");
-    private static final Pattern LEVEL = Pattern.compile("\\b(INFO|WARN|WARNING|ERROR|DEBUG|TRACE|FATAL)\\b");
-    private static final Pattern STATUS = Pattern.compile("(?i)\\b(?:http(?:/\\d[.]\\d)?|status(?:code)?)\\s{0,8}[:= ]\\s{0,8}([1-5]\\d{2})\\b");
+            + "(?:[.,]\\d{1,9})?(?: ?(?:Z|[+-]\\d\\d:?\\d\\d))?(?![\\w:+-]|[.,]\\d| [+-]\\d)");
+    private static final Pattern LEVEL = Pattern.compile("\\b(INFO|WARN|WARNING|ERROR|DEBUG|TRACE|FATAL)\\b(?![\"']?[:=])");
+    private static final Pattern NAMED_LEVEL = Pattern.compile("(?i)\\b(?:level|severity)[\"']?\\s{0,8}[:=]\\s{0,8}[\"']?"
+            + "(INFO|WARN|WARNING|ERROR|DEBUG|TRACE|FATAL)\\b");
+    private static final Pattern STATUS = Pattern.compile("(?i)\\b(?:http(?:/\\d(?:[.]\\d)?)?|(?:http[._-]?)?status(?:[_-]?code)?)"
+            + "[\"']?\\s{0,8}[:= ]\\s{0,8}[\"']?([1-5]\\d{2})\\b");
+    private static final String TRACE_LABEL = "(?i:(?:x-)?(?:trace(?:[-_]?id)?|(?:span|request|correlation)[-_]?id):)";
 
     private LogTimeline() {}
 
@@ -39,7 +43,7 @@ public final class LogTimeline {
 
         private Instant resolve(String raw) {
             if (raw == null) return null;
-            String normalized = raw.replace('/','-').replace(' ','T').replace(',','.')
+            String normalized = (raw.substring(0,10).replace('/','-')+"T"+raw.substring(11).replace(" ","")).replace(',','.')
                     .replaceFirst("([+-]\\d\\d)(\\d\\d)$","$1:$2");
             try {
                 var parsed = DateTimeFormatter.ISO_DATE_TIME.parseBest(normalized,
@@ -75,7 +79,8 @@ public final class LogTimeline {
             throw new IllegalArgumentException("跟踪标识需为 3 至 128 个字母、数字或常用分隔符");
         }
         String text = TemplateFile.loadLocal(file,8 << 20);
-        Pattern needle = Pattern.compile("(?<![a-zA-Z0-9_.:-])" + Pattern.quote(id) + "(?![a-zA-Z0-9_.:-])");
+        // A colon inside an ID remains significant. Only a known label may touch the beginning of the value.
+        Pattern needle = Pattern.compile("(?<![a-zA-Z0-9_.:-])(?:"+TRACE_LABEL+")?" + Pattern.quote(id) + "(?![a-zA-Z0-9_.:-])");
         int number = 0, inside = 0, outside = 0, unknown = 0;
         var hits = new StringBuilder();
         var uncertain = new StringBuilder();
@@ -99,11 +104,14 @@ public final class LogTimeline {
                     }
                     if (++inside > DISPLAY_LINES) continue;
                 }
+                var named = NAMED_LEVEL.matcher(line);
                 var level = LEVEL.matcher(line);
+                String severity = named.find() ? named.group(1).toUpperCase(java.util.Locale.ROOT)
+                        : level.find() ? level.group(1) : "级别未知";
                 var status = STATUS.matcher(line);
                 (undated ? uncertain : hits).append("L").append(number).append("  ")
                         .append(raw == null ? "时间未知" : raw)
-                        .append("  ").append(level.find() ? level.group() : "级别未知")
+                        .append("  ").append(severity)
                         .append(status.find() ? "  HTTP " + status.group(1) : "").append('\n');
             }
         }

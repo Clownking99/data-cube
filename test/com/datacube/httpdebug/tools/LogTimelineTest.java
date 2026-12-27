@@ -44,6 +44,26 @@ class LogTimelineTest {
         assertFalse(report.toString().contains("L1 "));
     }
 
+    @Test void supportedLabelsAndExplicitSpacedOffsetsPreserveWholeIdAndHideJsonContents() throws Exception {
+        var window = LogTimeline.Window.around(SENT,1000,"1","UTC");
+        var file = Files.writeString(directory.resolve("local.log"),"""
+                2026-12-18 10:23:45 +08:00 traceId:trial-A1 WARN HTTP/2 401
+                {"time":"2026-12-18T10:23:45 +0800","trace_id":"trial-A1","level":"info","status":202,"private":"ERROR"}
+                2026-12-18T02:23:45Z X-Request-Id:trial-A1 severity=debug httpStatusCode="200"
+                2026-12-18T02:23:45Z prefix:trial-A1
+                2026-12-18T02:23:45Z trace:trial-A1:child
+                2026-12-18T02:23:45Z trace:trial-A100
+                2026-12-18T02:23:45 +08:7 trace:trial-A1
+                """);
+        var report = LogTimeline.find(file,"trial-A1",window);
+        assertEquals(new LogTimeline.Counts(window,3,0,1),report.counts(),report.details());
+        assertTrue(report.details().contains("WARN  HTTP 401"));
+        assertTrue(report.details().contains("INFO  HTTP 202"));
+        assertTrue(report.details().contains("DEBUG  HTTP 200"));
+        assertFalse(report.details().contains("trial-A1"));
+        assertFalse(report.details().contains("ERROR"));
+    }
+
     @Test void nonexistentAndAmbiguousLocalTimesAreNotAssignedToARequest() throws Exception {
         var window = LogTimeline.Window.around(Instant.parse("2026-11-01T05:30:00Z"),20,"0","America/New_York");
         var file = Files.writeString(directory.resolve("log"),"""
