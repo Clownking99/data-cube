@@ -330,6 +330,69 @@ class ApiLibraryFlowTest {
         assertFalse(Files.exists(dir.resolve("catalog.json.navigation.json")));
     }
 
+    @Test void receivingTextLocatesALocalVersionButCannotCreateARequestOrAppendToLocalHistory() throws Exception {
+        Path file = dir.resolve("catalog.json");
+        var examples = Path.of("docs/product/intranet-toolbox/examples");
+        var packet = examples.resolve("practice-handoff.txt");
+        var book = new ApiWorkspace(file);
+        book.install(TemplateBundle.read(Files.readString(examples.resolve("practice-bundle.json"))),book.snapshot());
+        byte[] before = Files.readAllBytes(file);
+        var invalid = dir.resolve("invalid.txt");
+        Files.writeString(invalid,Files.readString(packet)+"\nprivate-marker");
+        try (var ui = fx(() -> new Window(file))) {
+            var inbox = fx(() -> {
+                ui.owner.history();
+                fire(ui.active(OpsHistoryPane.class),"ops-receive-handoff");
+                var page = ui.active(OpsHandoffPane.class);
+                page.openFile(packet);
+                return page;
+            });
+            await(inbox);
+            var logs = fx(() -> {
+                assertTrue(find(inbox,"handoff-match",Label.class).getText().contains("入库回执"));
+                assertTrue(find(inbox,"handoff-next",Label.class).getText().contains("禁止直接重发"));
+                assertTrue(input(inbox,"handoff-observations").getText().contains("窗内 2 行"));
+                dialogs(() -> fire(inbox,"handoff-template"),d -> {
+                    assertEquals(64,input(d,"handoff-fingerprint").getLength());
+                    assertTrue(input(d,"handoff-document").getText().contains("datacube-api/1"));
+                });
+                fire(inbox,"handoff-offline");
+                assertTrue(find(ui.active(ApiOfflinePane.class),"check-source",Label.class).getText().contains("模板自检"));
+                ui.tabs.selectExistingContent(inbox);
+                fire(inbox,"handoff-logs");
+                var page = ui.active(OpsUtilitiesPane.class);
+                assertTrue(input(page,"ops-trace").getText().isEmpty());
+                assertTrue(find(page,"ops-log-window",Label.class).getText().contains("02:24:03.260Z"));
+                input(page,"ops-trace").setText("trial-W2");
+                input(page,"ops-log-zone").setText("Asia/Shanghai");
+                page.search(examples.resolve("sample-log.txt"));
+                return page;
+            });
+            await(logs);
+            fx(() -> {
+                assertTrue(input(logs,"ops-evidence").getText().contains("窗内 2 行"));
+                assertFalse(find(logs,"ops-log-note",Button.class).isVisible());
+                ui.owner.history();
+                assertTrue(find(ui.active(OpsHistoryPane.class),"ops-history-entries",ListView.class).getItems().isEmpty());
+                assertTrue(ui.managed.getTabs().stream().noneMatch(t -> t.getContent() instanceof ApiRequestPane));
+                ui.tabs.selectExistingContent(inbox);
+                inbox.openFile(invalid);
+                return null;
+            });
+            await(inbox);
+            fx(() -> {
+                assertFalse(inbox.notice.getText().contains("private-marker"));
+                assertTrue(input(inbox,"handoff-summary").getText().isEmpty());
+                assertTrue(find(inbox,"handoff-template",Button.class).isDisabled());
+                assertTrue(find(inbox,"handoff-logs",Button.class).isDisabled());
+                assertTrue(find(inbox,"handoff-offline",Button.class).isDisabled());
+                return null;
+            });
+        }
+        assertArrayEquals(before,Files.readAllBytes(file));
+        assertFalse(Files.exists(dir.resolve("catalog.json.navigation.json")));
+    }
+
     private static final class Window implements AutoCloseable {
         final ContentTabPane tabs = new ContentTabPane();
         final TabPane managed = (TabPane)tabs.getNode();

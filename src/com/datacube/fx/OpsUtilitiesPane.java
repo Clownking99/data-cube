@@ -18,6 +18,8 @@ final class OpsUtilitiesPane extends OpsPage {
     private final int initial;
     private String source;
     private OpsHistoryPane.Row origin;
+    private Instant receivedStart;
+    private long receivedMillis;
     private final TextField trace = input("ops-trace","Trace ID 或已知关联标识");
     private final TextField zone = input("ops-log-zone","如 Asia/Shanghai");
     private final TextField margin = input("ops-log-margin","0 – 3600");
@@ -36,6 +38,14 @@ final class OpsUtilitiesPane extends OpsPage {
         this.initial = initial;
         this.source = source;
         this.origin = origin;
+    }
+
+    /** Imported observations may supply a time range, never a local row to amend. */
+    static OpsUtilitiesPane received(Instant start,long millis) {
+        var page = new OpsUtilitiesPane(2,"");
+        page.receivedStart = start;
+        page.receivedMillis = millis;
+        return page;
     }
 
     @Override void init() {
@@ -94,7 +104,7 @@ final class OpsUtilitiesPane extends OpsPage {
         margin.setMaxWidth(86);
         range.setId("ops-log-window");
         var timing = column(row(label("无偏移时间按"),fill(zone),label("前后各加（秒）"),margin),range);
-        show(timing,origin != null);
+        show(timing,origin != null || receivedStart != null);
         for (var field : java.util.List.of(trace,zone,margin)) field.textProperty().addListener((o,a,b) -> invalidateLog());
         invalidateLog();
         var panel = column(title("定位本机日志"),row(fill(trace),primary("ops-log-open","选择日志并查找…",() -> attempt(() -> {
@@ -117,6 +127,7 @@ final class OpsUtilitiesPane extends OpsPage {
     }
 
     private LogTimeline.Window window() {
+        if (receivedStart != null) return LogTimeline.Window.around(receivedStart,receivedMillis,margin.getText(),zone.getText());
         return origin == null ? null : origin.window(margin.getText(),zone.getText());
     }
 
@@ -124,8 +135,8 @@ final class OpsUtilitiesPane extends OpsPage {
         counts = null;
         show(contribute,false);
         output.clear();
-        if (origin == null) return;
-        try { range.setText("原请求时间窗（UTC）  "+window().range()); }
+        if (origin == null && receivedStart == null) return;
+        try { range.setText((origin == null ? "交接单时间窗（UTC）  " : "原请求时间窗（UTC）  ")+window().range()); }
         catch (IllegalArgumentException error) { range.setText(error.getMessage()); }
     }
 

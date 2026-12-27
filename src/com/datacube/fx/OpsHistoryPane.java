@@ -2,6 +2,7 @@ package com.datacube.fx;
 
 import com.datacube.httpdebug.protocol.PublicSample;
 import com.datacube.httpdebug.runtime.ExchangeResult;
+import com.datacube.httpdebug.runtime.HandoffBrief;
 import com.datacube.httpdebug.tools.DataCheck;
 import com.datacube.httpdebug.tools.LogTimeline;
 import com.datacube.httpdebug.tools.ReleaseCheck;
@@ -62,14 +63,7 @@ final class OpsHistoryPane extends OpsPage {
         }
 
         boolean offer(OpsPage page, ReleaseCheck.Observation query, String templateId, BooleanSupplier current) {
-            if (!templateId.matches("[a-f0-9]{12}")) throw new IllegalArgumentException("查询模板版本标识无效");
-            String outcome = switch (query.business()) {
-                case ACCEPTED -> "符合查询成功条件";
-                case REJECTED -> "未符合查询成功条件";
-                case UNKNOWN -> "查询业务结果未知";
-            };
-            return offer(page,"同现场查询  "+templateId+" · "+query.captured()+"\nHTTP "+query.status()+" · "+outcome
-                    +"\n仅说明这次查询的结果。原业务是否完成仍需独立核实。",current);
+            return offer(page,HandoffBrief.queryNote(templateId,query.captured(),query.status(),query.business()),current);
         }
 
         boolean offer(OpsPage page, LogTimeline.Counts log, BooleanSupplier current) {
@@ -78,8 +72,7 @@ final class OpsHistoryPane extends OpsPage {
         }
 
         boolean offer(OpsPage page, PublicSample.Result outcome, BooleanSupplier current) {
-            return offer(page,"本版模板 · 本机公开对照文件 · "+outcome.label()
-                    +"\n文件来源需人工核实。此项仅说明样例核对结果，不能确定实发请求的验签结果。",current);
+            return offer(page,HandoffBrief.sampleNote(outcome),current);
         }
 
         private boolean offer(OpsPage page, String note, BooleanSupplier current) {
@@ -105,8 +98,11 @@ final class OpsHistoryPane extends OpsPage {
     private final ListView<Row> list = new ListView<>();
     private final TextArea text = view("ops-history-preview","选择一条已完成的操作",10);
 
-    OpsHistoryPane(ObservableList<Row> rows) {
+    private final Runnable receive;
+
+    OpsHistoryPane(ObservableList<Row> rows, Runnable receive) {
         super("ops-history");
+        this.receive = receive;
         list.setItems(rows);
     }
 
@@ -146,7 +142,7 @@ final class OpsHistoryPane extends OpsPage {
             background("导出中…",() -> { TemplateFile.saveNew(path,safe); return true; },
                     ok -> status("已导出所选记录"));
         }));
-        var panel = column(row(fill(title("本次联调记录")),clear),
+        var panel = column(wrap(title("本次联调记录"),button("ops-receive-handoff","接收交接单",receive),clear),
                 hint("最近 32 次操作 · 列表使用本机时间，摘要使用 UTC。退出后清除，无重发操作。"),list,
                 row(fill(title("交接预览")),copy,save),fill(text));
         panel.disableProperty().bind(busyProperty());

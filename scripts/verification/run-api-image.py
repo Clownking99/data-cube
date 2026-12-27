@@ -45,7 +45,7 @@ def main():
     guide = admitted(image / "guide")
     for entry in ("LICENSE", "guide/usage.md", "guide/pilot.md", "guide/example-vector.json", "guide/partner-checklist.md",
                   "guide/examples/README.md", "guide/examples/04-outbound-vector.json",
-                  "guide/examples/practice-bundle.json"):
+                  "guide/examples/practice-bundle.json", "guide/examples/practice-handoff.txt"):
         if not admitted(image / entry).is_file():
             raise RuntimeError("Missing offline guide")
     for component in ("httpclient5-5.7", "httpcore5-5.5.1", "httpcore5-h2-5.5.1"):

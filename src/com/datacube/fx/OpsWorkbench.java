@@ -185,7 +185,17 @@ final class OpsWorkbench {
 
     void history() {
         for (var page : pages) if (page instanceof OpsHistoryPane && !page.closed() && tabs.selectExistingContent(page)) return;
-        open("联调记录",() -> new OpsHistoryPane(summaries));
+        open("联调记录",() -> new OpsHistoryPane(summaries,this::receive));
+    }
+
+    void receive() {
+        showTools.run();
+        open("接收交接单",() -> new OpsHandoffPane(this));
+    }
+
+    void receivedLogs(java.time.Instant start,long millis) {
+        showTools.run();
+        open("交接日志核对",() -> OpsUtilitiesPane.received(start,millis));
     }
 
     void derive(ApiTemplate template) {
@@ -290,6 +300,7 @@ final class OpsWorkbench {
                 button("ops-json","JSON 与报文比对",() -> tools(0,"")),
                 button("ops-time","时间戳换算",() -> tools(1,"")),
                 button("ops-logs","日志与配置比对",() -> tools(2,"")),
+                button("ops-receive","接收交接单",this::receive),
                 button("ops-acceptance","现场验收",() -> release(null))));
         stack.getChildren().addAll(data,apiList,toolsList);
         group.selectedToggleProperty().addListener((o,old,value) -> {

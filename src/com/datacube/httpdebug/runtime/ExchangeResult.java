@@ -113,6 +113,11 @@ public record ExchangeResult(Instant started, long millis, int httpStatus, State
     }
 
     public String summary() {
+        return summary(httpStatus,state,dispatched,business,millis,released);
+    }
+
+    static String summary(int httpStatus, State state, boolean dispatched,
+                          RequestRecipe.Business business, long millis, boolean released) {
         String status = httpStatus == 0 ? "" : "HTTP " + httpStatus + " · ";
         String detail = !dispatched ? "尚未发送" : switch (business) {
             case ACCEPTED -> "业务通过";
@@ -126,13 +131,17 @@ public record ExchangeResult(Instant started, long millis, int httpStatus, State
 
     public String handoff(ServiceBinding.Environment environment, ServiceBinding.Risk risk, String templateCode) {
         String code = templateCode != null && templateCode.matches("[a-f0-9]{12}") ? templateCode : "临时请求";
-        String next = !dispatched ? "核对本地配置" :
-                unknownEffect() && risk != ServiceBinding.Risk.QUERY ? "服务端结果未知，先核对处理状态，禁止直接重发" :
-                httpStatus == 401 || httpStatus == 403 ? "核对授权来源和有效期" :
-                business == RequestRecipe.Business.ACCEPTED ? "按需核对业务结果" : "请用同版本公开样例核对协议";
+        String next = nextStep(dispatched,business,httpStatus,risk);
         return "DataCube · 联调交接\n协议版本标识  " + code + "\n环境  " + environment + " · " + risk
                 + "\n开始  " + started + "\n方法  " + (sent == null ? "未派发" : sent.method())
                 + "\n结果  " + summary() + "\n下一步  " + next;
+    }
+
+    static String nextStep(boolean dispatched,RequestRecipe.Business business,int httpStatus,ServiceBinding.Risk risk) {
+        return !dispatched ? "核对本地配置" :
+                business != RequestRecipe.Business.ACCEPTED && risk != ServiceBinding.Risk.QUERY ? "服务端结果未知，先核对处理状态，禁止直接重发" :
+                httpStatus == 401 || httpStatus == 403 ? "核对授权来源和有效期" :
+                business == RequestRecipe.Business.ACCEPTED ? "按需核对业务结果" : "请用同版本公开样例核对协议";
     }
 
     @Override public String toString() { return summary(); }
