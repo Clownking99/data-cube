@@ -129,7 +129,9 @@ final class ApiRequestPane extends OpsPage {
                 button("api-to-query","选中单号带入查询模板…",() -> attempt(this::followUp)),
                 button("api-release","现场验收",() -> attempt(this::release)),
                 button("api-to-history","本次联调记录",owner::history),
-                button("api-offline-open","公开样例",() -> owner.offline(template)));
+                button("api-offline-open","核对公开样例…",() -> owner.offline(template,
+                        template != null && template.signing().algorithm() != SignatureRule.Algorithm.NONE
+                        && record != null && record.sent() ? record : null)));
         var siteRow = row(sites,fill(temporary),fill(endpoint),detach,service,more);
         var badge = title(form.method.getValue());
         badge.getStyleClass().add("tag-chip");
@@ -164,7 +166,7 @@ final class ApiRequestPane extends OpsPage {
             }
         };
         widthProperty().addListener((o,a,b) -> layout.run());
-        var copy = button("api-copy-report","复制这份摘要",this::copy);
+        var copy = button("api-copy-report","复制这份摘要",() -> attempt(this::copy));
         var saveRecord = button("api-save-report","导出…",() -> attempt(this::saveReport));
         resultTabs = tabs("api-results",tab("返回报文",response),tab("响应头",headers),
                 tab("发送快照",snapshot),tab("交接预览",column(fill(handoff),wrap(copy,saveRecord))));
@@ -470,6 +472,9 @@ final class ApiRequestPane extends OpsPage {
         ApiWorkspace workspace = owner.workspace();
         var ticket = new ApiTransport.Ticket(service,risk,request,creds,!service.tls(),permit,
                 () -> !closed() && revision == rev && workspace.validDestination(registration,service,request));
+        String authorization = request.auth() == RequestRecipe.Auth.NONE ? "无"
+                : (request.auth() == RequestRecipe.Auth.BEARER ? "Authorization · Bearer" : request.authName())
+                +" · "+form.tokenSource()+" · "+(creds.expiresAt() == null ? "有效期未知" : "到期 "+creds.expiresAt());
         operation = owner.transport.start(ticket);
         if (registration == null) addressLocked = true;
         submitted = rev;
@@ -484,10 +489,11 @@ final class ApiRequestPane extends OpsPage {
             return result;
         });
         track("发送中 · 取消等待不代表远端停止",completion,operation::cancel,
-                result -> display(result,service,risk,rev,saved.get()));
+                result -> display(result,service,risk,rev,saved.get(),authorization));
     }
 
-    private void display(ExchangeResult result, ServiceBinding service, Risk risk, long rev, OpsHistoryPane.Row row) {
+    private void display(ExchangeResult result, ServiceBinding service, Risk risk, long rev,
+                         OpsHistoryPane.Row row, String authorization) {
         operation = null;
         modified = false;
         boolean stale = rev != revision;
@@ -496,6 +502,7 @@ final class ApiRequestPane extends OpsPage {
         lastSummary = result.summary();
         summary.setText(lastSummary+(stale ? " · 旧绑定" : ""));
         response.setText(stale ? "" : result.text());
+        response.positionCaret(0);
         headers.setText(stale ? "" : result.responseHeaders());
         var s = result.sent();
         observed = null;
@@ -508,13 +515,18 @@ final class ApiRequestPane extends OpsPage {
         sentStart = sentEnd = -1;
         snapshot.clear();
         if (s != null && !stale) {
-            String prefix = s.time()+"\n"+s.method()+" "+s.path()+"\n头  "+s.headerNames()
-                    +"\n时间戳  "+s.timestamp()+"\n随机串  "+s.nonce()+"\n正文 SHA-256  "+s.digest()
-                    +"\n签名输入  "+s.inputBytes()+" 字节\n"+s.peer().summary(result.started(),result.millis())+"\n\n";
+            String prefix = s.time()+"\n"+s.method()+" "+s.path()+"\n头  "+s.headerNames()+"\n鉴权  "+authorization
+                    +(s.timestamp().isEmpty() ? "" : "\n时间戳  "+s.timestamp())
+                    +(s.nonce().isEmpty() ? "" : "\n随机串  "+s.nonce())
+                    +"\n正文  "+s.bodyBytes()+" 字节\n正文 SHA-256  "+s.digest()
+                    +(s.inputDigest().isEmpty() ? "\n签名  未启用" :
+                      "\n签名输入  "+s.inputBytes()+" 字节\n签名输入 SHA-256  "+s.inputDigest())
+                    +"\n"+s.peer().summary(result.started(),result.millis())+"\n\n";
             String body = s.body().replace("\r\n","\n").replace('\r','\n');
             snapshot.setText(prefix+body);
             sentStart = prefix.length();
-            sentEnd = snapshot.getLength();
+            sentEnd = selectableEnd(snapshot);
+            snapshot.positionCaret(0);
             if (uncertain && result.text().isEmpty() && !body.isEmpty()) {
                 resultTabs.getSelectionModel().select(2);
                 snapshot.positionCaret(sentStart);
@@ -551,8 +563,17 @@ final class ApiRequestPane extends OpsPage {
         }
     }
 
+    private static int selectableEnd(TextInputControl field) {
+        return field.getLength()-(field.getText().endsWith(JsonMessage.PREVIEW_SUFFIX)
+                ? JsonMessage.PREVIEW_SUFFIX.length() : 0);
+    }
+
     private String selectedValue(boolean includeMetadata) {
         Node active = resultTabs.getSelectionModel().getSelectedItem().getContent();
+        if ((active == response || active == snapshot) && active instanceof TextInputControl field
+                && !field.getSelectedText().isEmpty() && field.getSelection().getEnd() > selectableEnd(field)) {
+            throw new IllegalArgumentException("请勿选择预览截断提示");
+        }
         if (active == response) return response.getSelectedText();
         if (active != snapshot || snapshot.getSelectedText().isEmpty()) return "";
         var selected = snapshot.getSelection();
@@ -609,18 +630,27 @@ final class ApiRequestPane extends OpsPage {
         owner.verifyData(bound,value,value.isBlank() ? null : record);
     }
 
+    private String reviewedReport() {
+        if (record == null || !record.handoff().equals(handoff.getText())) {
+            throw new IllegalArgumentException("请先核对本次交接预览，旧现场的摘要可从联调记录查看");
+        }
+        return record.handoff();
+    }
+
     private void copy() {
-        if (handoff.getText().isEmpty()) { warning("暂无可交接的记录"); return; }
         var content = new ClipboardContent();
-        content.putString(handoff.getText());
+        content.putString(reviewedReport());
         status(Clipboard.getSystemClipboard().setContent(content) ? "已复制预览中的脱敏摘要" : "无法写入剪贴板");
     }
 
     private void saveReport() {
-        if (handoff.getText().isEmpty()) throw new IllegalArgumentException("暂无记录");
-        var value = handoff.getText();
+        var value = reviewedReport();
+        var source = record;
         var path = choose(this,"将脱敏摘要导出到新文件","api-summary.txt");
         if (path == null) return;
+        if (closed() || source != record || !value.equals(reviewedReport())) {
+            throw new IllegalArgumentException("交接单已更新，请重新预览后再导出");
+        }
         background("正在导出脱敏摘要…",() -> { TemplateFile.saveNew(path,value); return true; },ok -> status("已导出交接摘要"));
     }
 

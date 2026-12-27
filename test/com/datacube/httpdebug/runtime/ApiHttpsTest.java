@@ -80,6 +80,13 @@ class ApiHttpsTest {
             assertNotEquals(PublicSample.NONCE, observed.get(4));
             String input = String.join("\n",observed.subList(0,5)) + "\n"
                     + HexFormat.of().formatHex(MessageDigest.getInstance("SHA-256").digest(observed.get(5).getBytes(UTF_8)));
+            assertEquals(observed.get(5).getBytes(UTF_8).length,result.sent().bodyBytes());
+            assertEquals(input.getBytes(UTF_8).length,result.sent().inputBytes());
+            assertEquals(HexFormat.of().formatHex(MessageDigest.getInstance("SHA-256").digest(input.getBytes(UTF_8))),
+                    result.sent().inputDigest());
+            String note = result.handoff(ServiceBinding.Environment.TEST,ServiceBinding.Risk.QUERY,null);
+            assertFalse(note.contains(result.sent().inputDigest()));
+            assertFalse(note.contains(result.sent().digest()));
             var mac = Mac.getInstance("HmacSHA256");
             mac.init(new SecretKeySpec(auth.signingKey().getBytes(UTF_8),"HmacSHA256"));
             assertEquals(HexFormat.of().formatHex(mac.doFinal(input.getBytes(UTF_8))),observed.get(6));

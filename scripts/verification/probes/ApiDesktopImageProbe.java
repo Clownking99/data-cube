@@ -8,6 +8,7 @@ import com.datacube.httpdebug.workspace.*;
 import com.sun.net.httpserver.HttpsConfigurator;
 import com.sun.net.httpserver.HttpsServer;
 import javafx.application.Platform;
+import javafx.collections.ListChangeListener;
 import javafx.scene.Node;
 import javafx.scene.Scene;
 import javafx.scene.control.*;
@@ -37,6 +38,8 @@ public final class ApiDesktopImageProbe {
     private static final String RECEIPT = "{\"receiptNo\":\"DEMO-7\",\"count\":3,\"confirmed\":true}";
     private static final String REQUEST_BODY = PublicSample.BODY.replace("\n","\r\n") + " \r\n";
     private static final AtomicInteger HITS = new AtomicInteger();
+    private static final AtomicInteger LOGINS = new AtomicInteger();
+    private static final AtomicReference<String> SIGNED_DIGEST = new AtomicReference<>();
     private static final AtomicReference<Throwable> RECEIVE_ERROR = new AtomicReference<>();
     private static final Set<String> NONCES = ConcurrentHashMap.newKeySet();
     private static Scene scene;
@@ -90,6 +93,22 @@ public final class ApiDesktopImageProbe {
         context.init(km.getKeyManagers(),null,null);
         var peer = HttpsServer.create(new InetSocketAddress("127.0.0.1",0),0);
         peer.setHttpsConfigurator(new HttpsConfigurator(context));
+        peer.createContext("/lab/auth/token", e -> {
+            try (e) {
+                check(LOGINS.incrementAndGet() == 1 && HITS.get() == 2,"login not separately approved");
+                check(e.getRequestMethod().equals("POST") && e.getRequestURI().toString().equals("/lab/auth/token"),
+                        "wrong login route");
+                check(new String(e.getRequestBody().readNBytes(4096),UTF_8)
+                        .equals("{\"clientId\":\"image-demo\",\"clientSecret\":\"loopback-only\"}"),"login contract");
+                for (String key : List.of("Authorization","X-Access-Token","Cookie","X-Tenant-Id","X-Signature")) {
+                    check(!e.getRequestHeaders().containsKey(key),"login inherited business headers");
+                }
+                var reply = ("{\"token\":\""+DEMO_TOKEN+"\",\"ttl\":120,\"extra\":\"only-in-login-reply\"}").getBytes(UTF_8);
+                e.getResponseHeaders().add("Content-Type","application/json");
+                e.sendResponseHeaders(200,reply.length);
+                e.getResponseBody().write(reply);
+            } catch (Throwable error) { RECEIVE_ERROR.compareAndSet(null,error); }
+        });
         peer.createContext("/", e -> {
             try (e) {
                 int attempt = HITS.incrementAndGet();
@@ -131,6 +150,7 @@ public final class ApiDesktopImageProbe {
                 check(h.get("X-Tenant-Id").equals(List.of("example")),"custom header");
                 check(Math.abs(Long.parseLong(timestamp)-System.currentTimeMillis()/1000)<30,"wrong clock");
                 String signed = String.join("\n","POST",uri,"example",timestamp,nonce,digest);
+                SIGNED_DIGEST.set(HexFormat.of().formatHex(MessageDigest.getInstance("SHA-256").digest(signed.getBytes(UTF_8))));
                 var expected = HexFormat.of().formatHex(mac.doFinal(signed.getBytes(UTF_8)));
                 check(h.get("X-Signature").equals(List.of(expected)),"independent signature");
                 var data = "{\"code\":\"OK\",\"ext\":\"synthetic-response-only\"}".getBytes(UTF_8);
@@ -151,31 +171,42 @@ public final class ApiDesktopImageProbe {
 
     private static void dialog(ApiRequestPane page,String button,String heading,boolean confirm,
                                java.util.function.Consumer<DialogPane> edit) throws Exception {
-        var decision = new CompletableFuture<Void>();
+        dialogs(page,button,new Decision(heading,confirm,edit));
+    }
+
+    private record Decision(String heading,boolean confirm,java.util.function.Consumer<DialogPane> edit) {}
+
+    private static void dialogs(ApiRequestPane page,String button,Decision... expected) throws Exception {
         fx(() -> {
-            Platform.runLater(() -> {
-                try {
-                    var dialogs = Window.getWindows().stream().filter(Window::isShowing)
-                            .map(w -> w.getScene().getRoot()).filter(DialogPane.class::isInstance)
-                            .map(DialogPane.class::cast).toList();
-                    check(dialogs.size()==1,"exactly one confirmation");
-                    var panel = dialogs.getFirst();
-                    check(panel.getHeaderText().contains(heading),"wrong confirmation");
-                    edit.accept(panel);
-                    var yes = find(panel,"ops-confirm",Button.class);
-                    check(!yes.isDefaultButton(),"default action must be cancel");
-                    check(!confirm || !yes.isDisabled(),"dialog selection disabled");
-                    (confirm ? yes : (Button) panel.lookupButton(ButtonType.CANCEL)).fire();
-                    decision.complete(null);
-                } catch (Throwable error) {
-                    decision.completeExceptionally(error);
-                    List.copyOf(Window.getWindows()).forEach(Window::hide);
+            var step = new AtomicInteger();
+            var failure = new AtomicReference<Throwable>();
+            ListChangeListener<Window> reviewer = change -> {
+                while (change.next()) for (Window w : change.getAddedSubList()) {
+                    if (w.getScene()==null || !(w.getScene().getRoot() instanceof DialogPane panel)) continue;
+                    if (!(panel.lookupButton(ButtonType.CANCEL) instanceof Button cancel)) continue;
+                    Platform.runLater(() -> {
+                        try {
+                            var review = expected[step.getAndIncrement()];
+                            check(panel.getHeaderText().contains(review.heading()),"wrong confirmation");
+                            review.edit().accept(panel);
+                            var yes = find(panel,"ops-confirm",Button.class);
+                            check(!yes.isDefaultButton(),"default action must be cancel");
+                            check(!review.confirm() || !yes.isDisabled(),"dialog selection disabled");
+                            (review.confirm() ? yes : cancel).fire();
+                        } catch (Throwable error) {
+                            failure.compareAndSet(null,error);
+                            cancel.fire();
+                        }
+                    });
                 }
-            });
-            fire(page,button);
+            };
+            Window.getWindows().addListener(reviewer);
+            try { fire(page,button); }
+            finally { Window.getWindows().removeListener(reviewer); }
+            if (failure.get() != null) throw new AssertionError("Could not drive confirmation",failure.get());
+            check(step.get()==expected.length,"missing or duplicate confirmation");
             return null;
         });
-        decision.get(5,TimeUnit.SECONDS);
         settle(page);
         if (RECEIVE_ERROR.get() != null) throw new AssertionError("Loopback verification failed",RECEIVE_ERROR.get());
     }
@@ -207,10 +238,25 @@ public final class ApiDesktopImageProbe {
         fx(() -> {
             tab(get,"api-editor",1);
             check(input(get,"api-token").getText().isEmpty(),"authorization reused");
-            input(get,"api-token").setText(DEMO_TOKEN);
             input(get,"api-headers").setText("X-Tenant-Id: example");
             return null;
         });
+        dialogs(get,"api-login-setup",new Decision("设置本页",true,p -> {
+            input(p,"api-login-path").setText("/auth/token");
+            input(p,"api-login-pointer").setText("/token");
+            find(p,"api-login-expiry-mode",ComboBox.class).getSelectionModel().select(1);
+            input(p,"api-login-expiry-pointer").setText("/ttl");
+        }),new Decision("核准本页",true,p -> {}));
+        dialog(get,"api-login-fetch","确认取 Token",false,p -> {});
+        check(LOGINS.get()==0 && HITS.get()==2,"configuration or cancellation sent traffic");
+        dialog(get,"api-login-fetch","确认取 Token",true,p -> {
+            check(find(p,"ops-confirm",Button.class).isDisabled(),"empty login enabled");
+            input(p,"api-login-id").setText("image-demo");
+            input(p,"api-login-secret").setText("loopback-only");
+        });
+        check(LOGINS.get()==1 && HITS.get()==2 && fx(() -> input(get,"api-token").getText().isEmpty()
+                && !input(get,"api-token").isEditable() && !input(get,"api-expiry").getText().isBlank()
+                && find(get,"api-login-state",Label.class).getText().contains("本页鉴权接口")),"login result");
         dialog(get,"api-send","联调",true,p -> {});
         check(HITS.get()==3 && fx(() -> find(get,"api-result",Label.class).getText().contains("业务通过")),
                 "stock lookup did not complete");
@@ -346,6 +392,8 @@ public final class ApiDesktopImageProbe {
             check(find(page,"api-result",Label.class).getText().contains("业务通过"),"200 condition");
             tab(page,"api-results",2);
             String snapshot = input(page,"api-sent").getText();
+            check(snapshot.contains("签名输入 SHA-256  "+SIGNED_DIGEST.get()) && snapshot.contains("手工填写"),
+                    "actual signed bytes or authorization source missing");
             check(snapshot.contains("HTTPS 叶证书有效期") && snapshot.contains("2.1"),"missing peer metadata");
             var menu = find(page,"api-more",MenuButton.class);
             menu.getItems().stream().filter(item -> "api-release".equals(item.getId())).findFirst().orElseThrow().fire();
@@ -356,19 +404,34 @@ public final class ApiDesktopImageProbe {
             check(find(history,"ops-history-entries",ListView.class).getItems().size()==2,"wrong history length");
             String text = input(history,"ops-history-preview").getText();
             check(text.contains("HTTP 200"),"handoff status");
-            for (String excluded : List.of(DEMO_SECRET,DEMO_TOKEN,"127.0.0.1","OUT-0268","synthetic-response-only")) {
+            for (String excluded : List.of(DEMO_SECRET,DEMO_TOKEN,"127.0.0.1","OUT-0268","synthetic-response-only",SIGNED_DIGEST.get())) {
                 check(!text.contains(excluded),"handoff disclosure");
             }
             return null;
         });
         exerciseKit(catalog,test,guide);
+        fx(() -> {
+            ops.history();
+            var history = current();
+            var entries = find(history,"ops-history-entries",ListView.class);
+            check(entries.getItems().size()==4,"login or retry added to history");
+            for (int i=0;i<4;i++) {
+                entries.getSelectionModel().select(i);
+                var report = input(history,"ops-history-preview").getText();
+                for (var secret : List.of("image-demo","loopback-only","/auth/token","only-in-login-reply",DEMO_TOKEN)) {
+                    check(!report.contains(secret),"authorization detail in history");
+                }
+            }
+            return null;
+        });
         var outcome = fx(shell::shutdownAsync).toCompletableFuture().get(18,TimeUnit.SECONDS);
         check(outcome == ShutdownOutcome.COMPLETED,"shutdown did not complete");
-        check(HITS.get()==4,"unrequested dispatch on close");
+        check(HITS.get()==4 && LOGINS.get()==1,"unrequested dispatch on close");
         try (var files=Files.walk(home.resolve(".datacube/ops"))) {
             for (Path file : files.filter(Files::isRegularFile).toList()) {
                 String text = Files.readString(file);
-                for (String excluded : List.of(DEMO_TOKEN,DEMO_SECRET,"OUT-0268","synthetic-response-only","DEMO-7","北&南")) {
+                for (String excluded : List.of(DEMO_TOKEN,DEMO_SECRET,"OUT-0268","synthetic-response-only","DEMO-7","北&南",
+                        "image-demo","loopback-only","/auth/token","only-in-login-reply")) {
                     check(!text.contains(excluded),"raw message or credential on disk");
                 }
             }
@@ -405,7 +468,7 @@ public final class ApiDesktopImageProbe {
         try {
             Platform.startup(() -> Platform.setImplicitExit(false));
             rehearse(peer,home,Path.of(args[0]));
-            System.out.println("PASS linked desktop: offline sample, cancellation, 401 then 200, four explicit requests, release, redacted history, clean shutdown");
+            System.out.println("PASS linked desktop: offline sample, cancellation, 401 then 200, one explicit login, four explicit business requests, release, redacted history, clean shutdown");
         } finally {
             peer.stop(0);
             Platform.exit();

@@ -25,14 +25,40 @@ public final class PublicSample {
         return request(rule).freeze("", CLOCK, NONCE, new RequestRecipe.Authorization("example", PUBLIC_KEY, null)).material();
     }
 
-    public static String compare(SignatureRule.Material actual, String expected, String signature) {
-        if (expected == null || expected.isEmpty()) {
-            return "仅本机计算，缺少预期输入";
+    /** Only this closed vocabulary may leave the inspector. Byte values and sample contents stay local. */
+    public enum Result {
+        MISSING_INPUT("仅本机计算，缺少预期输入"),
+        DIFFERENT_INPUT("签名输入不同"),
+        TIME_UNIT("签名原文仅时间戳单位不同"),
+        UNCHECKED("输入逐字节相符，签名输出未核实"),
+        MISSING_OUTPUT("输入逐字节相符，缺少预期输出"),
+        MATCH("与该对照样例一致"),
+        DIFFERENT_OUTPUT("签名输入一致，输出不同");
+
+        private final String label;
+        Result(String label) { this.label = label; }
+        public String label() { return label; }
+    }
+
+    public record Comparison(Result result, JsonMessage.Difference difference) {
+        public String describe() {
+            return result.label() + (difference == null ? "" : " · "+difference.describe());
         }
-        return JsonMessage.difference(expected, actual.input())
-                .map(difference -> "签名输入不同 · " + difference.describe())
-                .orElseGet(() -> actual.signature().isEmpty() ? "输入逐字节相符，签名输出未核实"
-                        : signature == null || signature.isBlank() ? "输入逐字节相符，缺少预期输出"
-                        : signature.equals(actual.signature()) ? "与该对照样例一致" : "签名输入一致，输出不同");
+    }
+
+    public static Comparison assess(SignatureRule.Material actual,String expected,String signature,String otherTimestamp) {
+        if (expected == null || expected.isEmpty()) return new Comparison(Result.MISSING_INPUT,null);
+        var difference = JsonMessage.difference(expected,actual.input());
+        if (difference.isPresent()) {
+            boolean time = otherTimestamp != null && actual.matchesOtherTimestamp(expected,otherTimestamp);
+            return new Comparison(time ? Result.TIME_UNIT : Result.DIFFERENT_INPUT,difference.get());
+        }
+        return new Comparison(actual.signature().isEmpty() ? Result.UNCHECKED
+                : signature == null || signature.isBlank() ? Result.MISSING_OUTPUT
+                : signature.equals(actual.signature()) ? Result.MATCH : Result.DIFFERENT_OUTPUT,null);
+    }
+
+    public static String compare(SignatureRule.Material actual, String expected, String signature) {
+        return assess(actual,expected,signature,null).describe();
     }
 }

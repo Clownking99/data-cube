@@ -1,5 +1,6 @@
 package com.datacube.fx;
 
+import com.datacube.httpdebug.protocol.PublicSample;
 import com.datacube.httpdebug.runtime.ExchangeResult;
 import com.datacube.httpdebug.tools.DataCheck;
 import com.datacube.httpdebug.tools.LogTimeline;
@@ -64,6 +65,11 @@ final class OpsHistoryPane extends OpsPage {
             return offer(page,log.summary(),current);
         }
 
+        boolean offer(OpsPage page, PublicSample.Result outcome, BooleanSupplier current) {
+            return offer(page,"本版模板 · 本机公开对照文件 · "+outcome.label()
+                    +"\n文件来源需人工核实。此项仅说明样例核对结果，不能确定实发请求的验签结果。",current);
+        }
+
         private boolean offer(OpsPage page, String note, BooleanSupplier current) {
             if (!sent() || !current.getAsBoolean()) throw new IllegalArgumentException("核对来源已变化");
             if (additions >= 8) throw new IllegalArgumentException("本条记录已追加 8 项，请先交接已有结果");
@@ -107,6 +113,7 @@ final class OpsHistoryPane extends OpsPage {
             if (!list.getItems().isEmpty() && confirm(this,"清空本次联调记录",
                     "仅清除这份会话摘要列表。已打开的请求标签和已导出的文件保持原状。","清空")) {
                 list.getItems().clear();
+                text.textProperty().unbind();
                 text.clear();
                 status("已清空本次联调记录");
             }
@@ -118,8 +125,13 @@ final class OpsHistoryPane extends OpsPage {
         }));
         var save = primary("ops-history-save","导出所选摘要…",() -> attempt(() -> {
             String safe = selected();
+            Row source = list.getSelectionModel().getSelectedItem();
             var path = choose(this,"导出所选交接摘要到新文件","datacube-handoff.txt");
-            if (path != null) background("导出中…",() -> { TemplateFile.saveNew(path,safe); return true; },
+            if (path == null) return;
+            if (closed() || source != list.getSelectionModel().getSelectedItem() || !safe.equals(selected())) {
+                throw new IllegalArgumentException("交接单已更新，请重新预览后再导出");
+            }
+            background("导出中…",() -> { TemplateFile.saveNew(path,safe); return true; },
                     ok -> status("已导出所选记录"));
         }));
         var panel = column(row(fill(title("本次联调记录")),clear),

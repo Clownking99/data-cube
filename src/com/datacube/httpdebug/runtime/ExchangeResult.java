@@ -28,16 +28,20 @@ public record ExchangeResult(Instant started, long millis, int httpStatus, State
 
     /** No authorization, signature header, raw query or business header values in a retained snapshot. */
     public record Snapshot(String method, String path, String headerNames, String body, Instant time,
-                           String timestamp, String nonce, String digest, int inputBytes, ReleaseCheck.Peer peer) {
+                           String timestamp, String nonce, String digest, int bodyBytes, int inputBytes,
+                           String inputDigest, ReleaseCheck.Peer peer) {
         static Snapshot from(RequestRecipe.Frozen value) {
             return from(value, ReleaseCheck.Peer.UNKNOWN);
         }
         static Snapshot from(RequestRecipe.Frozen value, ReleaseCheck.Peer peer) {
             String path = value.target().split("\\?", 2)[0];
+            byte[] body = value.body();
+            var material = value.material();
             return new Snapshot(value.method(), path,
                     String.join(", ", value.headers().keySet().stream().sorted().toList()),
-                    JsonMessage.preview(JsonMessage.decode(value.body())), value.createdAt(), value.material().timestamp(),
-                    value.material().nonce(), value.material().digest(), value.material().length(),peer);
+                    JsonMessage.preview(JsonMessage.decode(body)), value.createdAt(), material.timestamp(),
+                    material.nonce(),material.digest(),body.length,material.length(),
+                    material.signature().isEmpty() ? "" : material.inputDigest(),peer);
         }
         @Override public String toString() { return method + " · 发送快照"; }
     }

@@ -163,6 +163,8 @@ public final class JsonMessage {
                 + (text.length() == text.stripTrailing().length() ? "" : " · 有尾部空白");
     }
 
+    public static final String PREVIEW_SUFFIX = "\n… 仅显示前 256 KiB";
+
     public static String preview(String text) {
         int end = Math.min(text.length(), DISPLAY_BYTES);
         if (end > 0 && Character.isHighSurrogate(text.charAt(end - 1))) end--;
@@ -173,6 +175,6 @@ public final class JsonMessage {
             if (size > DISPLAY_BYTES) { end = i; break; }
             i += Character.charCount(cp);
         }
-        return end < text.length() ? text.substring(0, end) + "\n… 仅显示前 256 KiB" : text;
+        return end < text.length() ? text.substring(0, end) + PREVIEW_SUFFIX : text;
     }
 }

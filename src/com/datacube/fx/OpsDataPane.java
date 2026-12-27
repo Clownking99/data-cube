@@ -81,7 +81,7 @@ final class OpsDataPane extends OpsPage {
         if (!owner.workspace().isCurrent(binding)) {
             stale = true;
             source = null;
-            value.clear();
+            for (var field : java.util.List.of(value,schema,table,key,statusColumn)) field.clear();
             invalidate();
             cancelOperation();
             getCenter().setDisable(true);
@@ -200,7 +200,7 @@ final class OpsDataPane extends OpsPage {
         source = null;
         observed = null;
         observedTarget = null;
-        value.setText("");
+        for (var field : java.util.List.of(value,schema,table,key,statusColumn)) field.setText("");
         details.setText("");
         result.setText("");
     }

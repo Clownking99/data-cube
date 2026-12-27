@@ -5,6 +5,7 @@ import com.datacube.httpdebug.protocol.SignatureRule;
 import com.datacube.httpdebug.protocol.JsonMessage;
 import com.datacube.httpdebug.protocol.PublicSample;
 import com.datacube.httpdebug.runtime.ApiTestTlsPeer;
+import com.datacube.httpdebug.runtime.ExchangeResult;
 import com.datacube.httpdebug.workspace.PublicVector;
 import com.datacube.httpdebug.tools.LookupJdbcFixture;
 import com.datacube.httpdebug.workspace.ApiTemplate;
@@ -204,11 +205,15 @@ class ApiReconciliationTest {
         vector.put("bodyUtf8",PublicSample.BODY).put("expectedInput","POST\r\n"+PublicSample.BODY)
                 .put("expectedOutput",PublicSample.compute(rule).signature());
         var file = Files.writeString(dir.resolve("vector.json"),vector.toString());
+        var receipt = new ExchangeResult(Instant.now(),17,401,ExchangeResult.State.RESPONSE,true,true,
+                RequestRecipe.Business.UNKNOWN,null,"","",0);
+        var original = OpsHistoryPane.Row.from(receipt,Environment.TEST,Risk.QUERY,template.shortId());
         var inspector = fx(() -> {
-            var page = new ApiOfflinePane(template);
+            var page = new ApiOfflinePane(template,original);
             new Scene(new StackPane(page),900,600);
             page.init();
             assertTrue(find(page,"check-source",Label.class).getText().contains("模板自检"));
+            assertTrue(find(page,"check-append",Button.class).isDisabled());
             find(page,"check-tabs",TabPane.class).getSelectionModel().select(1);
             input(page,"check-key").setText("prior-example");
             page.openVector(file);
@@ -221,13 +226,30 @@ class ApiReconciliationTest {
                 assertTrue(result.getText().contains("输出未核实"),inspector.notice.getText());
                 assertTrue(input(inspector,"check-key").getText().isEmpty());
                 assertTrue(find(inspector,"check-source",Label.class).getText().contains("本机对照文件"));
+                assertFalse(find(inspector,"check-append",Button.class).isDisabled());
                 input(inspector,"check-key").setText("DataCube-public-fixture-only-2026");
+                assertTrue(find(inspector,"check-append",Button.class).isDisabled());
                 fire(inspector,"check-run");
                 assertEquals("与该对照样例一致",result.getText());
+                assertFalse(original.handoff().contains("样例一致"));
+                dialogs(() -> fire(inspector,"check-append"),p -> {
+                    var note = input(p,"ops-note-preview").getText();
+                    assertTrue(note.contains("HTTP 401") && note.contains("与该对照样例一致"));
+                    for (String value : List.of("OUT-0268", "DataCube-public-fixture-only-2026",PublicSample.compute(rule).signature(),
+                            PublicSample.BODY,PublicSample.compute(rule).inputDigest(),file.toString())) {
+                        assertFalse(note.contains(value));
+                    }
+                });
+                assertTrue(original.handoff().contains("实发请求的验签结果"));
+                assertTrue(find(inspector,"check-append",Button.class).isDisabled());
                 find(inspector,"check-tabs",TabPane.class).getSelectionModel().select(0);
                 input(inspector,"check-body").appendText(" ");
                 fire(inspector,"check-run");
                 assertTrue(result.getText().contains("第 81 字节"));
+                assertTrue(find(inspector,"check-append",Button.class).isDisabled());
+                input(inspector,"check-expected").setText("hand-edited");
+                fire(inspector,"check-run");
+                assertTrue(find(inspector,"check-append",Button.class).isDisabled());
                 fire(inspector,"check-clear");
                 assertTrue(input(inspector,"check-expected").getText().isEmpty());
                 assertTrue(input(inspector,"check-actual").getText().isEmpty());

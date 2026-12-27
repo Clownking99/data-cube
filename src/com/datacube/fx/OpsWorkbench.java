@@ -159,8 +159,12 @@ final class OpsWorkbench {
     }
 
     void offline(ApiTemplate template) {
+        offline(template,null);
+    }
+
+    void offline(ApiTemplate template,OpsHistoryPane.Row source) {
         showTools.run();
-        open("签名核对",() -> new ApiOfflinePane(template));
+        open("签名核对",() -> new ApiOfflinePane(template,source));
     }
 
     void tools(int index, String first) {

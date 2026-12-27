@@ -38,6 +38,7 @@ public record RequestInspection(String overview, String signingInput) {
                     .append("\n输入顺序  ").append(rule.parts().stream().map(RequestInspection::describe)
                             .collect(Collectors.joining(" → ")))
                     .append("\n分隔符  ").append(rule.separator()).append(" · 共 ").append(material.length()).append(" 字节")
+                    .append("\n签名输入 SHA-256  ").append(material.inputDigest())
                     .append("\n写入  ").append(rule.signatureHeader()).append(" · 签名值已隐藏");
         }
         return new RequestInspection(out.toString(),JsonMessage.preview(material.input().replace("\r","␍")));

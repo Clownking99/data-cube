@@ -36,10 +36,19 @@ final class ApiOfflinePane extends OpsPage {
     private final ApiRuleEditor rule = new ApiRuleEditor(this::dirty);
     private final ApiMessageEditor body = new ApiMessageEditor(this,"check-body",this::dirty);
     private final ApiTemplate template;
+    private OpsHistoryPane.Row original;
+    private boolean fromFile;
+    private PublicSample.Result evidence;
+    private final Button append = button("check-append","追加到原交接单…",() -> attempt(this::append));
 
     ApiOfflinePane(ApiTemplate template) {
+        this(template,null);
+    }
+
+    ApiOfflinePane(ApiTemplate template,OpsHistoryPane.Row original) {
         super("api-offline");
         this.template = template;
+        this.original = original;
     }
 
     @Override void init() {
@@ -62,7 +71,9 @@ final class ApiOfflinePane extends OpsPage {
                 hint("时刻始终输入 Unix 毫秒，按规则换算后写入签名。不要填真实 Token 或生产凭据。")))),
                 tab("签名规则",scroll(rule.node())));
         explanation.getStyleClass().add("ops-warning");
-        var right = scroll(column(result,source,explanation,actual,digest,row(label("预期原文"),eol),reference,output,
+        show(append,original != null);
+        append.setTooltip(new Tooltip("载入本版公开对照文件并核对后，可手动追加分类结论。模板自检和编辑过的样例不参与交接。"));
+        var right = scroll(column(result,source,explanation,append,actual,digest,row(label("预期原文"),eol),reference,output,
                 hint("按原文字节核对。材料不同时只指出差异，不推断服务端失败原因。")));
         setTop(controls);
         setCenter(split(Orientation.HORIZONTAL,.52,left,right));
@@ -93,6 +104,8 @@ final class ApiOfflinePane extends OpsPage {
     }
 
     private void dirty() {
+        evidence = null;
+        append.setDisable(true);
         result.setText("材料已变化，请重新核对");
         source.setText(origin);
         suggested = null;
@@ -106,6 +119,7 @@ final class ApiOfflinePane extends OpsPage {
 
     private void clear() {
         origin = "手工对照";
+        fromFile = false;
         baseline = null;
         exactInput = null;
         for (TextInputControl item : List.of(key,path,time,nonce,headers,reference,output,actual,digest)) item.setText("");
@@ -116,6 +130,7 @@ final class ApiOfflinePane extends OpsPage {
     }
 
     private void sample(boolean mismatch) {
+        fromFile = false;
         origin = "内置演示 · 公开固定样例";
         load(new PublicVector(PublicSample.request(SignatureRule.demo()),PublicSample.CLOCK,PublicSample.NONCE,
                 PublicSample.EXPECTED_INPUT,PublicSample.EXPECTED_SIGNATURE),
@@ -126,12 +141,12 @@ final class ApiOfflinePane extends OpsPage {
 
     void openVector(Path file) {
         if (closed() || busy() || template == null) return;
-        key.clear();
-        dirty();
+        clear();
         background("正在核对模板版本、字段和材料…",
                 () -> PublicVector.read(template,TemplateFile.loadLocal(file,PublicVector.LIMIT)),vector -> {
                     origin = "本机对照文件 · "+template.label()+" · 来源需人工确认";
                     load(vector,"");
+                    fromFile = true;
                     check();
                 });
     }
@@ -170,11 +185,12 @@ final class ApiOfflinePane extends OpsPage {
         var changed = sameReference ? baseline.changedMaterial(request,instant,nonce.getText()) : java.util.Optional.<String>empty();
         boolean changedRule = sameReference && !request.signing().equals(baseline.request().signing());
         source.setText((sameReference ? origin : "手工对照 · 按当前预期值核对")+(changedRule ? " · 签名规则已修改" : ""));
-        String comparison = enabled ? PublicSample.compare(material,input,output.getText()) : "未启用签名 · 仅核对正文与动态头";
-        result.setText(changed.isPresent() ? "样例材料已变化 · "+changed.get() : comparison);
         boolean seconds = request.signing().unit() == SignatureRule.Unit.SECONDS;
         var other = seconds ? SignatureRule.Unit.MILLIS : SignatureRule.Unit.SECONDS;
-        if (enabled && changed.isEmpty() && material.matchesOtherTimestamp(input,other.value(instant))) {
+        var comparison = PublicSample.assess(material,input,output.getText(),other.value(instant));
+        result.setText(changed.isPresent() ? "样例材料已变化 · "+changed.get() :
+                enabled ? comparison.describe() : "未启用签名 · 仅核对正文与动态头");
+        if (enabled && changed.isEmpty() && comparison.result() == PublicSample.Result.TIME_UNIT) {
             suggested = other;
             changeUnit.setText(seconds ? "改用毫秒" : "改用秒");
             explanation.setText("签名原文仅时间戳单位不同 · " + (seconds ? "当前为秒，样例为毫秒。" : "当前为毫秒，样例为秒。"));
@@ -182,13 +198,30 @@ final class ApiOfflinePane extends OpsPage {
             show(changeUnit,true);
         }
         actual.setText(JsonMessage.preview(material.input().replace("\r","␍")));
-        digest.setText("正文 SHA-256\n"+material.digest()+(inputOnly ? "\n未填测试密钥，签名输出未核实"
+        digest.setText("正文 SHA-256\n"+material.digest()+(enabled ? "\n签名输入 SHA-256\n"+material.inputDigest() : "")
+                +(inputOnly ? "\n未填测试密钥，签名输出未核实"
                 : enabled ? "\n签名输出\n"+material.signature() : ""));
+        if (original != null && enabled && fromFile && sameReference && !changedRule && changed.isEmpty()
+                && comparison.result() != PublicSample.Result.MISSING_INPUT) {
+            evidence = comparison.result();
+            append.setDisable(false);
+        }
         status("签名输入 " + material.length() + " 字节 · 时间戳 " + material.timestamp()
                 + " · 正文 " + JsonMessage.utf8(request.body(),JsonMessage.REQUEST_BYTES).length + " 字节 · 仅本机计算");
     }
 
+    private void append() {
+        var outcome = evidence;
+        if (original != null && outcome != null && original.offer(this,outcome,() -> evidence == outcome)) {
+            evidence = null;
+            append.setDisable(true);
+            status("已追加本版公开样例的核对结论。实发结果保持原状。");
+        }
+    }
+
     @Override void dispose() {
+        original = null;
+        evidence = null;
         baseline = null;
         exactInput = null;
         key.setText("");

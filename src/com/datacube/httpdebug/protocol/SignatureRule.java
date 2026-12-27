@@ -86,6 +86,10 @@ public record SignatureRule(Algorithm algorithm, List<String> parts, Unit unit, 
 
     public record Material(String timestamp, String nonce, String digest, String input, String signature, int length,
                            int timestampOffset) {
+        public String inputDigest() {
+            return sha256(input.getBytes(java.nio.charset.StandardCharsets.UTF_8));
+        }
+
         /** Only substitute the declared field, never identical digits in a path, business value or body. */
         public boolean matchesOtherTimestamp(String expected, String other) {
             if (timestampOffset < 0 || expected == null || other.equals(timestamp)) return false;
