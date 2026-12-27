@@ -31,7 +31,8 @@ public final class PublicSample {
         }
         return JsonMessage.difference(expected, actual.input())
                 .map(difference -> "签名输入不同 · " + difference.describe())
-                .orElseGet(() -> signature == null || signature.isBlank() ? "输入逐字节相符，缺少预期输出"
+                .orElseGet(() -> actual.signature().isEmpty() ? "输入逐字节相符，签名输出未核实"
+                        : signature == null || signature.isBlank() ? "输入逐字节相符，缺少预期输出"
                         : signature.equals(actual.signature()) ? "与该对照样例一致" : "签名输入一致，输出不同");
     }
 }

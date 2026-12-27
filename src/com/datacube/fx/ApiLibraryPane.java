@@ -52,6 +52,7 @@ final class ApiLibraryPane extends OpsPage {
         var collection = column(wrap(primary("api-open-template","从模板新建",() -> withTemplate(owner::request)),
                         button("api-check-template","核对样例",() -> withTemplate(owner::offline)),
                         button("api-compare-versions","对比版本…",() -> withTemplate(this::compareVersions)),
+                        button("api-vector-blank","导出对照格式…",() -> withTemplate(this::exportVector)),
                         button("api-derive","派生新版",() -> withTemplate(owner::derive)),
                         button("api-import","导入…",() -> attempt(this::importTemplate)),
                         button("api-export","导出…",() -> withTemplate(this::exportTemplate))),
@@ -177,6 +178,19 @@ final class ApiLibraryPane extends OpsPage {
         Path to = choose(this,"导出到新文件","datacube-api-"+t.shortId()+".json");
         if (to == null) return;
         background("正在写入模板…", () -> { TemplateFile.saveNew(to,text); return true; }, done -> status("模板已导出，未带出现场绑定"));
+    }
+
+    private void exportVector(ApiTemplate template) {
+        String text = PublicVector.blank(template);
+        var preview = view("api-vector-preview","",12);
+        preview.setText(text);
+        if (!confirm(this,"导出公开对照格式",column(preview,
+                hint("请让合作方只填写公开样例、签名原文和预期输出。文件中没有密钥字段。不会导出当前调试数据。")),
+                "选择新文件")) return;
+        var to = choose(this,"保存为新的对照文件","datacube-vector-"+template.shortId()+".json");
+        if (to == null) return;
+        background("正在写入对照格式…",() -> { TemplateFile.saveNew(to,text); return true; },
+                ok -> status("已导出 "+template.label()+" 的对照格式。收到公开材料后请从「核对样例」载入。"));
     }
 
     private void selectService(Registration registration) {

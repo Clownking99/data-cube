@@ -102,6 +102,22 @@ public record SignatureRule(Algorithm algorithm, List<String> parts, Unit unit, 
     /** The caller passes business headers only. Authorization is injected after signing. */
     public Material sign(String method, String target, HttpFields business, byte[] body,
                          Instant instant, String randomValue, String key) {
+        return assemble(method,target,business,body,instant,randomValue,key,true);
+    }
+
+    /** Offline comparison only. This cannot produce a frozen or dispatchable request. */
+    public Material inputOnly(RequestRecipe sample, Instant instant, String randomValue) {
+        if (!equals(sample.signing()) || sample.auth() != RequestRecipe.Auth.NONE) {
+            throw new IllegalArgumentException("仅限当前规则的无授权对照样例");
+        }
+        var fields = new HttpFields();
+        for (var header : sample.headers()) fields.business(header.name(),header.value());
+        return assemble(sample.method(),sample.target(),fields,JsonMessage.utf8(sample.body(),JsonMessage.REQUEST_BYTES),
+                instant,randomValue,null,false);
+    }
+
+    private Material assemble(String method, String target, HttpFields business, byte[] body,
+                              Instant instant, String randomValue, String key, boolean computeOutput) {
         HttpFields.method(method);
         HttpFields.target(target);
         String stamp = timestampHeader.isEmpty() ? "" : unit.value(instant);
@@ -127,7 +143,7 @@ public record SignatureRule(Algorithm algorithm, List<String> parts, Unit unit, 
         int offset = index < 0 ? -1 : index * separator.value.length()
                 + values.subList(0, index).stream().mapToInt(String::length).sum();
         byte[] bytes = JsonMessage.utf8(input, 2 * JsonMessage.REQUEST_BYTES);
-        String value = algorithm == Algorithm.NONE ? "" : hmac(bytes, key);
+        String value = !computeOutput || algorithm == Algorithm.NONE ? "" : hmac(bytes, key);
         return new Material(stamp, nonce, digest, input, value, bytes.length, offset);
     }
 

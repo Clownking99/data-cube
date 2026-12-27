@@ -235,6 +235,17 @@ public final class ApiDesktopImageProbe {
         fx(() -> {
             check(HITS.get()==4 && NONCES.size()==3,"wrong receipt count");
             check(find(write,"api-send",Button.class).isDisabled(),"uncertain write can be resent");
+            tab(write,"api-results",2);
+            var sent = input(write,"api-sent");
+            int offset = sent.getText().indexOf("DEMO-7");
+            check(offset>=0,"missing sent receipt");
+            sent.selectRange(offset,offset+6);
+            fire(write,"api-to-data");
+            var lookup = current();
+            check(input(lookup,"ops-lookup-value").getText().equals("DEMO-7"),"sent value transfer");
+            check(find(lookup,"ops-run-lookup",Button.class).isDisabled(),"database read without preview");
+            tabs.getSelectionModel().select(tabs.getTabs().stream().filter(t -> t.getContent()==write).findFirst().orElseThrow());
+            layout();
             tab(write,"api-results",3);
             String text = input(write,"api-handoff").getText();
             check(text.contains("服务端结果未知") && !text.contains("DEMO-7") && !text.contains(DEMO_TOKEN),
@@ -247,6 +258,36 @@ public final class ApiDesktopImageProbe {
         check(HITS.get()==4 && fx(() -> !find(write,"api-send",Button.class).isDisabled()),
                 "acknowledging the result must not replay");
         System.out.println("PASS packaged form, custom Token GET, typed JSON receipt, Base64 HMAC, lost response and no replay");
+    }
+
+    private static void verifyOfflineVector(Path guide) throws Exception {
+        var examples = guide.resolve("examples");
+        var template = TemplateFile.read(TemplateFile.loadLocal(examples.resolve("01-outbound.json"),TemplateFile.LIMIT));
+        var page = fx(() -> {
+            ops.offline(template);
+            var inspector = (ApiOfflinePane)current();
+            check(find(inspector,"check-source",Label.class).getText().contains("模板自检"),"self-check must be labelled");
+            inspector.openVector(examples.resolve("04-outbound-vector.json"));
+            return inspector;
+        });
+        settle(page);
+        fx(() -> {
+            String result = find(page,"check-result",Label.class).getText();
+            check(result.contains("输入逐字节相符") && result.contains("输出未核实"),"no-key comparison");
+            tab(page,"check-tabs",1);
+            check(input(page,"check-key").getText().isEmpty(),"fixture inherited a key");
+            input(page,"check-key").setText("DataCube-public-fixture-only-2026");
+            fire(page,"check-run");
+            check(find(page,"check-result",Label.class).getText().contains("与该对照样例一致"),"independent reference");
+            tab(page,"check-tabs",0);
+            input(page,"check-body").appendText(" ");
+            fire(page,"check-run");
+            check(find(page,"check-result",Label.class).getText().contains("正文不同"),"payload mismatch");
+            check(HITS.get()==0,"offline check triggered network");
+            fire(page,"check-clear");
+            return null;
+        });
+        System.out.println("PASS isolated external vector, comparison without a key, explicit test key and payload drift");
     }
 
     private static void rehearse(HttpsServer peer,Path home,Path guide) throws Exception {
@@ -269,6 +310,7 @@ public final class ApiDesktopImageProbe {
             check(input(offline,"check-digest").getText().contains(PublicSample.EXPECTED_SIGNATURE),"public fixture");
             return null;
         });
+        verifyOfflineVector(guide);
         var catalog = ops.load();
         ApiTemplate t = TemplateFile.read(TemplateFile.write(ApiTemplate.sample()));
         String endpoint = "https://127.0.0.1:" + peer.getAddress().getPort()+"/ops";

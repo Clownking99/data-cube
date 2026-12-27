@@ -2,9 +2,11 @@ package com.datacube.fx;
 
 import com.datacube.httpdebug.protocol.*;
 import com.datacube.httpdebug.workspace.ApiTemplate;
+import com.datacube.httpdebug.workspace.PublicVector;
 import com.datacube.httpdebug.workspace.TemplateFile;
 import javafx.geometry.Orientation;
 import javafx.scene.control.*;
+import java.nio.file.Path;
 import java.util.List;
 import java.util.stream.Collectors;
 
@@ -25,6 +27,10 @@ final class ApiOfflinePane extends OpsPage {
     private final TextArea digest = view("check-digest","摘要与输出",5);
     private final Label result = title("待核对");
     private final Label explanation = label("");
+    private final Label source = hint("");
+    private PublicVector baseline;
+    private String exactInput;
+    private String origin = "手工对照";
     private final Button changeUnit = button("check-use-seconds","改用秒",this::applySuggestion);
     private SignatureRule.Unit suggested;
     private final ApiRuleEditor rule = new ApiRuleEditor(this::dirty);
@@ -39,10 +45,16 @@ final class ApiOfflinePane extends OpsPage {
     @Override void init() {
         result.setId("check-result");
         explanation.setId("check-explanation");
+        source.setId("check-source");
+        var loadFile = button("check-open-vector","载入公开对照…",() -> attempt(() -> {
+            Path file = choose(this,"选择本模板版本的公开对照文件",null);
+            if (file != null) openVector(file);
+        }));
+        show(loadFile,template != null && template.signing().algorithm() != SignatureRule.Algorithm.NONE);
         var controls = column(wrap(title("离线签名核对"),hint("仅本机计算 · 不发送请求")),
                 row(method,fill(path)),
                 wrap(primary("check-run","本地核对",() -> attempt(this::check)),
-                        changeUnit,
+                        changeUnit,loadFile,
                         button("check-reset","载入公开反例",() -> sample(true)),
                         button("check-clear","清空材料",this::clear)));
         var left = tabs("check-tabs",tab("JSON 正文",body.node()),tab("固定参数",scroll(column(
@@ -50,20 +62,25 @@ final class ApiOfflinePane extends OpsPage {
                 hint("时刻始终输入 Unix 毫秒，按规则换算后写入签名。不要填真实 Token 或生产凭据。")))),
                 tab("签名规则",scroll(rule.node())));
         explanation.getStyleClass().add("ops-warning");
-        var right = scroll(column(result,explanation,actual,digest,row(label("预期原文"),eol),reference,output,
+        var right = scroll(column(result,source,explanation,actual,digest,row(label("预期原文"),eol),reference,output,
                 hint("按原文字节核对。材料不同时只指出差异，不推断服务端失败原因。")));
         setTop(controls);
         setCenter(split(Orientation.HORIZONTAL,.52,left,right));
+        controls.disableProperty().bind(busyProperty());
+        getCenter().disableProperty().bind(busyProperty());
+        reference.textProperty().addListener((o,a,b) -> exactInput = null);
         for (TextInputControl input : List.of(headers,path,time,nonce,key,reference,output)) {
             input.textProperty().addListener((o,old,v) -> dirty());
         }
         method.valueProperty().addListener((o,a,b) -> dirty());
-        eol.valueProperty().addListener((o,a,b) -> dirty());
+        eol.valueProperty().addListener((o,a,b) -> { exactInput = null; dirty(); });
         if (template == null) sample(true);
         else {
             var request = template.synthetic();
             var expected = TemplateFile.syntheticCheck(template);
-            load(request, expected.input(), expected.signature(), switch (request.signing().keyFormat()) {
+            origin = "模板自检 · "+template.label()+" · 仅使用本机生成的合成材料";
+            load(new PublicVector(request,PublicSample.CLOCK,PublicSample.NONCE,expected.input(),expected.signature()),
+                    switch (request.signing().keyFormat()) {
                 case UTF8 -> "example"; case HEX -> "6578616d706c65"; case BASE64 -> "ZXhhbXBsZQ==";
             });
             attempt(this::check);
@@ -77,6 +94,7 @@ final class ApiOfflinePane extends OpsPage {
 
     private void dirty() {
         result.setText("材料已变化，请重新核对");
+        source.setText(origin);
         suggested = null;
         show(changeUnit,false);
         explanation.setText("");
@@ -87,31 +105,53 @@ final class ApiOfflinePane extends OpsPage {
     }
 
     private void clear() {
+        origin = "手工对照";
+        baseline = null;
+        exactInput = null;
         for (TextInputControl item : List.of(key,path,time,nonce,headers,reference,output,actual,digest)) item.setText("");
+        eol.setValue("LF");
         body.load("");
         rule.apply(SignatureRule.none());
         dirty();
     }
 
     private void sample(boolean mismatch) {
-        load(PublicSample.request(SignatureRule.demo()),PublicSample.EXPECTED_INPUT,PublicSample.EXPECTED_SIGNATURE,
+        origin = "内置演示 · 公开固定样例";
+        load(new PublicVector(PublicSample.request(SignatureRule.demo()),PublicSample.CLOCK,PublicSample.NONCE,
+                PublicSample.EXPECTED_INPUT,PublicSample.EXPECTED_SIGNATURE),
                 "DataCube-public-fixture-only-2026");
         if (mismatch) rule.setUnit(SignatureRule.Unit.MILLIS);
         attempt(this::check);
     }
 
-    private void load(RequestRecipe request, String input, String mac, String secret) {
+    void openVector(Path file) {
+        if (closed() || busy() || template == null) return;
+        key.clear();
+        dirty();
+        background("正在核对模板版本、字段和材料…",
+                () -> PublicVector.read(template,TemplateFile.loadLocal(file,PublicVector.LIMIT)),vector -> {
+                    origin = "本机对照文件 · "+template.label()+" · 来源需人工确认";
+                    load(vector,"");
+                    check();
+                });
+    }
+
+    private void load(PublicVector vector, String secret) {
+        var request = vector.request();
+        String input = vector.expectedInput();
         method.setValue(request.method());
         path.setText(request.target());
         headers.setText(request.headers().stream().map(h -> h.name()+": "+h.value()).collect(Collectors.joining("\n")));
         body.load(request.body());
         rule.apply(request.signing());
-        time.setText(Long.toString(PublicSample.CLOCK.toEpochMilli()));
-        nonce.setText(PublicSample.NONCE);
+        time.setText(Long.toString(vector.fixed().toEpochMilli()));
+        nonce.setText(vector.nonce());
         key.setText(secret);
-        reference.setText(input.replace("\r\n","\n"));
+        reference.setText(input.replace("\r\n","\n").replace('\r','\n'));
         eol.setValue(input.contains("\r\n") ? "CRLF" : "LF");
-        output.setText(mac);
+        exactInput = input;
+        output.setText(vector.expectedOutput());
+        baseline = vector;
     }
 
     private void check() {
@@ -119,16 +159,22 @@ final class ApiOfflinePane extends OpsPage {
         var request = new RequestRecipe(method.getValue(),path.getText(),body.raw(),ApiMessageEditor.headers(headers.getText()),
                 RequestRecipe.Auth.NONE,"",rule.read(),RequestRecipe.ResponseRule.NONE);
         var instant = SignatureRule.Unit.MILLIS.parse(time.getText());
-        var frozen = request.freeze("",instant,nonce.getText(),
-                new RequestRecipe.Authorization("",key.getText(),null));
-        var material = frozen.material();
-        String input = reference.getText();
-        if (eol.getValue().equals("CRLF")) input = input.replace("\n","\r\n");
         boolean enabled = request.signing().algorithm() != SignatureRule.Algorithm.NONE;
-        result.setText(enabled ? PublicSample.compare(material,input,output.getText()) : "未启用签名 · 仅核对正文与动态头");
+        boolean inputOnly = enabled && key.getText().isEmpty();
+        var material = inputOnly ? request.signing().inputOnly(request,instant,nonce.getText())
+                : request.freeze("",instant,nonce.getText(),new RequestRecipe.Authorization("",key.getText(),null)).material();
+        String input = exactInput != null ? exactInput : eol.getValue().equals("CRLF")
+                ? reference.getText().replace("\n","\r\n") : reference.getText();
+        boolean sameReference = baseline != null && baseline.expectedInput().equals(input)
+                && baseline.expectedOutput().equals(output.getText());
+        var changed = sameReference ? baseline.changedMaterial(request,instant,nonce.getText()) : java.util.Optional.<String>empty();
+        boolean changedRule = sameReference && !request.signing().equals(baseline.request().signing());
+        source.setText((sameReference ? origin : "手工对照 · 按当前预期值核对")+(changedRule ? " · 签名规则已修改" : ""));
+        String comparison = enabled ? PublicSample.compare(material,input,output.getText()) : "未启用签名 · 仅核对正文与动态头";
+        result.setText(changed.isPresent() ? "样例材料已变化 · "+changed.get() : comparison);
         boolean seconds = request.signing().unit() == SignatureRule.Unit.SECONDS;
         var other = seconds ? SignatureRule.Unit.MILLIS : SignatureRule.Unit.SECONDS;
-        if (enabled && material.matchesOtherTimestamp(input,other.value(instant))) {
+        if (enabled && changed.isEmpty() && material.matchesOtherTimestamp(input,other.value(instant))) {
             suggested = other;
             changeUnit.setText(seconds ? "改用毫秒" : "改用秒");
             explanation.setText("签名原文仅时间戳单位不同 · " + (seconds ? "当前为秒，样例为毫秒。" : "当前为毫秒，样例为秒。"));
@@ -136,12 +182,15 @@ final class ApiOfflinePane extends OpsPage {
             show(changeUnit,true);
         }
         actual.setText(JsonMessage.preview(material.input().replace("\r","␍")));
-        digest.setText("正文 SHA-256\n"+material.digest()+(enabled ? "\n签名输出\n"+material.signature() : ""));
+        digest.setText("正文 SHA-256\n"+material.digest()+(inputOnly ? "\n未填测试密钥，签名输出未核实"
+                : enabled ? "\n签名输出\n"+material.signature() : ""));
         status("签名输入 " + material.length() + " 字节 · 时间戳 " + material.timestamp()
-                + " · 正文 " + frozen.body().length + " 字节 · 仅本机计算");
+                + " · 正文 " + JsonMessage.utf8(request.body(),JsonMessage.REQUEST_BYTES).length + " 字节 · 仅本机计算");
     }
 
     @Override void dispose() {
+        baseline = null;
+        exactInput = null;
         key.setText("");
         body.dispose();
         headers.setText("");

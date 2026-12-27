@@ -2,6 +2,9 @@ package com.datacube.fx;
 
 import com.datacube.httpdebug.protocol.RequestRecipe;
 import com.datacube.httpdebug.protocol.SignatureRule;
+import com.datacube.httpdebug.protocol.JsonMessage;
+import com.datacube.httpdebug.protocol.PublicSample;
+import com.datacube.httpdebug.workspace.PublicVector;
 import com.datacube.httpdebug.tools.LookupJdbcFixture;
 import com.datacube.httpdebug.workspace.ApiTemplate;
 import com.datacube.httpdebug.workspace.ApiWorkspace;
@@ -55,6 +58,47 @@ class ApiReconciliationTest {
         var revoked = workspace.allowQuery(approved,QUERY,false);
         assertFalse(ApiFollowUp.accepts(workspace.snapshot(),approved,QUERY));
         assertFalse(ApiFollowUp.accepts(workspace.snapshot(),revoked,QUERY));
+    }
+
+    @Test void loadingPublicMaterialClearsOldKeysAndComparesExactMixedLineEndings() throws Exception {
+        var rule = new SignatureRule(SignatureRule.Algorithm.HMAC_SHA256,List.of("method","body"),
+                SignatureRule.Unit.SECONDS,SignatureRule.Separator.CRLF,SignatureRule.Output.HEX,SignatureRule.KeyFormat.UTF8,
+                "","","X-Signature");
+        var template = ApiTemplate.capture("演练","混合换行","1",Risk.QUERY,PublicSample.request(rule));
+        var vector = (tools.jackson.databind.node.ObjectNode)JsonMessage.parse(PublicVector.blank(template));
+        vector.put("bodyUtf8",PublicSample.BODY).put("expectedInput","POST\r\n"+PublicSample.BODY)
+                .put("expectedOutput",PublicSample.compute(rule).signature());
+        var file = Files.writeString(dir.resolve("vector.json"),vector.toString());
+        var inspector = fx(() -> {
+            var page = new ApiOfflinePane(template);
+            new Scene(new StackPane(page),900,600);
+            page.init();
+            assertTrue(find(page,"check-source",Label.class).getText().contains("模板自检"));
+            find(page,"check-tabs",TabPane.class).getSelectionModel().select(1);
+            input(page,"check-key").setText("prior-example");
+            page.openVector(file);
+            return page;
+        });
+        try {
+            await(inspector);
+            fx(() -> {
+                var result = find(inspector,"check-result",Label.class);
+                assertTrue(result.getText().contains("输出未核实"),inspector.notice.getText());
+                assertTrue(input(inspector,"check-key").getText().isEmpty());
+                assertTrue(find(inspector,"check-source",Label.class).getText().contains("本机对照文件"));
+                input(inspector,"check-key").setText("DataCube-public-fixture-only-2026");
+                fire(inspector,"check-run");
+                assertEquals("与该对照样例一致",result.getText());
+                find(inspector,"check-tabs",TabPane.class).getSelectionModel().select(0);
+                input(inspector,"check-body").appendText(" ");
+                fire(inspector,"check-run");
+                assertTrue(result.getText().contains("第 81 字节"));
+                fire(inspector,"check-clear");
+                assertTrue(input(inspector,"check-expected").getText().isEmpty());
+                assertTrue(input(inspector,"check-actual").getText().isEmpty());
+                return null;
+            });
+        } finally { fx(() -> { inspector.finalizeOnFx(); return null; }); }
     }
 
     @Test void templateReviewUsesSelectedBaseAndDoesNotAlterThePortableDocument() throws Exception {
