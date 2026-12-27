@@ -1,0 +1,171 @@
+{
+  "schema": "datacube.toolbox.local-verification/2",
+  "date": "2026-12-27",
+  "base": "82f6a7007bd3772a31d8834a8113cde59eca881e",
+  "platform": "Windows x64",
+  "jdk": "25.0.1",
+  "gradle": "9.2.0",
+  "localPreviewVersion": "3.2.18",
+  "application": {
+    "commit": "4b87610aa3051ba0a5ada1b62eac0bff786991b9",
+    "exact": 255,
+    "eolOnly": 887,
+    "results": {
+      "retry-f0b0203006": {
+        "inputs": 1142,
+        "sha256": "4ef4f5270a3cfc97c32f03677d3076509ba48eaf0f7831fbe8911bc8bde75101",
+        "command": "--offline --no-daemon --console=plain --max-workers=4 -PappVersion=3.2.18 -I scripts/verification/isolated.gradle test --tests com.datacube.httpdebug.* --tests com.datacube.fx.Api*Test --tests com.datacube.fx.Ops*Test",
+        "main": {
+          "suites": 22,
+          "passed": 190,
+          "tests": 190,
+          "skips": 0,
+          "failures": 0,
+          "errors": 0,
+          "skipped": []
+        }
+      },
+      "all-f304976be6": {
+        "inputs": 1142,
+        "sha256": "4ef4f5270a3cfc97c32f03677d3076509ba48eaf0f7831fbe8911bc8bde75101",
+        "command": "--offline --no-daemon --console=plain --max-workers=4 -PappVersion=3.2.18 -I scripts/verification/isolated.gradle test --tests com.datacube.httpdebug.* --tests com.datacube.export.SafeResultFilePublisherIdentityTest --tests com.datacube.fx.Api*Test --tests com.datacube.fx.Ops*Test --tests com.datacube.fx.*Workspace*Test --tests com.datacube.fx.*Close*Test --tests com.datacube.fx.*Shutdown*Test --tests com.datacube.config.AppSettingsTest --tests com.datacube.redis.RedisSessionManagerTest --tests com.datacube.fx.SettingsDialogProxyTest --tests com.datacube.fx.AppShell*Test",
+        "main": {
+          "suites": 54,
+          "passed": 468,
+          "tests": 468,
+          "skips": 0,
+          "failures": 0,
+          "errors": 0,
+          "skipped": []
+        }
+      },
+      "image-ea723821b1": {
+        "inputs": 1142,
+        "sha256": "4ef4f5270a3cfc97c32f03677d3076509ba48eaf0f7831fbe8911bc8bde75101",
+        "command": "--offline --no-daemon --console=plain --max-workers=4 -PappVersion=3.2.18 -I scripts/verification/isolated.gradle jpackageImage"
+      },
+      "full-0cae50761f": {
+        "inputs": 1142,
+        "sha256": "4ef4f5270a3cfc97c32f03677d3076509ba48eaf0f7831fbe8911bc8bde75101",
+        "command": "--offline --no-daemon --console=plain --max-workers=4 -PappVersion=3.2.18 -I scripts/verification/isolated.gradle clean :buildSrc:test --rerun test",
+        "main": {
+          "suites": 463,
+          "passed": 6632,
+          "tests": 6635,
+          "skips": 3,
+          "failures": 0,
+          "errors": 0,
+          "skipped": [
+            "com.datacube.redis.RedisLiveIntegrationTest#standaloneRedisSupportsFiveTypesScanTtlAndLifecycle()",
+            "com.datacube.schemadiff.SchemaDiffLiveIntegrationTest#oracleSafeDeploymentConvergesInDisposableSchemas()",
+            "com.datacube.schemadiff.SchemaDiffLiveIntegrationTest#postgresqlSafeDeploymentConvergesInDisposableSchemas()"
+          ]
+        },
+        "buildSrc": {
+          "suites": 1,
+          "passed": 8,
+          "tests": 8,
+          "skips": 0,
+          "failures": 0,
+          "errors": 0,
+          "skipped": []
+        }
+      }
+    }
+  },
+  "exercise": {
+    "commit": "8feb9d886d7c29809a2ce03336740bdf15c642f7",
+    "reproducibleCompanion": true,
+    "inputs": {
+      "scripts/pilot/build.py": "ab21bf78901919d78cff8b1e893c7443d5e9d4d7901b1ac32e53c16939a0dad0",
+      "scripts/pilot/LocalPilot.java": "1faa915582e67ab7a12a0bd2347625d29b4a661011c5173a55bae3da0fc4228f",
+      "scripts/pilot/PilotWindow.java": "8f4db039d039012284ac37183d1d2ae149092c595e81c08eb525fe5d07597e31",
+      "scripts/pilot/PilotTest.java": "20080f6987b8fbcb36e207700e844d4ef06a95d429214d2942ae0c221d087ac6",
+      "scripts/pilot/PilotContractTest.java": "223e0a528dbfc1a34f41b5ca0897816f2d92492829e7c2995a37d096236ea295",
+      "scripts/pilot/CatalogRoundTrip.java": "afebd33545edd9f8de305bd1e7eaadda5b25543a4fd1c5c2e1c4b3184f716474",
+      "scripts/pilot/CatalogBundleCheck.java": "1417e29a07e45ea90d6ef690006b905e39e0d62513a343d5cac8b39c86de0d18",
+      "scripts/pilot/Start-Local-Pilot.cmd": "683a3f2d999953719af0ebf340c83ddcf68ef31f11dcf85d1dd874a5f541819f",
+      "scripts/pilot/README.md": "0a00b1cf1ad7cacfc2bab020ed4d4c9bff4f2a029c327a2f97c2df936ac21422",
+      "scripts/pilot/05-receipt-status.json": "091719ec91dcd76f6894f3026eab94ed68f422166fbdb1588fefe5acf637a60e",
+      "docs/product/intranet-toolbox/examples/01-outbound.json": "a9bc0a7e944f9f9508b68ac421de164a1bc2716e9c11c4367bc335e42a390915",
+      "docs/product/intranet-toolbox/examples/02-stock.json": "51ee7cb66a341bbfd1c8d048e3bb8eb3e102496006d3aff5df8e68297d84c496",
+      "docs/product/intranet-toolbox/examples/03-receipt.json": "c9898e3ee47c5fc145e62fe628812cdbf872609c9694dc455cd2d80c4d4ea8a7"
+    },
+    "image": {
+      "DataCube.exe": "b66da0459931deb685caded90919f76e400058d15c94fda616922eb34c1910d7",
+      "app/DataCube.cfg": "84d923613130c705f8da4323f5e37259d97f68d3bc1b9d1de945c2bbe104b882",
+      "runtime/lib/modules": "a5f0893cd5e27152a20ff608687cd0ae24180503e4b062a7f5e15cf1a9334153",
+      "runtime/bin/java.exe": "4e53d44e2deac30eb505da1d11a1eb3316291d7d20a20313271966de8a961334",
+      "runtime/bin/keytool.exe": "b5588dc323a1ea84735b4dbdc6d9c6829ce024f7c4ea9398f14d3afe383a9187",
+      "runtime/bin/javaw.exe": "ec36040a659af72bbdd1a4049710697154850a6acb715679bf8c444662072efd"
+    },
+    "pilot": {
+      "pilot.jar": "35cb68878c608d43cd8090582480a6f1c071ff670ac088636d707dd2488ff156",
+      "README.md": "2aad8bb5b07ed8f5ed81625ab3e6fc6107ec69446e89a4f951c3f8fa053e6ee1",
+      "Start-Local-Pilot.cmd": "f4a7cf3bcac56f253d8b46cc169920fa2896ba7f3bc4b92b6c07f4ed1dc4bed2"
+    },
+    "previous": {
+      "lib/modules": "a545b3e3d056a7e6ea068784b3af284c92449254cb16a449fc1008509885c6dd",
+      "bin/java.exe": "d412ea875f8d8441db42c15dfacb52d95e76ceaee72d58f4ef81c7a9e5836707"
+    },
+    "bundled": true
+  },
+  "catalogRoundTrip": [
+    "v3.2.17 create and export CRLF handoff",
+    "preview upgrade",
+    "preview install bundle",
+    "v3.2.17 read and revoke",
+    "preview reopen and fresh import",
+    "preview verify handoff, navigation, idempotent import and 256-version limit"
+  ],
+  "previousPortableSha256": "258a6315d8f14e7696991fda060f0a40df194b3b8aa3f9fde44eea36a397f6dc",
+  "archives": [
+    {
+      "name": "DataCube-ops-preview-3-2-18-4b87610aa3-win64.zip",
+      "entries": 217,
+      "bytes": 47247256,
+      "sha256": "4adedd4fa7a5303b82a47af48ea69e0eeae3a452ee17903911ff8fa3fda58c47"
+    },
+    {
+      "name": "DataCube-ops-pilot-kit.zip",
+      "entries": 16,
+      "bytes": 441954,
+      "sha256": "094e05103b3e9787a47cba897938c197f4722510804e6594f2c4f05fe1b20099"
+    }
+  ],
+  "standaloneWorkbookSha256": "6437c57b6ef0044c7d0c26ca867d560855cee15fc91ba660e68908c98e2bf4ae",
+  "offlineGuideSha256": "91517087d16a0a0eeced3aaaa67a41fc6809b883b7a693d7b604db8044e6f5d5",
+  "guideViews": [
+    "curl",
+    "narrow",
+    "receive",
+    "wide"
+  ],
+  "observedWebRequestsInGuide": 0,
+  "screens": {
+    "run": "render-ab344e56",
+    "count": 32
+  },
+  "nativeSmoke": {
+    "archiveSha256": "4adedd4fa7a5303b82a47af48ea69e0eeae3a452ee17903911ff8fa3fda58c47",
+    "windowExited": true,
+    "mainReached": true,
+    "closeMilliseconds": 655,
+    "imageFiles": 217,
+    "exit": 0,
+    "revision": "3-2-18-4b87610aa3"
+  },
+  "exerciseSmoke": {
+    "windowExited": true,
+    "closeMilliseconds": 511,
+    "exit": 0,
+    "keyDeleted": true,
+    "loopbackReleased": true,
+    "archiveSha256": "4adedd4fa7a5303b82a47af48ea69e0eeae3a452ee17903911ff8fa3fda58c47",
+    "title": "DataCube · 本机演练 · 仅使用合成数据"
+  },
+  "liveDatabases": false,
+  "partnerEndpoints": false,
+  "externalPilotCompleted": false,
+  "published": false
+}
