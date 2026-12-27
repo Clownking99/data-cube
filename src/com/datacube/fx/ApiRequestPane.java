@@ -26,6 +26,7 @@ import static com.datacube.httpdebug.workspace.ServiceBinding.*;
 final class ApiRequestPane extends OpsPage {
     private final OpsWorkbench owner;
     private final ApiTemplate template;
+    private CurlDraft curl;
     private final Registration initial;
     private final ComboBox<Registration> sites = new ComboBox<>();
     private final TextField temporary = input("api-temporary","服务根地址 · https://host:port[/prefix]");
@@ -75,6 +76,8 @@ final class ApiRequestPane extends OpsPage {
     }
 
     ApiRequestPane derive(ApiTemplate from) { derivedFrom = from; return this; }
+
+    ApiRequestPane fromCurl(CurlDraft draft) { curl = draft; return this; }
 
     ApiRequestPane prepared(ApiFollowUp.Plan draft) { queryDraft = draft; return this; }
 
@@ -127,6 +130,7 @@ final class ApiRequestPane extends OpsPage {
             owner.tools(0,form.body());
         }));
         var more = SqlActionMenus.menu("更多","api-more",save,compare,
+                button("api-from-curl","从 cURL 新建请求…",() -> attempt(owner::importCurl)),
                 button("api-to-time","选中值换算时间",() -> attempt(() -> transfer(1))),
                 button("api-to-logs","按本次时间窗查日志…",() -> attempt(() -> transfer(2))),
                 button("api-to-query","选中单号带入查询模板…",() -> attempt(this::followUp)),
@@ -190,10 +194,6 @@ final class ApiRequestPane extends OpsPage {
             bound = workspace.isCurrent(initial) ? initial : null;
             owner.refresh();
             bind(bound);
-            if (derivedFrom != null) {
-                form.derive(derivedFrom);
-                status("已从 "+derivedFrom.label()+" 生成可编辑草稿，未沿用凭据、现场或生产许可。");
-            }
             if (initial != null && bound == null) warning("现场绑定已变化，请重新选择");
             modified = false;
             if (queryDraft != null) {
@@ -339,6 +339,13 @@ final class ApiRequestPane extends OpsPage {
         bind(next);
     }
 
+    private void resetPayload() {
+        form.resetPayload();
+        // Re-seed only the immutable protocol shape. No edits, credentials or previous site survive.
+        if (curl != null) form.derive(curl.structure());
+        else if (derivedFrom != null) form.derive(derivedFrom);
+    }
+
     private void bind(Registration next) {
         if (uncertain) { warning("请先核对上次处理状态"); return; }
         filling = true;
@@ -348,7 +355,7 @@ final class ApiRequestPane extends OpsPage {
             addressLocked = false;
             sites.setValue(next);
             temporary.setText("");
-            form.resetPayload();
+            resetPayload();
             endpoint.setText(next == null ? "" : next.service().baseUrl());
             endpoint.setTooltip(next == null ? null : new Tooltip(next.service().caption()+"\n"+next.service().baseUrl()));
             show(endpoint,next != null);
@@ -363,12 +370,16 @@ final class ApiRequestPane extends OpsPage {
         status((template == null ? "" : template.label()+" · 合成参数待核对 · ") +
                 (next == null ? "先填写服务根地址，或选择现场。切换将清除凭据、业务值和响应。"
                 : next.service().caption()+" · 仅本页绑定。切换前请保留需要的脱敏记录。"));
+        if (derivedFrom != null) status("已从 "+derivedFrom.label()+" 生成可编辑草稿，使用合成参数，未沿用凭据或许可。");
+        if (curl != null) warning("cURL 结构草稿 · 已替换业务值。请补齐参数、鉴权和签名后再预览。"
+                +(curl.manualHeaders().isEmpty() ? "" : "有 "+curl.manualHeaders().size()+" 个可能与签名相关的头未带入。"));
         controls();
     }
 
     private void updateTitle() {
         if (tab == null) return;
-        String name = template == null ? "新建请求" : template.name()+" v"+template.version();
+        String name = template != null ? template.name()+" v"+template.version()
+                : curl != null ? "cURL 草稿" : derivedFrom != null ? derivedFrom.name()+" · 新版草稿" : "新建请求";
         String target = bound == null ? "API" : bound.service().environment()+" · "+bound.service().site();
         tab.setText(target+" · "+name);
         tab.setTooltip(new Tooltip((bound == null ? "临时联调" : bound.service().caption())+"\n"+name));
@@ -395,7 +406,7 @@ final class ApiRequestPane extends OpsPage {
                 show(temporary,true);
                 temporary.clear();
                 clearInspection();
-                form.resetPayload();
+                resetPayload();
                 modified = false;
                 updateTitle();
                 forgetResults();

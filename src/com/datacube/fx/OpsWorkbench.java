@@ -6,6 +6,7 @@ import com.datacube.httpdebug.workspace.ApiTemplate;
 import com.datacube.httpdebug.workspace.ApiWorkspace;
 import com.datacube.httpdebug.workspace.TemplateNavigation;
 import com.datacube.httpdebug.workspace.TemplateBundle;
+import com.datacube.httpdebug.workspace.CurlDraft;
 import com.datacube.service.ConnectionManager;
 import com.datacube.spi.model.ConnConfig;
 import javafx.application.Platform;
@@ -190,6 +191,16 @@ final class OpsWorkbench {
     void derive(ApiTemplate template) {
         showApis.run();
         open("API · 新版本草稿", () -> new ApiRequestPane(this,null,null).derive(template));
+    }
+
+    void importCurl() {
+        showApis.run();
+        open("导入 cURL",() -> new ApiCurlPane(this));
+    }
+
+    void fromCurl(CurlDraft draft) {
+        showApis.run();
+        open("API · cURL 草稿",() -> new ApiRequestPane(this,null,null).fromCurl(draft));
     }
 
     void followUp(ApiWorkspace.Registration binding, ApiFollowUp.Plan plan) {

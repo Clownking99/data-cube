@@ -92,11 +92,14 @@ final class ApiLibraryPane extends OpsPage {
                 navigationWarning,fill(list),count);
         var collection = column(wrap(primary("api-open-template","从模板新建",() -> withTemplate(owner::request)),
                         button("api-check-template","核对样例",() -> withTemplate(owner::offline)),
-                        button("api-compare-versions","对比版本…",() -> withTemplate(this::compareVersions)),
-                        button("api-vector-blank","导出对照格式…",() -> withTemplate(this::exportVector)),
-                        button("api-derive","派生新版",() -> withTemplate(owner::derive)),
+                        SqlActionMenus.menu("版本","api-versions",
+                                button("api-compare-versions","对比版本…",() -> withTemplate(this::compareVersions)),
+                                button("api-derive","派生新版",() -> withTemplate(owner::derive))),
                         button("api-import","导入模板或包…",() -> attempt(this::importTemplate)),
-                        button("api-export","导出模板…",() -> withTemplate(this::exportTemplate)),
+                        button("api-import-curl","导入 cURL",owner::importCurl),
+                        SqlActionMenus.menu("导出","api-export-menu",
+                                button("api-export","导出模板…",() -> withTemplate(this::exportTemplate)),
+                                button("api-vector-blank","导出对照格式…",() -> withTemplate(this::exportVector))),
                         button("api-bundle","制作联调包…",() -> withTemplate(owner::pack))),
                 fill(split(Orientation.HORIZONTAL,.41,directory,column(title("可分享内容"),fill(preview)))),
                 hint("模板只包含类型、规则和公开合成样例。每个版本独立保留，双击左栏可重新打开旧版。"));

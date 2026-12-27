@@ -241,6 +241,95 @@ class ApiLibraryFlowTest {
         assertEquals(book.snapshot(),new ApiWorkspace(file).snapshot());
     }
 
+    @Test void curlNeedsCurrentReviewOpensAnUnboundTabAndOnlyRestoresSyntheticStructureOnSiteChange() throws Exception {
+        var file = dir.resolve("catalog.json");
+        var book = new ApiWorkspace(file);
+        var first = book.register(new ServiceBinding("演练甲",ServiceBinding.Environment.TEST,"甲",
+                "https://first.example.invalid","","","","",""),null);
+        var second = book.register(new ServiceBinding("演练乙",ServiceBinding.Environment.STAGING,"乙",
+                "https://second.example.invalid","","","","",""),null);
+        var before = Files.readAllBytes(file);
+        try (var ui = fx(() -> new Window(file))) {
+            var library = ui.library();
+            var importer = fx(() -> {
+                find(ui.root,"ops-default-site",ComboBox.class).getSelectionModel().selectFirst();
+                fire(library,"api-import-curl");
+                var page = ui.active(ApiCurlPane.class);
+                fire(page,"curl-example");
+                fire(page,"curl-parse");
+                return page;
+            });
+            await(importer);
+            fx(() -> {
+                assertTrue(input(importer,"curl-input").getText().isEmpty());
+                var text = input(importer,"curl-preview").getText();
+                for (String value : List.of("X-Timestamp","X-Tenant-Id","未绑定","Bearer","warehouse=example")) {
+                    assertTrue(text.contains(value),value);
+                }
+                for (String hidden : List.of("DEMO-001","demo.example.invalid","1700000000","Bearer sample")) {
+                    assertFalse(text.contains(hidden),hidden);
+                }
+                assertTrue(find(importer,"curl-create",Button.class).isDisabled());
+                find(importer,"curl-reviewed",CheckBox.class).fire();
+                assertFalse(find(importer,"curl-create",Button.class).isDisabled());
+                input(importer,"curl-input").setText("curl -o @synthetic-raw");
+                assertTrue(input(importer,"curl-preview").getText().isEmpty());
+                assertTrue(find(importer,"curl-create",Button.class).isDisabled());
+                fire(importer,"curl-parse");
+                return null;
+            });
+            await(importer);
+            fx(() -> {
+                assertFalse(importer.notice.getText().contains("synthetic-raw"));
+                assertTrue(find(importer,"curl-create",Button.class).isDisabled());
+                fire(importer,"curl-clear");
+                fire(importer,"curl-example");
+                fire(importer,"curl-parse");
+                return null;
+            });
+            await(importer);
+            var request = fx(() -> {
+                find(importer,"curl-reviewed",CheckBox.class).fire();
+                fire(importer,"curl-create");
+                return ui.active(ApiRequestPane.class);
+            });
+            await(request);
+            fx(() -> {
+                var sites = find(request,"api-site-choice",ComboBox.class);
+                assertNull(sites.getValue());
+                assertTrue(input(request,"api-temporary").getText().isEmpty());
+                assertEquals("POST",find(request,"api-method",ComboBox.class).getValue());
+                assertEquals("/v1/orders?warehouse=example",input(request,"api-path").getText());
+                String body = input(request,"api-body").getText();
+                assertTrue(body.contains("example") && body.contains("false"),body);
+                sites.getSelectionModel().selectFirst();
+                assertEquals(first,sites.getValue());
+                assertEquals(body,input(request,"api-body").getText());
+                assertEquals("/v1/orders?warehouse=example",input(request,"api-path").getText());
+                input(request,"api-body").setText("{\"local\":\"unshared\"}");
+                find(request,"api-editor",TabPane.class).getSelectionModel().select(1);
+                assertEquals(RequestRecipe.Auth.BEARER,find(request,"api-auth",ComboBox.class).getValue());
+                assertTrue(input(request,"api-token").getText().isEmpty());
+                assertEquals("X-Tenant-Id:",input(request,"api-headers").getText().strip());
+                input(request,"api-token").setText("only-first");
+                input(request,"api-headers").setText("X-Tenant-Id: first-only");
+                dialogs(() -> sites.getSelectionModel().selectLast(),p -> assertTrue(p.getHeaderText().contains("切换")));
+                assertEquals(second,sites.getValue());
+                assertTrue(input(request,"api-token").getText().isEmpty());
+                assertEquals("X-Tenant-Id:",input(request,"api-headers").getText().strip());
+                find(request,"api-editor",TabPane.class).getSelectionModel().select(0);
+                assertEquals(body,input(request,"api-body").getText());
+                assertEquals("/v1/orders?warehouse=example",input(request,"api-path").getText());
+                assertEquals(1,ui.owner.workspace().snapshot().templates().size());
+                assertTrue(ui.owner.directory().recent().isEmpty());
+                assertEquals(first,find(ui.root,"ops-default-site",ComboBox.class).getValue());
+                return null;
+            });
+        }
+        assertArrayEquals(before,Files.readAllBytes(file));
+        assertFalse(Files.exists(dir.resolve("catalog.json.navigation.json")));
+    }
+
     private static final class Window implements AutoCloseable {
         final ContentTabPane tabs = new ContentTabPane();
         final TabPane managed = (TabPane)tabs.getNode();
