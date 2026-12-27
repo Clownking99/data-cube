@@ -385,6 +385,69 @@ class ApiDesktopTest {
         }
     }
 
+    @Test void configuredBodyFieldsStayDraftPlaceholdersUntilEachActualExchange() throws Exception {
+        var received = new AtomicReference<List<String>>();
+        var server = HttpServer.create(new InetSocketAddress("127.0.0.1",0),0);
+        server.createContext("/",e -> {
+            try (e) {
+                received.set(List.of(e.getRequestHeaders().getFirst("X-Time"),e.getRequestHeaders().getFirst("X-Trace"),
+                        new String(e.getRequestBody().readAllBytes(), StandardCharsets.UTF_8)));
+                e.sendResponseHeaders(204,-1);
+            }
+        });
+        server.start();
+        var page = fx(() -> {
+            var owner = new OpsWorkbench(new ContentTabPane(),dir.resolve("ops.json"),()->true,null,List::of);
+            var pane = new ApiRequestPane(owner,null,null,(title,detail) -> {
+                assertTrue(detail.contains("X-Time → 正文 /time"));
+                assertTrue(detail.contains("X-Trace → 正文 /id"));
+                return true;
+            });
+            new Scene(new StackPane(pane),1150,740);
+            pane.init();
+            return pane;
+        });
+        try {
+            eventually(() -> !page.busy());
+            String draft = "{\"time\":0,\"id\":\"\", \"qty\":12.00}";
+            fx(() -> {
+                layout(page);
+                input(page,"api-temporary").setText("http://127.0.0.1:"+server.getAddress().getPort());
+                input(page,"api-body").setText(draft);
+                var tabs = find(page,"api-editor",TabPane.class);
+                tabs.getSelectionModel().select(2);
+                input(page,"api-time-header").setText("X-Time");
+                input(page,"api-nonce-header").setText("X-Trace");
+                input(page,"api-body-time").setText("/qty");
+                input(page,"api-body-nonce").setText("/id");
+                fire(page,"api-send");
+                assertTrue(page.notice.getText().contains("时间戳"),page.notice.getText());
+                input(page,"api-body-time").setText("/time");
+                fire(page,"api-preflight");
+                assertNull(received.get());
+                assertTrue(input(page,"api-material").getText().contains("X-Time → 正文 /time"));
+                fire(page,"api-send");
+                return null;
+            });
+            eventually(() -> !page.busy());
+            var values = received.get();
+            assertNotNull(values);
+            String expected = "{\"time\":"+values.get(0)+",\"id\":\""+values.get(1)+"\", \"qty\":12.00}";
+            assertEquals(expected,values.get(2));
+            fx(() -> {
+                find(page,"api-editor",TabPane.class).getSelectionModel().select(0);
+                assertEquals(draft,input(page,"api-body").getText());
+                assertTrue(find(page,"api-body-dynamic",Label.class).isVisible());
+                find(page,"api-results",TabPane.class).getSelectionModel().select(2);
+                assertTrue(input(page,"api-sent").getText().contains(expected));
+                return null;
+            });
+        } finally {
+            server.stop(0);
+            fx(() -> { page.finalizeOnFx(); return null; });
+        }
+    }
+
     @Test void manualDispatchApprovalAndOriginalResponseStayIndependentOfNewEdits() throws Exception {
         var received = new AtomicReference<String>();
         var hits = new AtomicInteger();

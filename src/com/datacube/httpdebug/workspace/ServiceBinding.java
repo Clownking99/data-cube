@@ -75,6 +75,9 @@ public record ServiceBinding(String site, Environment environment, String servic
 
     public URI destination(RequestRecipe recipe) {
         Objects.requireNonNull(recipe);
+        if (environment == Environment.PRODUCTION && recipe.slots().active()) {
+            throw new IllegalArgumentException("本页正文动态字段只可在联调或预发布环境使用");
+        }
         if (!tls() && recipe.requiresTls()) throw new IllegalArgumentException("Token 和签名请求请使用 HTTPS");
         URI uri = URI.create(baseUrl + recipe.target());
         if (!uri.getRawAuthority().equals(URI.create(baseUrl).getRawAuthority())) {

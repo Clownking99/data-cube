@@ -24,6 +24,9 @@ final class ApiRequestForm {
     private final PasswordField token = secret("api-token","只填 Token 值");
     private final PasswordField secret = secret("api-secret","仅在本页使用");
     private final TextField expiration = input("api-expiry","Unix 秒，未知留空");
+    private final TextField timeSlot = input("api-body-time","可选，例如 /meta/timestamp");
+    private final TextField nonceSlot = input("api-body-nonce","可选，例如 /meta/nonce");
+    private final Label dynamicHint = hint("本页有动态占位值，发送前请核对「签名规则」。");
     private final Label loginStatus = hint("");
     private final Label identityStatus = hint("");
     private final Button identityAction;
@@ -65,8 +68,17 @@ final class ApiRequestForm {
                 title("业务请求头"),business,hint("请勿在这里填写凭据或签名结果，动态请求头由签名规则生成。"));
         var outcome = column(field("操作影响",risk),field("成功指针",pointer),field("成功值",expected),
                 hint("成功指针采用 JSON Pointer，例如 /data/code。成功值按 JSON 类型匹配。缺少判断条件或字段时显示结果未知。"));
-        var bodyTab = tab("JSON 正文",message.node());
-        editor = tabs("api-editor",bodyTab,tab("鉴权与头",scroll(authPanel)),tab("签名规则",scroll(signing.node())),
+        dynamicHint.setId("api-body-dynamic");
+        show(dynamicHint,false);
+        var bodyTab = tab("JSON 正文",column(dynamicHint,fill(message.node())));
+        var slots = column(title("正文复用动态头 · 仅本页"),
+                hint("仅限联调和预发布。在 POST 正文中预留空字符串，时间戳也可预留整数 0。未配置的字段保持原样。"),
+                field("时间戳指针",timeSlot),field("随机串指针",nonceSlot),
+                hint("先配置对应动态头，再填 JSON 指针。每次发送单独生成，并用于正文、请求头和签名。清空两项可解除。"));
+        slots.visibleProperty().bind(method.valueProperty().isEqualTo("POST")
+                .or(timeSlot.textProperty().isNotEmpty()).or(nonceSlot.textProperty().isNotEmpty()));
+        slots.managedProperty().bind(slots.visibleProperty());
+        editor = tabs("api-editor",bodyTab,tab("鉴权与头",scroll(authPanel)),tab("签名规则",scroll(column(signing.node(),slots))),
                 tab("业务判断",scroll(outcome)));
         if (source != null) {
             method.setValue(source.method());
@@ -102,6 +114,15 @@ final class ApiRequestForm {
         for (var input : List.<TextInputControl>of(target,business,tokenName,token,secret,expiration,pointer,expected)) {
             input.textProperty().addListener((o,old,v) -> changed.run());
         }
+        for (var slot : List.of(timeSlot,nonceSlot)) slot.textProperty().addListener((o,old,v) -> {
+            show(dynamicHint,!timeSlot.getText().isEmpty() || !nonceSlot.getText().isEmpty());
+            changed.run();
+        });
+    }
+
+    void production(boolean production) {
+        timeSlot.setDisable(production);
+        nonceSlot.setDisable(production);
     }
 
     void identityState(boolean available, boolean locked) {
@@ -175,6 +196,8 @@ final class ApiRequestForm {
     void resetPayload() {
         bindingEpoch++;
         identity = ApiSiteIdentity.NONE;
+        timeSlot.clear();
+        nonceSlot.clear();
         applied = null;
         clearSecrets();
         if (source == null) {
@@ -226,7 +249,7 @@ final class ApiRequestForm {
         var fields = ApiMessageEditor.headers(business.getText());
         var draft = new RequestRecipe(method.getValue(),target.getText(),message.raw(),
                 hasIdentity() ? identity.resolve(source,fields) : fields,auth.getValue(),tokenName.getText(),signing.read(),
-                new ResponseRule(pointer.getText(),expected.getText()));
+                new ResponseRule(pointer.getText(),expected.getText()),new BodySlots(timeSlot.getText(),nonceSlot.getText()));
         if (source != null && !source.matches(draft)) {
             throw new IllegalArgumentException("方法、路径、字段类型或头顺序与模板不一致，请核对或新建临时请求");
         }
@@ -242,6 +265,8 @@ final class ApiRequestForm {
     void dispose() {
         bindingEpoch++;
         identity = ApiSiteIdentity.NONE;
+        timeSlot.setText("");
+        nonceSlot.setText("");
         applied = null;
         clearSecrets();
         business.setText("");

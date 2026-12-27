@@ -217,6 +217,7 @@ final class ApiRequestPane extends OpsPage {
         show(resolve,uncertain && !busy());
         form.loginState(loginAvailable(),tokenRule,blocked || uncertain);
         form.identityState(bound != null && bound.service().tls(),blocked || uncertain);
+        form.production(bound != null && bound.service().environment() == Environment.PRODUCTION);
     }
 
     boolean usesIdentity(Registration site) {
@@ -492,6 +493,8 @@ final class ApiRequestPane extends OpsPage {
                 + "\n信任  " + (service.caFile().isEmpty() ? "JDK 默认" : "本站 CA · " + service.caSha256().substring(0,12))
                 + "\n正文  " + inspected.body().length + " 字节 · 鉴权 " + request.auth() + " · " + request.signing().algorithm()
                 + form.identitySource()
+                + request.slots().describe(request.signing())
+                + (request.slots().active() ? "\n以上动态字段在派发时重新生成，与对应的请求头取同一个值。" : "")
                 + (request.auth() == RequestRecipe.Auth.NONE ? "" : "\n授权来源  "+form.tokenSource())
                 + "\n协议  " + (template == null ? "临时请求" : template.label())
                 + (!service.tls() ? "\n\n明文 HTTP，仅可使用无敏感数据的合成请求。确认表示报文、Query 和请求头均满足此条件。" : "")

@@ -50,6 +50,11 @@ public record ApiTemplate(String group, String name, String version, Risk risk, 
     }
 
     public static ApiTemplate capture(String group, String name, String version, Risk risk, RequestRecipe request) {
+        if (request.slots().active()) throw new IllegalArgumentException("正文动态字段只属于当前草稿。清除绑定后才可另存模板");
+        return protocol(group,name,version,risk,request);
+    }
+
+    private static ApiTemplate protocol(String group, String name, String version, Risk risk, RequestRecipe request) {
         String[] parts = request.target().split("\\?", 2);
         List<String> query = parts.length == 1 ? List.of() : Arrays.stream(parts[1].split("&", -1))
                 .map(kv -> {
@@ -87,7 +92,7 @@ public record ApiTemplate(String group, String name, String version, Risk risk, 
 
     /** Compare the full protocol shape, including header order, name case, body types and query order. */
     public boolean matches(RequestRecipe draft) {
-        try { return equals(capture(group, name, version, risk, draft)); }
+        try { return equals(protocol(group, name, version, risk, draft)); }
         catch (IllegalArgumentException e) { return false; }
     }
 

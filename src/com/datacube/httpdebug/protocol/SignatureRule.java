@@ -116,7 +116,7 @@ public record SignatureRule(Algorithm algorithm, List<String> parts, Unit unit, 
         }
         var fields = new HttpFields();
         for (var header : sample.headers()) fields.business(header.name(),header.value());
-        return assemble(sample.method(),sample.target(),fields,JsonMessage.utf8(sample.body(),JsonMessage.REQUEST_BYTES),
+        return assemble(sample.method(),sample.target(),fields,sample.renderedBytes(instant,randomValue),
                 instant,randomValue,null,false);
     }
 

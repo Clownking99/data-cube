@@ -186,7 +186,8 @@ public final class ApiWorkspace {
             this.template = template;
         }
         public boolean covers(ServiceBinding service, RequestRecipe draft) {
-            return entry.service.equals(service) && isCurrent(entry) && entry.permits(template) && template.matches(draft);
+            return !draft.slots().active() && entry.service.equals(service) && isCurrent(entry)
+                    && entry.permits(template) && template.matches(draft);
         }
         public boolean valid() { return validOnDisk(entry); }
     }

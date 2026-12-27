@@ -8,7 +8,11 @@ import java.util.Objects;
 
 /** Values live in a request tab. They are never part of a portable template or diagnostic message. */
 public record RequestRecipe(String method, String target, String body, List<Header> headers,
-                            Auth auth, String authName, SignatureRule signing, ResponseRule response) {
+                            Auth auth, String authName, SignatureRule signing, ResponseRule response, BodySlots slots) {
+    public RequestRecipe(String method,String target,String body,List<Header> headers,Auth auth,String authName,
+                         SignatureRule signing,ResponseRule response) {
+        this(method,target,body,headers,auth,authName,signing,response,BodySlots.NONE);
+    }
     public enum Auth { NONE, BEARER, CUSTOM }
     public enum Business { ACCEPTED, REJECTED, UNKNOWN }
 
@@ -59,6 +63,7 @@ public record RequestRecipe(String method, String target, String body, List<Head
         else if (!"".equals(authName)) throw new IllegalArgumentException("请清空未启用的自定义授权头");
         if (method.equals("GET") && !body.isEmpty()) throw new IllegalArgumentException("GET 仅支持路径和 Query，请清空正文");
         if (!body.isEmpty()) JsonMessage.parse(body);
+        Objects.requireNonNull(slots).validate(method,signing);
         checkNames(headers.stream().map(Header::name).toList(), auth, authName, signing);
     }
 
@@ -87,12 +92,16 @@ public record RequestRecipe(String method, String target, String body, List<Head
         @Override public String toString() { return method + " · " + body.length + " 字节"; }
     }
 
+    byte[] renderedBytes(Instant time, String nonce) {
+        return JsonMessage.utf8(slots.render(body,signing,time,nonce),JsonMessage.REQUEST_BYTES);
+    }
+
     public Frozen freeze(String pathPrefix, Instant time, String nonce, Authorization authorization) {
         String actual = HttpFields.target(pathPrefix + target);
         var fields = new HttpFields();
         if (!body.isEmpty()) fields.add("Content-Type", "application/json");
         for (Header entry : headers) fields.business(entry.name(), entry.value());
-        byte[] bytes = JsonMessage.utf8(body, JsonMessage.REQUEST_BYTES);
+        byte[] bytes = renderedBytes(time,nonce);
         SignatureRule.Material material = signing.sign(method, actual, fields, bytes, time, nonce, authorization.signingKey());
         if (!signing.timestampHeader().isEmpty()) fields.business(signing.timestampHeader(), material.timestamp());
         if (!signing.nonceHeader().isEmpty()) fields.business(signing.nonceHeader(), material.nonce());

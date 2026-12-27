@@ -15,7 +15,8 @@ public record RequestInspection(String overview, String signingInput) {
         };
         var out = new StringBuilder("请求  ").append(recipe.method());
         if (frozen.target().contains("?")) out.append(" · 含 Query，值已隐藏");
-        out.append("\n正文  ").append(JsonMessage.describe(recipe.body()))
+        out.append("\n正文  ").append(JsonMessage.describe(JsonMessage.decode(frozen.body())))
+                .append(recipe.slots().describe(rule))
                 .append("\nSHA-256  ").append(material.digest())
                 .append("\n\n鉴权  ").append(auth);
         if (recipe.auth() != RequestRecipe.Auth.NONE) {
