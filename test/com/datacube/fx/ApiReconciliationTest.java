@@ -69,11 +69,14 @@ class ApiReconciliationTest {
                     loginHits.incrementAndGet();
                     assertEquals("{\"clientId\":\"fake-id\",\"clientSecret\":\"fake-input\"}",body);
                     assertNull(e.getRequestHeaders().getFirst("X-Access-Token"));
+                    assertNull(e.getRequestHeaders().getFirst("X-Tenant-Id"));
                     json = "{\"access\":\"returned-fixture-only\",\"ttl\":120,\"ignored\":\"PRIVATE-REPLY\"}";
                 } else {
                     businessHits.incrementAndGet();
                     assertEquals("/test/check",path);
                     assertEquals(List.of("returned-fixture-only"),e.getRequestHeaders().get("X-Access-Token"));
+                    assertEquals(List.of("tenant-local-37"),e.getRequestHeaders().get("X-Tenant-Id"));
+                    assertNull(e.getRequestHeaders().getFirst("X-App-Id"));
                     assertEquals("",body);
                     json = "{\"code\":\"YES\"}";
                 }
@@ -87,13 +90,15 @@ class ApiReconciliationTest {
         try {
             var book = owner.load();
             var purpose = ApiTemplate.capture("演示","状态","1",Risk.QUERY,
-                    new RequestRecipe("GET","/check","",List.of(),RequestRecipe.Auth.CUSTOM,"X-Access-Token",
+                    new RequestRecipe("GET","/check","",List.of(new RequestRecipe.Header("X-Tenant-Id","example")),
+                            RequestRecipe.Auth.CUSTOM,"X-Access-Token",
                             SignatureRule.none(),new RequestRecipe.ResponseRule("/code","\"YES\"")));
             book.add(purpose);
             var binding = book.register(new ServiceBinding("试点",Environment.TEST,"演示服务",
                     "https://127.0.0.1:"+server.getAddress().getPort()+"/test","",serverFixture.cert().toString(),
                     serverFixture.trust().fingerprint(),"",""),null);
             var page = fx(() -> {
+                owner.updateIdentity(binding,ApiSiteIdentity.NONE,new ApiSiteIdentity("tenant-local-37","app-demo"));
                 owner.request(purpose,binding);
                 return (ApiRequestPane)active(managed);
             });
@@ -101,6 +106,10 @@ class ApiReconciliationTest {
             fx(() -> {
                 find(page,"api-editor",TabPane.class).getSelectionModel().select(1);
                 input(page,"api-token").setText("prior-local");
+                dialogs(() -> fire(page,"api-use-identity"),p -> assertTrue(p.getHeaderText().contains("标识")));
+                assertTrue(input(page,"api-token").getText().isBlank());
+                assertFalse(input(page,"api-headers").getText().contains("tenant-local-37"));
+                input(page,"api-token").setText("another-prior-local");
                 dialogs(() -> fire(page,"api-login-setup"),p -> {
                     input(p,"api-login-path").setText("/auth/token");
                     input(p,"api-login-pointer").setText("/access");
@@ -148,7 +157,7 @@ class ApiReconciliationTest {
                 assertEquals(1,rows.getItems().size());
                 rows.getSelectionModel().selectFirst();
                 String report = input(history,"ops-history-preview").getText();
-                for (var text : List.of("returned-fixture-only","PRIVATE-REPLY","fake-id","fake-input","/auth/token")) {
+                for (var text : List.of("returned-fixture-only","PRIVATE-REPLY","fake-id","fake-input","/auth/token","tenant-local-37","app-demo")) {
                     assertFalse(snap.contains(text));
                     assertFalse(report.contains(text));
                 }
@@ -161,6 +170,8 @@ class ApiReconciliationTest {
                 assertTrue(input(other,"api-token").getText().isEmpty());
                 assertTrue(input(other,"api-token").isEditable());
                 assertFalse(find(other,"api-login-fetch",Button.class).isVisible());
+                assertFalse(other.usesIdentity(binding));
+                input(other,"api-headers").setText("X-Tenant-Id: manual");
                 fire(other,"api-send");
                 assertTrue(other.notice.getText().contains("Token"));
                 managed.getSelectionModel().select(0);
@@ -172,7 +183,7 @@ class ApiReconciliationTest {
                 return null;
             });
             String disk = Files.readString(dir.resolve("sites.json"));
-            for (var text : List.of("returned-fixture-only","PRIVATE-REPLY","fake-id","fake-input","/auth/token")) {
+            for (var text : List.of("returned-fixture-only","PRIVATE-REPLY","fake-id","fake-input","/auth/token","tenant-local-37","app-demo")) {
                 assertFalse(disk.contains(text));
             }
         } finally {
@@ -180,6 +191,99 @@ class ApiReconciliationTest {
             assertEquals(TabCloseOutcome.COMPLETED,
                     fx(tabs::closeAllManagedTabsMandatory).toCompletableFuture().get(8,TimeUnit.SECONDS));
         }
+    }
+
+    @Test void localIdentityIsOptInAndAServiceRevisionOrChangeRetiresUsedSlotsOnly() throws Exception {
+        var tabs = fx(ContentTabPane::new);
+        var managed = fx(() -> (TabPane)tabs.getNode());
+        var owner = fx(() -> {
+            new Scene(new StackPane(managed),1200,760);
+            return new OpsWorkbench(tabs,dir.resolve("sites.json"),() -> true,null,List::of);
+        });
+        try {
+            var book = owner.load();
+            var lab = book.register(new ServiceBinding("客户甲",Environment.TEST,"服务","https://first.invalid","","","","",""),null);
+            var other = book.register(new ServiceBinding("客户乙",Environment.TEST,"服务","https://second.invalid","","","","",""),null);
+            var http = book.register(new ServiceBinding("无密",Environment.TEST,"服务","http://notls.invalid","","","","",""),null);
+            var library = fx(() -> {
+                owner.library(true);
+                return (ApiLibraryPane)active(managed);
+            });
+            await(library);
+            var page = fx(() -> {
+                find(library,"api-saved-sites",ComboBox.class).setValue(lab);
+                dialogs(() -> fire(library,"api-site-identity"),p -> {
+                    input(p,"api-identity-tenant").setText("north-90");
+                    input(p,"api-identity-app").setText("app-only-here");
+                });
+                assertEquals("north-90",owner.identity(lab).tenant());
+                assertEquals(ApiSiteIdentity.NONE,owner.identity(other));
+                assertThrows(IllegalArgumentException.class,() -> owner.identity(http));
+                owner.request(ApiTemplate.sample(),lab);
+                return (ApiRequestPane)active(managed);
+            });
+            await(page);
+            fx(() -> {
+                find(page,"api-editor",TabPane.class).getSelectionModel().select(1);
+                assertFalse(page.usesIdentity(lab));
+                input(page,"api-headers").setText("X-Tenant-Id: hand-filled");
+                input(page,"api-token").setText("prior-auth");
+                fire(page,"api-use-identity");
+                assertTrue(page.notice.getText().contains("手填"),page.notice.getText());
+                assertEquals("prior-auth",input(page,"api-token").getText());
+                input(page,"api-headers").setText("X-Tenant-Id: ");
+                dialogs(() -> fire(page,"api-use-identity"),p -> assertTrue(p.getHeaderText().contains("现场标识")));
+                assertTrue(page.usesIdentity(lab));
+                assertFalse(page.usesIdentity(other));
+                assertTrue(input(page,"api-token").getText().isBlank());
+                input(page,"api-token").setText("lab-only");
+                input(page,"api-secret").setText("lab-credential");
+                fire(page,"api-preflight");
+                assertTrue(input(page,"api-material").getText().contains("现场标识  X-Tenant-Id"),page.notice.getText());
+                assertFalse(input(page,"api-material").getText().contains("north-90"));
+                owner.updateIdentity(other,ApiSiteIdentity.NONE,new ApiSiteIdentity("south-08",""));
+                assertTrue(page.usesIdentity(lab));
+                assertEquals("lab-only",input(page,"api-token").getText());
+                owner.updateIdentity(lab,owner.identity(lab),new ApiSiteIdentity("north-12",""));
+                assertFalse(page.usesIdentity(lab));
+                assertTrue(input(page,"api-token").getText().isEmpty());
+                assertTrue(input(page,"api-secret").getText().isEmpty());
+                assertTrue(input(page,"api-material").getText().isEmpty());
+                return null;
+            });
+            var changed = book.register(lab.service(),lab);
+            fx(() -> {
+                owner.refresh();
+                assertEquals(ApiSiteIdentity.NONE,owner.identity(changed));
+                assertThrows(IllegalArgumentException.class,() -> owner.identity(lab));
+                assertEquals("south-08",owner.identity(other).tenant());
+                return null;
+            });
+            String disk = Files.readString(dir.resolve("sites.json"));
+            for (String word : List.of("north-90","north-12","south-08","lab-credential","app-only-here")) {
+                assertFalse(disk.contains(word));
+            }
+        } finally {
+            assertEquals(TabCloseOutcome.COMPLETED,
+                    fx(tabs::closeAllManagedTabsMandatory).toCompletableFuture().get(10,TimeUnit.SECONDS));
+        }
+    }
+
+    @Test void onlyTheDeclaredIdentitySlotsAreAllowedAndManualValuesNeverGetOverwritten() {
+        for (var value : List.of("one two","a\nb","a:b/d","=","e".repeat(65))) {
+            assertThrows(IllegalArgumentException.class,() -> new ApiSiteIdentity(value,""));
+        }
+        var account = new ApiSiteIdentity("North-01","App-01");
+        var headers = ApiMessageEditor.headers("X-Business: test\nx-App-Id: \nX-Tenant-Id: ");
+        var t = ApiTemplate.capture("示例","读取","1",Risk.QUERY,new RequestRecipe("GET","/check","",
+                headers.stream().map(h -> new RequestRecipe.Header(h.name(),"example")).toList(),
+                RequestRecipe.Auth.NONE,"",SignatureRule.none(),RequestRecipe.ResponseRule.NONE));
+        assertEquals(List.of("test","App-01","North-01"),
+                account.resolve(t,headers).stream().map(RequestRecipe.Header::value).toList());
+        assertThrows(IllegalArgumentException.class,() -> account.resolve(t,t.synthetic().headers()));
+        assertThrows(IllegalArgumentException.class,() -> account.resolve(t,headers.reversed()));
+        assertThrows(IllegalArgumentException.class,() -> ApiSiteIdentity.NONE.resolve(t,headers));
+        assertFalse(account.toString().contains("North-01"));
     }
 
     @Test void productionTransferChecksTheExactCurrentRegistrationAndVersion() throws Exception {

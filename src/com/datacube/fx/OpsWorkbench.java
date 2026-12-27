@@ -28,6 +28,7 @@ final class OpsWorkbench {
     private final javafx.collections.ObservableList<OpsHistoryPane.Row> summaries =
             javafx.collections.FXCollections.observableArrayList();
     private final List<ApiTemplate> recent = new ArrayList<>();
+    private final java.util.Map<ApiWorkspace.Registration, ApiSiteIdentity> identities = new java.util.HashMap<>();
     private final MenuButton recentMenu = new MenuButton("本次打开过的模板");
     private final ComboBox<ApiWorkspace.Registration> site = new ComboBox<>();
     private final TreeView<ApiTemplate> templates = new TreeView<>();
@@ -59,10 +60,31 @@ final class OpsWorkbench {
         return catalog;
     }
 
+    ApiSiteIdentity identity(ApiWorkspace.Registration binding) {
+        if (!workspace().isCurrent(binding) || !binding.service().tls()) {
+            throw new IllegalArgumentException("请先选择已保存的 HTTPS 现场服务");
+        }
+        return identities.getOrDefault(binding,ApiSiteIdentity.NONE);
+    }
+
+    void updateIdentity(ApiWorkspace.Registration binding,ApiSiteIdentity before,ApiSiteIdentity next) {
+        if (identity(binding) != before) throw new IllegalArgumentException("原标识已更新，请重新核对");
+        if (next.equals(before)) return;
+        var dependents = pages.stream().filter(ApiRequestPane.class::isInstance).map(ApiRequestPane.class::cast)
+                .filter(page -> page.usesIdentity(binding)).toList();
+        if (dependents.stream().anyMatch(ApiRequestPane::identityLocked)) {
+            throw new IllegalArgumentException("使用该标识的请求正在执行或处理结果待核对，请先完成核对或关闭对应标签");
+        }
+        if (next.equals(ApiSiteIdentity.NONE)) identities.remove(binding);
+        else identities.put(binding,next);
+        dependents.forEach(page -> page.useIdentity(ApiSiteIdentity.NONE));
+    }
+
     void refresh() {
         if (catalog == null) return;
         var previous = site.getValue();
         var snapshot = catalog.snapshot();
+        identities.keySet().retainAll(snapshot.services());
         site.getItems().setAll(snapshot.services());
         site.setValue(previous != null && snapshot.services().contains(previous) ? previous : null);
         var root = new TreeItem<ApiTemplate>();

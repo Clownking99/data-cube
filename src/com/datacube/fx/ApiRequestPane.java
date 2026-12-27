@@ -95,7 +95,7 @@ final class ApiRequestPane extends OpsPage {
     @Override void init() {
         filling = true;
         form = new ApiRequestForm(this,template,this::dirty,() -> attempt(this::configureLogin),
-                () -> attempt(this::fetchToken),() -> attempt(this::revokeLogin));
+                () -> attempt(this::fetchToken),() -> attempt(this::revokeLogin),() -> attempt(this::chooseIdentity));
         sites.setId("api-site-choice");
         sites.setPromptText("临时联调");
         sites.setPrefWidth(208);
@@ -216,6 +216,39 @@ final class ApiRequestPane extends OpsPage {
         show(cancel,(operation != null || login != null) && busy());
         show(resolve,uncertain && !busy());
         form.loginState(loginAvailable(),tokenRule,blocked || uncertain);
+        form.identityState(bound != null && bound.service().tls(),blocked || uncertain);
+    }
+
+    boolean usesIdentity(Registration site) {
+        return !closed() && site.equals(bound) && form.hasIdentity();
+    }
+
+    boolean identityLocked() { return closed() || busy() || blocked || uncertain; }
+
+    void useIdentity(ApiSiteIdentity next) {
+        tokenRule = null;
+        form.identity(next);
+        controls();
+        status((form.hasIdentity() ? "已在本页启用现场标识。" : "已改用手填业务头。")
+                +"原授权已清除，请重新核对。");
+    }
+
+    private void chooseIdentity() {
+        if (identityLocked() || !ApiSiteIdentity.supported(template)) return;
+        var entry = bound;
+        long before = revision;
+        var profile = owner.identity(entry);
+        boolean detach = form.hasIdentity();
+        if (!detach) form.validateIdentity(profile);
+        String detail = entry.service().caption()+"\n"+entry.service().baseUrl()+"\n"+template.label()+"\n\n"
+                +(detach ? "改为手填业务头。本窗口记住的标识保持不变。" : profile.preview(template))
+                +"\n\n本页 Token、取 Token 规则和签名密钥将清除。不会自动发送。";
+        if (!confirm(this,detach ? "改用手填业务头" : "使用本窗口的现场标识",detail,
+                detach ? "改用手填" : "仅本页启用")) return;
+        if (identityLocked() || entry != bound || revision != before || owner.identity(entry) != profile) {
+            throw new IllegalArgumentException("现场、标识或草稿已变化，请重新核对");
+        }
+        useIdentity(detach ? ApiSiteIdentity.NONE : profile);
     }
 
     private boolean loginAvailable() {
@@ -422,7 +455,8 @@ final class ApiRequestPane extends OpsPage {
     }
 
     private String renderInspection(boolean reveal) {
-        return inspection.render(reveal)+(form.auth() == RequestRecipe.Auth.NONE ? "" : "\n授权来源  "+form.tokenSource());
+        return inspection.render(reveal)+form.identitySource()
+                +(form.auth() == RequestRecipe.Auth.NONE ? "" : "\n授权来源  "+form.tokenSource());
     }
 
     private void inspect() {
@@ -457,6 +491,7 @@ final class ApiRequestPane extends OpsPage {
                 + "\n路由  " + (service.proxy().isEmpty() ? "直连" : service.proxy())
                 + "\n信任  " + (service.caFile().isEmpty() ? "JDK 默认" : "本站 CA · " + service.caSha256().substring(0,12))
                 + "\n正文  " + inspected.body().length + " 字节 · 鉴权 " + request.auth() + " · " + request.signing().algorithm()
+                + form.identitySource()
                 + (request.auth() == RequestRecipe.Auth.NONE ? "" : "\n授权来源  "+form.tokenSource())
                 + "\n协议  " + (template == null ? "临时请求" : template.label())
                 + (!service.tls() ? "\n\n明文 HTTP，仅可使用无敏感数据的合成请求。确认表示报文、Query 和请求头均满足此条件。" : "")

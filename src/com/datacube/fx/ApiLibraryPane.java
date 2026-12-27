@@ -72,6 +72,7 @@ final class ApiLibraryPane extends OpsPage {
         allowed.valueProperty().addListener((o,old,value) -> describePermission());
         Node form = column(row(fill(services),button("api-site-add","新建",() -> selectService(null))),
                 wrap(primary("api-site-save","保存现场",() -> attempt(this::save)),
+                        button("api-site-identity","现场标识…",() -> attempt(this::editIdentity)),
                         button("api-site-open","新建请求",() -> attempt(() -> owner.request(null,requireSelected()))),
                         button("api-site-remove","移除现场",() -> attempt(this::remove))),
                 field("客户现场",site),field("环境级别",environment),field("服务别名",name),
@@ -247,6 +248,17 @@ final class ApiLibraryPane extends OpsPage {
             throw new IllegalArgumentException("请先选择并保存现场，或重载目录");
         }
         return selected;
+    }
+
+    private void editIdentity() {
+        var entry = requireSelected();
+        var before = owner.identity(entry);
+        var next = ApiSiteIdentity.edit(this,entry,before);
+        if (next == null || closed()) return;
+        if (entry != requireSelected()) throw new IllegalArgumentException("现场已变化，请重新设置");
+        owner.updateIdentity(entry,before,next);
+        status(next.equals(ApiSiteIdentity.NONE) ? "已清除本窗口的现场标识" :
+                "仅在本窗口记住。请打开同一现场的模板，在「鉴权与头」选择「使用现场标识」。");
     }
 
     private void save() {

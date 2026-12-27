@@ -25,6 +25,9 @@ final class ApiRequestForm {
     private final PasswordField secret = secret("api-secret","仅在本页使用");
     private final TextField expiration = input("api-expiry","Unix 秒，未知留空");
     private final Label loginStatus = hint("");
+    private final Label identityStatus = hint("");
+    private final Button identityAction;
+    private ApiSiteIdentity identity = ApiSiteIdentity.NONE;
     private final javafx.animation.PauseTransition expiryWatch = new javafx.animation.PauseTransition();
     private final Button configureLogin, getToken, revokeLogin;
     private final Runnable changed;
@@ -41,7 +44,7 @@ final class ApiRequestForm {
     private long bindingEpoch;
 
     ApiRequestForm(OpsPage page, ApiTemplate source, Runnable changed,
-                   Runnable configure, Runnable fetch, Runnable revoke) {
+                   Runnable configure, Runnable fetch, Runnable revoke, Runnable chooseIdentity) {
         this.page = page;
         this.source = source;
         this.changed = changed;
@@ -49,6 +52,8 @@ final class ApiRequestForm {
         getToken = button("api-login-fetch","取 Token…",fetch);
         revokeLogin = button("api-login-revoke","撤销规则",revoke);
         loginStatus.setId("api-login-state");
+        identityAction = button("api-use-identity","使用现场标识…",chooseIdentity);
+        identityStatus.setId("api-identity-state");
         expiryWatch.setOnFinished(e -> watchExpiry());
         signing = new ApiRuleEditor(changed);
         message = new ApiMessageEditor(page,"api-body",() -> { applied = null; changed.run(); });
@@ -73,9 +78,12 @@ final class ApiRequestForm {
             signing.apply(source.signing());
             for (Node item : List.of(method,risk,auth,tokenName,pointer,expected,signing.node())) item.setDisable(true);
             target.setEditable(false);
+            if (ApiSiteIdentity.supported(source)) {
+                authPanel.getChildren().add(0,column(identityAction,identityStatus));
+            }
             if (source.auth() != Auth.NONE) {
-                authPanel.getChildren().add(4,wrap(configureLogin,getToken,revokeLogin));
-                authPanel.getChildren().add(5,loginStatus);
+                int at = ApiSiteIdentity.supported(source) ? 5 : 4;
+                authPanel.getChildren().add(at,column(wrap(configureLogin,getToken,revokeLogin),loginStatus));
             }
             var fill = button("api-fields","填写参数…",() -> page.attempt(this::form));
             authPanel.getChildren().add(hint("仅填写模板声明的业务头值。头名称、顺序和签名规则受版本约束。"));
@@ -95,6 +103,19 @@ final class ApiRequestForm {
             input.textProperty().addListener((o,old,v) -> changed.run());
         }
     }
+
+    void identityState(boolean available, boolean locked) {
+        if (!ApiSiteIdentity.supported(source)) return;
+        identityAction.setDisable(!available || locked);
+        identityAction.setText(hasIdentity() ? "改用手填…" : "使用现场标识…");
+        identityStatus.setText(hasIdentity() ? "本页从现场读取 "+identity.sources(source)+"，请保留对应业务头的空值。"
+                : "可在「现场服务 → 现场标识」设置本窗口的租户或应用标识，仅限已登记的 HTTPS 服务。");
+    }
+
+    boolean hasIdentity() { return identity != ApiSiteIdentity.NONE; }
+    String identitySource() { return hasIdentity() ? "\n现场标识  "+identity.sources(source) : ""; }
+    void validateIdentity(ApiSiteIdentity next) { next.resolve(source,ApiMessageEditor.headers(business.getText())); }
+    void identity(ApiSiteIdentity next) { identity = next; clearSecrets(); changed.run(); }
 
     void loginState(boolean available, TokenExchange grant, boolean locked) {
         configureLogin.setDisable(!available || locked);
@@ -153,6 +174,7 @@ final class ApiRequestForm {
 
     void resetPayload() {
         bindingEpoch++;
+        identity = ApiSiteIdentity.NONE;
         applied = null;
         clearSecrets();
         if (source == null) {
@@ -201,8 +223,9 @@ final class ApiRequestForm {
     }
 
     RequestRecipe read() {
+        var fields = ApiMessageEditor.headers(business.getText());
         var draft = new RequestRecipe(method.getValue(),target.getText(),message.raw(),
-                ApiMessageEditor.headers(business.getText()),auth.getValue(),tokenName.getText(),signing.read(),
+                hasIdentity() ? identity.resolve(source,fields) : fields,auth.getValue(),tokenName.getText(),signing.read(),
                 new ResponseRule(pointer.getText(),expected.getText()));
         if (source != null && !source.matches(draft)) {
             throw new IllegalArgumentException("方法、路径、字段类型或头顺序与模板不一致，请核对或新建临时请求");
@@ -218,6 +241,7 @@ final class ApiRequestForm {
 
     void dispose() {
         bindingEpoch++;
+        identity = ApiSiteIdentity.NONE;
         applied = null;
         clearSecrets();
         business.setText("");
