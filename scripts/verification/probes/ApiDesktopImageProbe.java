@@ -169,14 +169,14 @@ public final class ApiDesktopImageProbe {
         dialog(page,"api-send","生产",send,p -> {});
     }
 
-    private static void dialog(ApiRequestPane page,String button,String heading,boolean confirm,
+    private static void dialog(OpsPage page,String button,String heading,boolean confirm,
                                java.util.function.Consumer<DialogPane> edit) throws Exception {
         dialogs(page,button,new Decision(heading,confirm,edit));
     }
 
     private record Decision(String heading,boolean confirm,java.util.function.Consumer<DialogPane> edit) {}
 
-    private static void dialogs(ApiRequestPane page,String button,Decision... expected) throws Exception {
+    private static void dialogs(OpsPage page,String button,Decision... expected) throws Exception {
         fx(() -> {
             var step = new AtomicInteger();
             var failure = new AtomicReference<Throwable>();
@@ -336,6 +336,107 @@ public final class ApiDesktopImageProbe {
         System.out.println("PASS isolated external vector, comparison without a key, explicit test key and payload drift");
     }
 
+    private static void verifyOfflineWorkflows(Path guide,Path home) throws Exception {
+        var examples = guide.resolve("examples");
+        var bundle = examples.resolve("practice-bundle.json");
+        var services = ops.workspace().snapshot().services();
+        var library = fx(() -> { ops.library(false); return (ApiLibraryPane)current(); });
+        settle(library);
+        fx(() -> { library.openFile(bundle); return null; });
+        settle(library);
+        var page = fx(() -> {
+            var review = (ApiBundlePane)current();
+            check(find(review,"bundle-count",Label.class).getText().contains("新增 1"),"expected one new version");
+            fire(review,"bundle-inspect");
+            var checkPage = current();
+            check(find(checkPage,"check-result",Label.class).getText().contains("输出未核实"),"bundle did not require independent key");
+            tab(checkPage,"check-tabs",1);
+            check(input(checkPage,"check-key").getText().isEmpty(),"unexpected key in bundled fixture");
+            tabs.getTabs().stream().filter(t -> t.getContent()==review).findFirst().ifPresent(tabs.getSelectionModel()::select);
+            return review;
+        });
+        dialog(page,"bundle-install","整包变更",false,d -> {});
+        check(ops.workspace().snapshot().templates().size()==3,"cancel installed templates");
+        dialog(page,"bundle-install","整包变更",true,d -> {
+            check(input(d,"bundle-install-summary").getText().lines().count()==3,"missing review entries");
+        });
+        var state = ops.workspace().snapshot();
+        check(state.templates().size()==4 && state.services().equals(services),"bundle transferred permissions");
+        var incoming = state.templates().getLast();
+        fx(() -> {
+            ops.library(false);
+            input(library,"api-filter").setText("post 现场演练 出库");
+            check(find(library,"api-templates",ListView.class).getItems().equals(List.of(incoming)),"mixed criteria");
+            fire(library,"api-favorite");
+            return null;
+        });
+        settle(library);
+        dialog(library,"api-move-template","整理业务模块",true,d ->
+                find(d,"api-module",ComboBox.class).getEditor().setText("演练/出库"));
+        var nav = TemplateNavigation.read(home.resolve(".datacube/ops/workspace-v1.json"));
+        check(nav.favorites().contains(incoming.fingerprint()) && !nav.recent().contains(incoming.fingerprint())
+                && !nav.recent().isEmpty() && "演练/出库".equals(nav.modules().get(TemplateNavigation.family(incoming))),
+                "navigation scope");
+        var curl = fx(() -> {
+            fire(library,"api-import-curl");
+            var importer = (ApiCurlPane)current();
+            fire(importer,"curl-example");
+            fire(importer,"curl-parse");
+            return importer;
+        });
+        settle(curl);
+        var draft = fx(() -> {
+            check(input(curl,"curl-input").getText().isEmpty(),"original curl retained");
+            check(find(curl,"curl-create",Button.class).isDisabled(),"curl review missing");
+            find(curl,"curl-reviewed",CheckBox.class).fire();
+            fire(curl,"curl-create");
+            return (ApiRequestPane)current();
+        });
+        settle(draft);
+        fx(() -> {
+            check(find(draft,"api-site-choice",ComboBox.class).getValue()==null && input(draft,"api-temporary").getText().isEmpty(),
+                    "curl inherited destination");
+            check(input(draft,"api-path").getText().equals("/v1/orders?warehouse=example"),"curl values");
+            tab(draft,"api-editor",1);
+            check(input(draft,"api-token").getText().isEmpty(),"curl inherited token");
+            tab(draft,"api-editor",0);
+            return null;
+        });
+        dialog(draft,"api-target-edit","路径与 Query",true,d -> {
+            input(d,"api-target-pattern").setText("/orders/{id}?warehouse={site}");
+            input(d,"api-target-value-0").setText("A B");
+            input(d,"api-target-value-1").setText("北&南");
+            check(input(d,"api-target-preview").getText().equals("/orders/A%20B?warehouse=%E5%8C%97%26%E5%8D%97"),
+                    "target encoding");
+        });
+        var inbox = fx(() -> {
+            ops.receive();
+            var received = (OpsHandoffPane)current();
+            received.openFile(examples.resolve("practice-handoff.txt"));
+            return received;
+        });
+        settle(inbox);
+        var logs = fx(() -> {
+            check(find(inbox,"handoff-next",Label.class).getText().contains("禁止直接重发"),"ambiguity lost");
+            check(find(inbox,"handoff-match",Label.class).getText().contains("入库回执"),"receipt template missing");
+            fire(inbox,"handoff-logs");
+            var logPage = (OpsUtilitiesPane)current();
+            check(input(logPage,"ops-trace").getText().isEmpty(),"handoff must not carry a trace id");
+            input(logPage,"ops-trace").setText("trial-W2");
+            input(logPage,"ops-log-zone").setText("Asia/Shanghai");
+            logPage.search(examples.resolve("sample-log.txt"));
+            return logPage;
+        });
+        settle(logs);
+        fx(() -> {
+            check(input(logs,"ops-evidence").getText().contains("窗内 2 行"),"handoff log window");
+            check(!find(logs,"ops-log-note",Button.class).isVisible(),"received text became a local exchange");
+            return null;
+        });
+        check(HITS.get()==4 && LOGINS.get()==1,"offline work dispatched requests");
+        System.out.println("PASS offline package review and cancellation, navigation, curl, target parameters, handoff and log window");
+    }
+
     private static void rehearse(HttpsServer peer,Path home,Path guide) throws Exception {
         fx(() -> {
             check(!new AppSettings().startupUpdateEnabled(),"startup check not opted out by default");
@@ -410,6 +511,7 @@ public final class ApiDesktopImageProbe {
             return null;
         });
         exerciseKit(catalog,test,guide);
+        verifyOfflineWorkflows(guide,home);
         fx(() -> {
             ops.history();
             var history = current();
@@ -431,7 +533,8 @@ public final class ApiDesktopImageProbe {
             for (Path file : files.filter(Files::isRegularFile).toList()) {
                 String text = Files.readString(file);
                 for (String excluded : List.of(DEMO_TOKEN,DEMO_SECRET,"OUT-0268","synthetic-response-only","DEMO-7","北&南",
-                        "image-demo","loopback-only","/auth/token","only-in-login-reply")) {
+                        "image-demo","loopback-only","/auth/token","only-in-login-reply","DEMO-001","trial-W2","east-01",
+                        "demo.example.invalid","Bearer sample",PublicSample.EXPECTED_SIGNATURE)) {
                     check(!text.contains(excluded),"raw message or credential on disk");
                 }
             }

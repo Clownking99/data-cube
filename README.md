@@ -4,7 +4,7 @@
 
 打开 `DataCube.exe`，选择 **离线签名核对** 体验秒与毫秒的差异，或选择 **新建请求** 进入联调。原有 SQL、Redis、导出和迁移入口保留。
 
-[现场使用指南](docs/product/intranet-toolbox/usage.md) · [合作方接入确认单](docs/product/intranet-toolbox/partner-checklist.md) · [方案进度和待办](docs/product/intranet-toolbox/progress-20261227.md) · [联调实现与验证](docs/product/intranet-toolbox/verification-20261227.md)
+[现场使用指南](docs/product/intranet-toolbox/usage.md) · [离线演练](docs/product/intranet-toolbox/examples/README.md) · [合作方接入确认单](docs/product/intranet-toolbox/partner-checklist.md) · [方案进度和待办](docs/product/intranet-toolbox/progress-offline-318.md) · [联调实现与验证](docs/product/intranet-toolbox/verification-offline-318.md)
 
 发布产物内置运行时（jlink），终端用户无需安装 Java。
 
@@ -14,6 +14,7 @@
 ## 功能特性
 
 - **接口联调**支持 GET / POST、UTF-8 JSON、Query、Bearer 或自定义 Token 头、时间戳与 HMAC-SHA256。可按模板版本核对独立公开样例。经核准的 HTTPS 联调或预发布服务支持单独取 Token，业务请求需另行确认。生产仅开放已核准的查询模板。
+- **离线交付**可按业务模块查找、收藏模板，把多个版本和授权公开对照打成联调包。接班人用脱敏交接单查找候选版本和日志时间窗。临时请求可从脱敏 cURL 提取结构，按路径段与 Query 分别填写参数。
 - **现场与交接**分离本机服务绑定和可分享的版本化模板。对比新版协议、选择同现场查询模板、按请求时间窗查日志、以单号只读核对数据，均由人逐项操作。凭据仅限当前请求页，会话列表保留最近 32 条脱敏摘要。支持报文比对、时间换算及升级前后验收。
 
 - **多数据库支持**：通过 SPI 抽象（`spi/`）+ 提供者实现（`provider/oracle`、`provider/postgres`）统一 Oracle 与 PostgreSQL 的元数据读取、DDL 生成、SQL 方言与执行。
