@@ -3,6 +3,8 @@ package com.datacube.httpdebug.runtime;
 import com.datacube.httpdebug.protocol.PublicSample;
 import com.datacube.httpdebug.protocol.RequestRecipe;
 import com.datacube.httpdebug.protocol.SignatureRule;
+import com.datacube.httpdebug.protocol.BodySlots;
+import com.datacube.httpdebug.protocol.TargetParameters;
 import com.datacube.httpdebug.workspace.ServiceBinding;
 import com.sun.net.httpserver.HttpServer;
 import org.junit.jupiter.api.AfterEach;
@@ -72,6 +74,20 @@ class ApiTransportTest {
     }
 
     @AfterEach void stop() { end.countDown(); peer.stop(0); }
+
+    @Test void resolvedTargetIsExactlyWhatTheLoopbackServiceReceivesAndNeverAppearsInHandoff() throws Exception {
+        var params = new TargetParameters("/orders/{ref}?raw=%2f+%2B&item={a}&item={b}",
+                java.util.Map.of("ref","LOCAL-单 7","a","A&B +","b",""));
+        var request = new RequestRecipe("GET",params.target(),"",List.of(),Auth.NONE,"",
+                SignatureRule.none(),ResponseRule.NONE,BodySlots.NONE,params);
+        var ticket = new ApiTransport.Ticket(service,Risk.QUERY,request,Authorization.EMPTY,true,null,()->true);
+        var response = transport.start(ticket).completion().get(10,TimeUnit.SECONDS);
+        assertEquals(State.RESPONSE,response.state());
+        assertEquals(1,hits.get());
+        assertEquals("GET /api/orders/LOCAL-%E5%8D%95%207?raw=%2f+%2B&item=A%26B%20%2B&item=\nnull\nnull\n",observed.get());
+        assertFalse(response.handoff(Environment.TEST,Risk.QUERY,null).contains("LOCAL"));
+        assertFalse(response.handoff(Environment.TEST,Risk.QUERY,null).contains("item="));
+    }
 
     private RequestRecipe draft(String path) {
         return new RequestRecipe("POST", path, PublicSample.BODY, List.of(new Header("X-Test","observed-only")),

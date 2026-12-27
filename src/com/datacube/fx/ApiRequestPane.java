@@ -117,7 +117,7 @@ final class ApiRequestPane extends OpsPage {
             switchSite(next);
         });
         temporary.textProperty().addListener((o,old,next) -> {
-            if (!filling) { form.clearSecrets(); dirty(); }
+            if (!filling) { form.clearSecrets(); form.forgetTargetValues(); dirty(); }
         });
         endpoint.setId("api-destination");
         summary.setId("api-result");
@@ -615,6 +615,7 @@ final class ApiRequestPane extends OpsPage {
     }
 
     private void saveTemplate() {
+        if (form.hasTargetParameters()) throw new IllegalArgumentException("带路径或 Query 占位参数的草稿仅限本页，不能另存模板。");
         var group = input("api-new-group","系统或业务模块");
         var name = input("api-new-name","接口名称");
         var version = input("api-new-version","如 1.0");

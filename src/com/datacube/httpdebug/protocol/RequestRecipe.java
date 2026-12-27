@@ -8,10 +8,15 @@ import java.util.Objects;
 
 /** Values live in a request tab. They are never part of a portable template or diagnostic message. */
 public record RequestRecipe(String method, String target, String body, List<Header> headers,
-                            Auth auth, String authName, SignatureRule signing, ResponseRule response, BodySlots slots) {
+                            Auth auth, String authName, SignatureRule signing, ResponseRule response, BodySlots slots,
+                            TargetParameters targetParameters) {
     public RequestRecipe(String method,String target,String body,List<Header> headers,Auth auth,String authName,
                          SignatureRule signing,ResponseRule response) {
         this(method,target,body,headers,auth,authName,signing,response,BodySlots.NONE);
+    }
+    public RequestRecipe(String method,String target,String body,List<Header> headers,Auth auth,String authName,
+                         SignatureRule signing,ResponseRule response,BodySlots slots) {
+        this(method,target,body,headers,auth,authName,signing,response,slots,null);
     }
     public enum Auth { NONE, BEARER, CUSTOM }
     public enum Business { ACCEPTED, REJECTED, UNKNOWN }
@@ -54,6 +59,9 @@ public record RequestRecipe(String method, String target, String body, List<Head
     public RequestRecipe {
         HttpFields.method(method);
         HttpFields.target(target);
+        if (targetParameters != null && !target.equals(targetParameters.target())) {
+            throw new IllegalArgumentException("路径参数与目标已不一致，请重新填写");
+        }
         Objects.requireNonNull(body);
         headers = List.copyOf(headers);
         Objects.requireNonNull(auth);

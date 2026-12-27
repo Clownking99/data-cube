@@ -393,6 +393,54 @@ class ApiLibraryFlowTest {
         assertFalse(Files.exists(dir.resolve("catalog.json.navigation.json")));
     }
 
+    @Test void targetFormShowsExactlyEncodedValuesAndInvalidatesThemOnAnyChangeOfTarget() throws Exception {
+        var file = dir.resolve("catalog.json");
+        try (var ui = fx(() -> new Window(file))) {
+            var page = fx(() -> {
+                ui.owner.request(null);
+                return ui.active(ApiRequestPane.class);
+            });
+            await(page);
+            fx(() -> {
+                String expression = "/orders/{id}?raw=%2b&name={name}";
+                input(page,"api-path").setText(expression);
+                fire(page,"api-preflight");
+                assertTrue(page.notice.getText().contains("路径参数"));
+                dialogs(() -> fire(page,"api-target-edit"),d -> {
+                    assertEquals(expression,input(d,"api-target-pattern").getText());
+                    assertTrue(find(d,"ops-confirm",Button.class).isDisabled());
+                    input(d,"api-target-value-0").setText("a/b");
+                    assertTrue(find(d,"ops-confirm",Button.class).isDisabled());
+                    input(d,"api-target-value-0").setText("库 21");
+                    input(d,"api-target-value-1").setText("a+b&c");
+                    assertEquals("/orders/%E5%BA%93%2021?raw=%2b&name=a%2Bb%26c",input(d,"api-target-preview").getText());
+                });
+                assertEquals(expression,input(page,"api-path").getText());
+                fire(page,"api-preflight");
+                assertTrue(input(page,"api-material").getText().contains("2 项"));
+                assertFalse(input(page,"api-material").getText().contains("a%2Bb"));
+                find(page,"api-more",MenuButton.class).getItems().stream()
+                        .filter(i -> "api-save-template".equals(i.getId())).findFirst().orElseThrow().fire();
+                assertTrue(page.notice.getText().contains("不能另存模板"),page.notice.getText());
+                input(page,"api-temporary").setText("https://example.invalid");
+                assertTrue(input(page,"api-material").getText().isEmpty());
+                fire(page,"api-preflight");
+                assertTrue(page.notice.getText().contains("路径参数"));
+                find(page,"api-editor",TabPane.class).getSelectionModel().select(0);
+                dialogs(() -> fire(page,"api-target-edit"),d -> {
+                    assertTrue(input(d,"api-target-value-0").getText().isEmpty());
+                    assertTrue(input(d,"api-target-value-1").getText().isEmpty());
+                    input(d,"api-target-value-0").setText("second");
+                });
+                input(page,"api-path").appendText("&page=1");
+                fire(page,"api-preflight");
+                assertTrue(page.notice.getText().contains("路径参数"));
+                return null;
+            });
+        }
+        assertFalse(Files.exists(file));
+    }
+
     private static final class Window implements AutoCloseable {
         final ContentTabPane tabs = new ContentTabPane();
         final TabPane managed = (TabPane)tabs.getNode();

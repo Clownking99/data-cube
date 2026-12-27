@@ -26,7 +26,8 @@ final class ApiFollowUp {
     // Kept in this tab only. Neither the selected ID nor these fingerprints go into a handoff.
     record Link(OpsHistoryPane.Row origin, String target, String body) {
         boolean matches(RequestRecipe request) {
-            return !request.slots().active() && target.equals(digest(request.target())) && body.equals(digest(request.body()));
+            return request.targetParameters()==null && !request.slots().active()
+                    && target.equals(digest(request.target())) && body.equals(digest(request.body()));
         }
         @Override public String toString() { return "原查询参数"; }
     }

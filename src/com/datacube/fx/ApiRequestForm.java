@@ -45,6 +45,8 @@ final class ApiRequestForm {
     private final ApiTemplate source;
     private final OpsPage page;
     private ApiParameterEditor.Draft applied;
+    private TargetParameters parameters;
+    private final Button targetEditor;
     private long bindingEpoch;
 
     ApiRequestForm(OpsPage page, ApiTemplate source, Runnable changed,
@@ -61,7 +63,11 @@ final class ApiRequestForm {
         expiryWatch.setOnFinished(e -> watchExpiry());
         signing = new ApiRuleEditor(changed);
         message = new ApiMessageEditor(page,"api-body",() -> { applied = null; changed.run(); });
-        target.textProperty().addListener((o,a,b) -> applied = null);
+        targetEditor = button("api-target-edit","路径参数…",() -> page.attempt(this::editTarget));
+        target.textProperty().addListener((o,a,b) -> {
+            applied = null;
+            if (source==null) forgetTargetValues();
+        });
         target.setText("/");
         var authPanel = authPanel();
         var outcome = source == null
@@ -101,6 +107,8 @@ final class ApiRequestForm {
             resetPayload();
         }
         if (source == null) {
+            message.prepend(targetEditor);
+            target.setTooltip(new Tooltip("固定相对路径，或用 {参数名} 占位后点「路径参数」填写。"));
             tokenName.disableProperty().bind(auth.valueProperty().isNotEqualTo(Auth.CUSTOM));
             auth.valueProperty().addListener((o,old,v) -> { clearSecrets(); tokenName.clear(); });
             tokenName.textProperty().addListener((o,old,v) -> clearSecrets());
@@ -162,6 +170,7 @@ final class ApiRequestForm {
     }
 
     void production(boolean production) {
+        targetEditor.setDisable(production);
         timeSlot.setDisable(production);
         nonceSlot.setDisable(production);
     }
@@ -254,7 +263,7 @@ final class ApiRequestForm {
     }
 
     void resetPayload() {
-        bindingEpoch++;
+        forgetTargetValues();
         identity = ApiSiteIdentity.NONE;
         timeSlot.clear();
         nonceSlot.clear();
@@ -274,6 +283,26 @@ final class ApiRequestForm {
 
     String body() { return message.raw(); }
     Auth auth() { return auth.getValue(); }
+
+    boolean hasTargetParameters() { return parameters!=null || TargetParameters.present(target.getText()); }
+
+    void forgetTargetValues() {
+        parameters = null;
+        targetEditor.setText(TargetParameters.present(target.getText()) ? "填写路径参数…" : "路径参数…");
+        bindingEpoch++;
+    }
+
+    private void editTarget() {
+        long before = bindingEpoch;
+        var values = new ApiTargetEditor(target.getText(),parameters).open(page);
+        if (values==null || page.closed()) return;
+        if (before!=bindingEpoch || targetEditor.isDisabled()) throw new IllegalArgumentException("目标已变化，请重新填写参数");
+        target.setText(values.pattern());
+        parameters = values;
+        targetEditor.setText("路径参数 ("+values.values().size()+")…");
+        changed.run();
+        page.status("已应用本页参数。路径栏保留占位符，实际目标可在参数和发送预览中查看。");
+    }
 
     void derive(ApiTemplate from) {
         if (source != null) throw new IllegalStateException();
@@ -306,10 +335,13 @@ final class ApiRequestForm {
     }
 
     RequestRecipe read() {
+        if (hasTargetParameters() && (parameters==null || targetEditor.isDisabled())) {
+            throw new IllegalArgumentException("请在非生产临时草稿中点「路径参数」并填写所有占位符");
+        }
         var fields = ApiMessageEditor.headers(business.getText());
-        var draft = new RequestRecipe(method.getValue(),target.getText(),message.raw(),
+        var draft = new RequestRecipe(method.getValue(),parameters==null ? target.getText() : parameters.target(),message.raw(),
                 hasIdentity() ? identity.resolve(source,fields) : fields,auth.getValue(),tokenName.getText(),signing.read(),
-                new ResponseRule(pointer.getText(),expected.getText()),new BodySlots(timeSlot.getText(),nonceSlot.getText()));
+                new ResponseRule(pointer.getText(),expected.getText()),new BodySlots(timeSlot.getText(),nonceSlot.getText()),parameters);
         if (source != null && !source.matches(draft)) {
             throw new IllegalArgumentException("方法、路径、字段类型或头顺序与模板不一致，请核对或新建临时请求");
         }
@@ -327,6 +359,7 @@ final class ApiRequestForm {
 
     void dispose() {
         bindingEpoch++;
+        parameters = null;
         identity = ApiSiteIdentity.NONE;
         timeSlot.setText("");
         nonceSlot.setText("");

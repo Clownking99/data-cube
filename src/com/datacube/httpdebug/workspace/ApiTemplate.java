@@ -55,6 +55,9 @@ public record ApiTemplate(String group, String name, String version, Risk risk, 
     }
 
     private static ApiTemplate protocol(String group, String name, String version, Risk risk, RequestRecipe request) {
+        if (request.targetParameters()!=null) {
+            throw new IllegalArgumentException("路径与 Query 占位参数只属于本页。请使用不含实际业务值的固定路由另建模板");
+        }
         String[] parts = request.target().split("\\?", 2);
         List<String> query = parts.length == 1 ? List.of() : Arrays.stream(parts[1].split("&", -1))
                 .map(kv -> {
