@@ -4,6 +4,7 @@ import com.datacube.httpdebug.runtime.ApiTransport;
 import com.datacube.httpdebug.tools.ReleaseCheck;
 import com.datacube.httpdebug.workspace.ApiTemplate;
 import com.datacube.httpdebug.workspace.ApiWorkspace;
+import com.datacube.httpdebug.workspace.TemplateNavigation;
 import com.datacube.service.ConnectionManager;
 import com.datacube.spi.model.ConnConfig;
 import javafx.application.Platform;
@@ -16,6 +17,7 @@ import java.util.ArrayList;
 import java.util.List;
 import java.util.function.BooleanSupplier;
 import java.util.function.Supplier;
+import java.util.function.UnaryOperator;
 
 import static com.datacube.fx.OpsUi.*;
 
@@ -27,11 +29,10 @@ final class OpsWorkbench {
     private final List<OpsPage> pages = new ArrayList<>();
     private final javafx.collections.ObservableList<OpsHistoryPane.Row> summaries =
             javafx.collections.FXCollections.observableArrayList();
-    private final List<ApiTemplate> recent = new ArrayList<>();
     private final java.util.Map<ApiWorkspace.Registration, ApiSiteIdentity> identities = new java.util.HashMap<>();
-    private final MenuButton recentMenu = new MenuButton("本次打开过的模板");
     private final ComboBox<ApiWorkspace.Registration> site = new ComboBox<>();
-    private final TreeView<ApiTemplate> templates = new TreeView<>();
+    private final ApiTemplateBrowser browser = new ApiTemplateBrowser(this::request,this::showRecent);
+    private volatile ApiTemplateDirectory directory = ApiTemplateDirectory.EMPTY;
     private volatile ApiWorkspace catalog;
     private Runnable showData = () -> {};
     private Runnable showApis = () -> {};
@@ -51,8 +52,57 @@ final class OpsWorkbench {
     }
 
     synchronized ApiWorkspace load() throws IOException {
-        if (catalog == null) catalog = new ApiWorkspace(file);
+        if (catalog == null) {
+            var loaded = new ApiWorkspace(file);
+            readNavigation(loaded);
+            catalog = loaded;
+        } else if (!directory.matches(catalog.snapshot().templates())) {
+            readNavigation(catalog);
+        }
         return catalog;
+    }
+
+    synchronized ApiWorkspace reload() throws IOException {
+        if (catalog == null) return load();
+        catalog.reload();
+        readNavigation(catalog);
+        return catalog;
+    }
+
+    private void readNavigation(ApiWorkspace workspace) {
+        var templates = workspace.snapshot().templates();
+        try {
+            directory = new ApiTemplateDirectory(templates,TemplateNavigation.read(file),"",directory);
+        } catch (IOException | SecurityException e) {
+            directory = new ApiTemplateDirectory(templates,TemplateNavigation.EMPTY.recording(false),
+                    "导航文件不可用，已暂停记录。可继续使用模板。",directory);
+        }
+    }
+
+    synchronized void editNavigation(UnaryOperator<TemplateNavigation> edit) throws IOException {
+        var state = TemplateNavigation.update(file,edit);
+        directory = new ApiTemplateDirectory(workspace().snapshot().templates(),state,"",directory);
+    }
+
+    /** Runs in the managed request page's initialization worker, including on close/cancellation. */
+    synchronized ApiWorkspace loadForRequest(ApiTemplate remember) throws IOException {
+        var workspace = load();
+        var entry = remember == null ? null : directory.entry(remember);
+        if (entry != null && directory.navigation.recording()) {
+            try { editNavigation(state -> state.opened(entry.id())); }
+            catch (IOException | SecurityException e) {
+                directory = new ApiTemplateDirectory(workspace.snapshot().templates(),directory.navigation,
+                        "最近模板未保存，请重载本机目录。",directory);
+            }
+        }
+        return workspace;
+    }
+
+    ApiTemplateDirectory directory() { return directory; }
+
+    void navigationChanged() {
+        browser.refresh(directory);
+        if (library != null && !library.closed()) library.navigationChanged();
     }
 
     ApiWorkspace workspace() {
@@ -87,20 +137,7 @@ final class OpsWorkbench {
         identities.keySet().retainAll(snapshot.services());
         site.getItems().setAll(snapshot.services());
         site.setValue(previous != null && snapshot.services().contains(previous) ? previous : null);
-        var root = new TreeItem<ApiTemplate>();
-        var groups = new java.util.LinkedHashMap<String,TreeItem<ApiTemplate>>();
-        for (var t : snapshot.templates()) {
-            var group = groups.computeIfAbsent(t.group(), name -> {
-                var item = new TreeItem<ApiTemplate>();
-                item.setGraphic(label(name));
-                item.setExpanded(true);
-                root.getChildren().add(item);
-                return item;
-            });
-            group.getChildren().add(new TreeItem<>(t));
-        }
-        templates.setRoot(root);
-        if (recent.retainAll(snapshot.templates())) rebuildRecent();
+        browser.refresh(directory);
         for (OpsPage page : List.copyOf(pages)) if (!page.closed()) page.catalogChanged();
     }
 
@@ -125,30 +162,15 @@ final class OpsWorkbench {
 
     void request(ApiTemplate template, ApiWorkspace.Registration selected) {
         showApis.run();
-        Tab tab = open(template == null ? "API · 新建请求" : "API · " + template.name(),
+        open(template == null ? "API · 新建请求" : "API · " + template.name(),
                 () -> new ApiRequestPane(this,template,selected));
-        if (tab != null && template != null) {
-            recent.remove(template);
-            recent.addFirst(template);
-            if (recent.size() > 5) recent.removeLast();
-            rebuildRecent();
-        }
     }
 
-    Node recentTemplates() {
-        recentMenu.setId("start-recent-templates");
-        rebuildRecent();
-        return recentMenu;
-    }
+    Node recentTemplates() { return browser.start(); }
 
-    private void rebuildRecent() {
-        recentMenu.getItems().clear();
-        for (var template : recent) {
-            var item = new MenuItem(template.label());
-            item.setOnAction(e -> request(template));
-            recentMenu.getItems().add(item);
-        }
-        show(recentMenu,!recent.isEmpty());
+    private void showRecent() {
+        library(false);
+        if (library != null && !library.closed()) library.recent();
     }
 
     void remember(OpsHistoryPane.Row row) {
@@ -233,25 +255,10 @@ final class OpsWorkbench {
         site.setMaxWidth(Double.MAX_VALUE);
         site.setMinWidth(0);
         site.setOnShowing(e -> { if (catalog == null) Platform.runLater(() -> library(true)); });
-        templates.setId("ops-templates");
-        templates.setShowRoot(false);
-        templates.setMinSize(0,30);
-        templates.setCellFactory(tree -> new TreeCell<>() {
-            @Override protected void updateItem(ApiTemplate item, boolean empty) {
-                super.updateItem(item,empty);
-                setText(empty || item == null ? null : item.method() + "   " + item.name() + "  v" + item.version());
-                setGraphic(empty || item != null || getTreeItem() == null ? null : getTreeItem().getGraphic());
-            }
-        });
-        var fromSelection = (Runnable) () -> {
-            var selected = templates.getSelectionModel().getSelectedItem();
-            if (selected != null && selected.getValue() != null) request(selected.getValue());
-        };
-        templates.setOnMouseClicked(e -> { if (e.getClickCount() == 2 && e.getButton() == javafx.scene.input.MouseButton.PRIMARY) fromSelection.run(); });
-        templates.setOnKeyPressed(e -> { if (e.getCode() == javafx.scene.input.KeyCode.ENTER) fromSelection.run(); });
+        var collection = browser.node();
         var apiList = column(site,wrap(button("ops-hosts","登记现场",() -> library(true)),
                 button("ops-collection","模板管理",() -> library(false))),
-                hint("双击模板打开新请求"),fill(templates),
+                fill(collection),
                 wrap(button("ops-blank","＋ 新建请求",() -> request(null)),button("ops-history-open","联调记录",this::history)));
         var toolsList = scroll(column(title("本地工具"),
                 button("ops-sign","签名核对",() -> offline(null)),

@@ -9,7 +9,9 @@ import javafx.scene.control.*;
 import javafx.scene.layout.VBox;
 import java.nio.file.Path;
 import java.util.List;
+import java.util.function.UnaryOperator;
 
+import static com.datacube.fx.ApiTemplateDirectory.Mode;
 import static com.datacube.fx.OpsUi.*;
 import static com.datacube.httpdebug.workspace.ServiceBinding.Environment;
 import static com.datacube.httpdebug.workspace.ApiWorkspace.Registration;
@@ -24,7 +26,13 @@ final class ApiLibraryPane extends OpsPage {
     private final TabPane pages = tabs("api-library-tabs");
     private final ListView<ApiTemplate> list = new ListView<>();
     private final TextArea preview = view("api-template-preview","选择模板，查看规则和可分享内容",10);
-    private final TextField filter = input("api-filter","按名称或路径筛选");
+    private final TextField filter = ApiTemplateBrowser.search("api-filter");
+    private final ComboBox<Mode> mode = ApiTemplateBrowser.scope("api-template-scope");
+    private final Label count = hint("");
+    private final Label navigationWarning = hint("");
+    private final Button favorite = button("api-favorite","收藏",() -> withTemplate(this::favorite));
+    private final MenuItem recording = new MenuItem();
+    private final MenuItem clear = new MenuItem("清空最近模板…");
     private final ComboBox<Registration> services = new ComboBox<>();
     private final TextField site = input("api-site","如 北区");
     private final ComboBox<Environment> environment = choice("api-env",Environment.UNBOUND,Environment.values(),Object::toString);
@@ -45,10 +53,43 @@ final class ApiLibraryPane extends OpsPage {
     @Override void init() {
         list.setId("api-templates");
         list.setMinSize(0,0);
-        list.setPlaceholder(label("暂无匹配的模板"));
-        list.getSelectionModel().selectedItemProperty().addListener((o,old,value) ->
-                preview.setText(value == null ? "" : TemplateFile.write(value)));
+        list.setCellFactory(view -> new ListCell<>() {
+            {
+                setOnMouseClicked(event -> {
+                    if (!isEmpty() && event.getClickCount() == 2 && event.getButton() == javafx.scene.input.MouseButton.PRIMARY) {
+                        attempt(() -> owner.request(getItem()));
+                    }
+                });
+            }
+            @Override protected void updateItem(ApiTemplate item,boolean empty) {
+                super.updateItem(item,empty);
+                var entry = empty || item == null ? null : owner.directory().entry(item);
+                setText(entry == null ? null : entry.mark()+item.name()+"  v"+item.version()+"   ·   "+item.method()
+                        +"\n"+entry.location());
+                setTooltip(entry == null ? null : new Tooltip(entry.details()));
+            }
+        });
+        list.getSelectionModel().selectedItemProperty().addListener((o,old,value) -> selection(value));
+        list.setOnKeyPressed(e -> {
+            if (e.getCode() == javafx.scene.input.KeyCode.ENTER) withTemplate(owner::request);
+        });
         filter.textProperty().addListener((o,old,value) -> filter());
+        filter.setOnAction(e -> {
+            if (list.getItems().size() == 1) withTemplate(owner::request);
+            else list.requestFocus();
+        });
+        mode.valueProperty().addListener((o,old,value) -> filter());
+        recording.setId("api-record-recent");
+        recording.setOnAction(e -> attempt(this::toggleRecording));
+        clear.setId("api-clear-recent");
+        clear.setOnAction(e -> attempt(this::clearRecent));
+        var settings = new MenuButton("最近记录",null,recording,clear);
+        settings.setId("api-recent-settings");
+        navigationWarning.getStyleClass().add("ops-warning");
+        show(navigationWarning,false);
+        var directory = column(row(mode,fill(filter)),wrap(favorite,
+                button("api-move-template","整理模块…",() -> withTemplate(this::move)),settings),
+                navigationWarning,fill(list),count);
         var collection = column(wrap(primary("api-open-template","从模板新建",() -> withTemplate(owner::request)),
                         button("api-check-template","核对样例",() -> withTemplate(owner::offline)),
                         button("api-compare-versions","对比版本…",() -> withTemplate(this::compareVersions)),
@@ -56,7 +97,7 @@ final class ApiLibraryPane extends OpsPage {
                         button("api-derive","派生新版",() -> withTemplate(owner::derive)),
                         button("api-import","导入…",() -> attempt(this::importTemplate)),
                         button("api-export","导出…",() -> withTemplate(this::exportTemplate))),
-                fill(split(Orientation.HORIZONTAL,.42,column(filter,fill(list)),column(title("可分享内容"),fill(preview)))),
+                fill(split(Orientation.HORIZONTAL,.41,directory,column(title("可分享内容"),fill(preview)))),
                 hint("模板只包含类型、规则和公开合成样例。每个版本独立保留，双击左栏可重新打开旧版。"));
         services.setId("api-saved-sites");
         services.setPromptText("选择已有现场，或新建");
@@ -96,12 +137,13 @@ final class ApiLibraryPane extends OpsPage {
 
     void select(boolean showSites) { pages.getSelectionModel().select(showSites ? 1 : 0); }
 
+    void recent() {
+        filter.clear();
+        mode.setValue(Mode.RECENT);
+    }
+
     private void reload(boolean reload) {
-        background("正在读取本机目录…",() -> {
-            var workspace = owner.load();
-            if (reload) workspace.reload();
-            return workspace;
-        }, workspace -> {
+        background("正在读取本机目录…",reload ? owner::reload : owner::load, workspace -> {
             ready = true;
             owner.refresh();
             selectService(null);
@@ -117,19 +159,81 @@ final class ApiLibraryPane extends OpsPage {
             services.getItems().setAll(state.services());
             services.setValue(selected != null && state.services().contains(selected) ? selected : null);
             allowed.getItems().setAll(state.templates().stream().filter(t -> t.risk() == ServiceBinding.Risk.QUERY).toList());
-            filter();
+            navigationChanged();
         } finally { loading = false; }
         describePermission();
     }
 
+    void navigationChanged() {
+        if (!ready) return;
+        var directory = owner.directory();
+        navigationWarning.setText(directory.warning);
+        show(navigationWarning,!directory.warning.isEmpty());
+        recording.setText(directory.navigation.recording() ? "关闭并清空最近记录…" : "开启最近记录");
+        clear.setDisable(directory.navigation.recent().isEmpty());
+        filter();
+    }
+
     private void filter() {
         if (!ready) return;
-        String q = filter.getText().strip().toLowerCase(java.util.Locale.ROOT);
+        var directory = owner.directory();
+        var results = directory.find(mode.getValue(),filter.getText());
         var was = list.getSelectionModel().getSelectedItem();
-        list.getItems().setAll(owner.workspace().snapshot().templates().stream().filter(t ->
-                (t.label()+" "+t.path()).toLowerCase(java.util.Locale.ROOT).contains(q)).toList());
+        list.setPlaceholder(label(directory.empty(mode.getValue(),filter.getText())));
+        list.getItems().setAll(results.stream().map(ApiTemplateDirectory.Entry::template).toList());
         if (was != null && list.getItems().contains(was)) list.getSelectionModel().select(was);
         else list.getSelectionModel().selectFirst();
+        list.refresh();
+        selection(list.getSelectionModel().getSelectedItem());
+        count.setText(results.size()+" / "+directory.size()+" 个版本   ·   双击打开，空格分隔关键词");
+    }
+
+    private void selection(ApiTemplate t) {
+        var entry = t == null ? null : owner.directory().entry(t);
+        favorite.setDisable(entry == null);
+        favorite.setText(entry != null && entry.favorite() ? "取消收藏" : "收藏");
+        preview.setText(t == null ? "" : TemplateFile.write(t));
+    }
+
+    private void saveNavigation(UnaryOperator<TemplateNavigation> change,String message) {
+        background("正在保存本机导航…",() -> { owner.editNavigation(change); return true; },done -> {
+            owner.navigationChanged();
+            status(message);
+        });
+    }
+
+    private void favorite(ApiTemplate template) {
+        var entry = owner.directory().entry(template);
+        boolean add = !entry.favorite();
+        saveNavigation(state -> state.favorite(entry.id(),add),(add ? "已收藏 " : "已取消收藏 ")+template.label());
+    }
+
+    private void move(ApiTemplate template) {
+        var entry = owner.directory().entry(template);
+        var module = new ComboBox<String>();
+        module.setEditable(true);
+        module.setId("api-module");
+        module.setMaxWidth(Double.MAX_VALUE);
+        module.getItems().setAll(owner.directory().navigation.modules().values().stream().distinct().sorted().toList());
+        module.getEditor().setText(entry.module());
+        module.setPromptText("如 供应链/出库，留空移回分组");
+        var content = column(label(template.group()+" / "+template.name()+" 的所有版本"),module,
+                hint("输入或选择本机模块，最多三级，用 / 分隔。留空移回分组。模块名会保存在本机，请勿填写现场资料。"));
+        if (!confirm(this,"整理业务模块",content,"保存位置")) return;
+        String path = module.getEditor().getText().strip();
+        saveNavigation(state -> state.move(entry.family(),path),"已整理 "+template.name()+" 的所有版本，模板内容与许可未变。");
+    }
+
+    private void toggleRecording() {
+        boolean enable = !owner.directory().navigation.recording();
+        if (!enable && !confirm(this,"关闭并清空最近记录","清空本机最近模板并停止记录。收藏和目录保留。","关闭并清空")) return;
+        saveNavigation(state -> state.recording(enable),enable ? "已开启最近记录，只保存最近 "+TemplateNavigation.RECENT_LIMIT
+                +" 个模板版本的指纹。" : "已清空并关闭最近记录。");
+    }
+
+    private void clearRecent() {
+        if (!confirm(this,"清空最近模板","清空本机最近打开的模板列表。以后仍会记录，收藏和目录保留。","清空")) return;
+        saveNavigation(TemplateNavigation::clearRecent,"已清空最近模板。");
     }
 
     private void withTemplate(java.util.function.Consumer<ApiTemplate> action) {
@@ -167,7 +271,7 @@ final class ApiLibraryPane extends OpsPage {
             page.status("已取消保存");
             return;
         }
-        page.background("正在保存本机模板…", () -> { owner.workspace().addReviewed(template,state); return template; }, saved -> {
+        page.background("正在保存本机模板…", () -> { owner.workspace().addReviewed(template,state); owner.load(); return template; }, saved -> {
             owner.refresh();
             page.status("已保存 " + saved.label() + " · 原标签不变");
         });

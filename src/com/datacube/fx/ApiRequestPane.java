@@ -184,7 +184,8 @@ final class ApiRequestPane extends OpsPage {
         filling = false;
         show(endpoint,false);
         controls();
-        background("读取本机现场，不连接服务…",owner::load,workspace -> {
+        ApiTemplate remember = queryDraft == null ? template : null;
+        background("读取本机现场，不连接服务…",() -> owner.loadForRequest(remember),workspace -> {
             ready = true;
             bound = workspace.isCurrent(initial) ? initial : null;
             owner.refresh();
