@@ -1,7 +1,14 @@
-package com.datacube.httpdebug.workspace;
+package com.datacube.httpdebug.runtime;
+
+import com.datacube.httpdebug.protocol.RequestRecipe;
+import com.datacube.httpdebug.workspace.ApiTemplate;
+import com.datacube.httpdebug.workspace.ApiWorkspace;
+import com.datacube.httpdebug.workspace.ServiceBinding;
+import com.datacube.httpdebug.workspace.TemplateFile;
 
 import java.nio.file.Files;
 import java.nio.file.Path;
+import java.time.Instant;
 import java.util.List;
 import java.util.Set;
 
@@ -30,6 +37,7 @@ public final class CatalogRoundTrip {
                 require(catalog.permit(entry, original).valid());
                 Files.writeString(revision, entry.revision().toString());
                 Files.writeString(portable, TemplateFile.write(original));
+                exportReceipt(root,TemplateFile.read(Files.readString(Path.of(args[4]))));
             }
             case "upgrade", "rollback" -> {
                 var entry = catalog.snapshot().find(SITE.key()).orElseThrow();
@@ -81,6 +89,18 @@ public final class CatalogRoundTrip {
             default -> throw new IllegalArgumentException("Unknown compatibility step");
         }
         System.out.println("PASS catalog " + args[0]);
+    }
+
+    // Run the old application's actual formatter. No address or transport is needed.
+    private static void exportReceipt(Path root, ApiTemplate receipt) throws Exception {
+        var start = Instant.parse("2026-12-18T02:25:03.260Z");
+        var request = receipt.synthetic().freeze("",start,"pilot-only",
+                new RequestRecipe.Authorization("example","example",null));
+        var exchange = new ExchangeResult(start,20_000,0,ExchangeResult.State.TIMEOUT,true,true,
+                RequestRecipe.Business.UNKNOWN,ExchangeResult.Snapshot.from(request),"","",0);
+        var text = exchange.handoff(ServiceBinding.Environment.TEST,receipt.risk(),receipt.shortId());
+        require(!text.contains("example") && !text.contains("pilot-only") && !text.contains(receipt.path()));
+        TemplateFile.saveNew(root.resolve("receipt.txt"),text.replace("\n","\r\n")+"\r\n");
     }
 
     private static void denied(ApiWorkspace catalog, ApiWorkspace.Registration entry, ApiTemplate template) {

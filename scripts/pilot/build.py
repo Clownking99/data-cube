@@ -96,11 +96,11 @@ def main():
             for step, system in (("create", previous), ("upgrade", runtime), ("pack", runtime),
                                  ("rollback", previous), ("reopen", runtime), ("verify", runtime)):
                 is_bundle = step in ("pack", "verify")
-                driver_name = "CatalogBundleCheck" if is_bundle else "CatalogRoundTrip"
+                driver_name = "workspace.CatalogBundleCheck" if is_bundle else "runtime.CatalogRoundTrip"
                 run(system / "bin/java.exe", "-Xmx96m", f"-Duser.home={profile}", f"-Djava.io.tmpdir={tmp}",
                     "-Dfile.encoding=UTF-8", "--patch-module", "com.datacube=" + str(bundle_patch if is_bundle else patch),
-                    "-m", "com.datacube/com.datacube.httpdebug.workspace." + driver_name, step, catalog,
-                    examples / "02-stock.json", source / "05-receipt-status.json")
+                    "-m", "com.datacube/com.datacube.httpdebug." + driver_name, step, catalog,
+                    examples / "02-stock.json", source / "05-receipt-status.json", examples / "03-receipt.json")
 
         compile_cmd = [javac, "--system", runtime, "-encoding", "UTF-8", "-implicit:none", "-proc:none"]
         run(*compile_cmd, "--add-modules", companion_modules + ",javafx.graphics", "-classpath", empty,
