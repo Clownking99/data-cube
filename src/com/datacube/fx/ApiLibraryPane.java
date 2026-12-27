@@ -51,6 +51,7 @@ final class ApiLibraryPane extends OpsPage {
         filter.textProperty().addListener((o,old,value) -> filter());
         var collection = column(wrap(primary("api-open-template","从模板新建",() -> withTemplate(owner::request)),
                         button("api-check-template","核对样例",() -> withTemplate(owner::offline)),
+                        button("api-compare-versions","对比版本…",() -> withTemplate(this::compareVersions)),
                         button("api-derive","派生新版",() -> withTemplate(owner::derive)),
                         button("api-import","导入…",() -> attempt(this::importTemplate)),
                         button("api-export","导出…",() -> withTemplate(this::exportTemplate))),
@@ -141,20 +142,30 @@ final class ApiLibraryPane extends OpsPage {
         Path file = choose(this,"选择 DataCube API 模板",null);
         if (file == null) return;
         background("正在核对文件结构和公开样例…",
-                () -> TemplateFile.read(TemplateFile.loadLocal(file,TemplateFile.LIMIT)), t -> storeTemplate(this,owner,t));
+                () -> TemplateFile.read(TemplateFile.loadLocal(file,TemplateFile.LIMIT)), t -> storeTemplate(this,owner,t,null));
     }
 
-    static void storeTemplate(OpsPage page, OpsWorkbench owner, ApiTemplate template) {
-        var previous = owner.workspace().snapshot().lastVersion(template).orElse(null);
-        var view = view("api-share-preview","",12);
-        view.setText(TemplateFile.write(template));
-        if (!confirm(page,"保存模板 · " + template.label(),column(label(template.changesFrom(previous)),view,
-                hint("请确认名称、路径、字段和成功条件不含现场数据。样例用于一致性检查，不证明来源可信。")),
-                "保存为独立版本")) {
+    private void compareVersions(ApiTemplate template) {
+        var panel = new ApiTemplateReview(owner.workspace().snapshot(),template,null);
+        confirm(this,"对比版本 · "+template.label(),panel.node(),"看完了",null,720);
+    }
+
+    static void storeTemplate(OpsPage page, OpsWorkbench owner, ApiTemplate template, ApiTemplate derivedFrom) {
+        var state = owner.workspace().snapshot();
+        for (var saved : state.templates()) {
+            if (!saved.key().equals(template.key())) continue;
+            if (!saved.equals(template)) throw new IllegalArgumentException("同名版本已存在且内容不同，请使用独立版本号");
+            page.status("相同模板已在本机，无需重复保存 · "+saved.label());
+            return;
+        }
+        var review = new ApiTemplateReview(state,template,derivedFrom);
+        if (!confirm(page,"保存模板 · " + template.label(),column(review.node(),
+                hint("请核对「可分享内容」中的名称、路径、字段与成功条件。保存不会更新旧标签或迁移许可。")),
+                "保存为独立版本",null,720)) {
             page.status("已取消保存");
             return;
         }
-        page.background("正在保存本机模板…", () -> { owner.workspace().add(template); return template; }, saved -> {
+        page.background("正在保存本机模板…", () -> { owner.workspace().addReviewed(template,state); return template; }, saved -> {
             owner.refresh();
             page.status("已保存 " + saved.label() + " · 原标签不变");
         });

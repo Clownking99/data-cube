@@ -459,7 +459,7 @@ final class ApiRequestPane extends OpsPage {
         if (confirm(this,"另存接口模板",column(field("分组",group),field("名称",name),field("版本",version),
                 hint("仅保留固定路径、字段名、类型和协议规则。下一步将预览实际保存内容。")),"预览")) {
             var entry = ApiTemplate.capture(group.getText(),name.getText(),version.getText(),form.risk.getValue(),request);
-            ApiLibraryPane.storeTemplate(this,owner,entry);
+            ApiLibraryPane.storeTemplate(this,owner,entry,original);
         }
     }
 

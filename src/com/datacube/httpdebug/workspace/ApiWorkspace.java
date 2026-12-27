@@ -77,6 +77,11 @@ public final class ApiWorkspace {
         });
     }
 
+    public synchronized void addReviewed(ApiTemplate template, Snapshot reviewed) throws IOException {
+        if (current != reviewed) throw new IllegalArgumentException("预览后本机目录已变化，请重新核对版本和许可");
+        add(template);
+    }
+
     /** Any re-binding revokes old approvals even if the previous address is later restored. */
     public synchronized Registration register(ServiceBinding service, Registration replacing) throws IOException {
         Registration created = new Registration(service, UUID.randomUUID(), Set.of());

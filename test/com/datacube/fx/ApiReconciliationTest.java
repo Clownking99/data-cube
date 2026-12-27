@@ -57,6 +57,32 @@ class ApiReconciliationTest {
         assertFalse(ApiFollowUp.accepts(workspace.snapshot(),revoked,QUERY));
     }
 
+    @Test void templateReviewUsesSelectedBaseAndDoesNotAlterThePortableDocument() throws Exception {
+        var workspace = new ApiWorkspace(dir.resolve("catalog.json"));
+        var first = ApiTemplate.sample();
+        var second = new ApiTemplate(first.group(),first.name(),"2.2",first.risk(),first.method(),"/other",
+                first.queryNames(),first.headerNames(),first.bodySchema(),first.auth(),first.authName(),first.signing(),first.response());
+        workspace.add(second);
+        var next = new ApiTemplate(first.group(),first.name(),"2.3",first.risk(),first.method(),first.path(),
+                first.queryNames(),first.headerNames(),first.bodySchema(),first.auth(),first.authName(),first.signing(),first.response());
+        fx(() -> {
+            var review = (TabPane)new ApiTemplateReview(workspace.snapshot(),next,first).node();
+            new Scene(new StackPane(review),700,480);
+            var choice = find(review,"api-review-base",ComboBox.class);
+            assertEquals(first,choice.getValue());
+            assertTrue(input(review,"api-review-differences").getText().contains("协议内容无变化"));
+            choice.getSelectionModel().selectFirst();
+            assertEquals(second,choice.getValue());
+            assertTrue(input(review,"api-review-differences").getText().contains("/other"));
+            review.getSelectionModel().select(1);
+            var raw = input(review,"api-share-preview");
+            assertFalse(raw.isEditable());
+            assertEquals(next,com.datacube.httpdebug.workspace.TemplateFile.read(raw.getText()));
+            assertFalse(raw.getText().contains("/other"));
+            return null;
+        });
+    }
+
     @Test void lostReplyHasAnIndependentQueryPreviewAndOnlyExplicitRedactedObservations() throws Exception {
         var tabs = fx(ContentTabPane::new);
         var hits = new AtomicInteger();
