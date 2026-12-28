@@ -281,6 +281,7 @@ public final class ApiDesktopImageProbe {
         fx(() -> {
             check(HITS.get()==4 && NONCES.size()==3,"wrong receipt count");
             check(find(write,"api-send",Button.class).isDisabled(),"uncertain write can be resent");
+            check(find(write,"api-request-expand",Button.class).isDisabled(),"uncertain write can be hidden");
             tab(write,"api-results",2);
             var sent = input(write,"api-sent");
             int offset = sent.getText().indexOf("DEMO-7");
@@ -568,6 +569,14 @@ public final class ApiDesktopImageProbe {
             layout();
             check(split.getItems().size()==2 && "\"OK\"".equals(input(page,"api-response").getSelectedText()),
                     "restoring response selection");
+            fire(page,"api-request-expand");
+            layout();
+            check(split.getItems().size()==1 && split.getItems().getFirst()==find(page,"api-editor",TabPane.class),
+                    "request focus");
+            fire(page,"api-request-expand");
+            layout();
+            check(split.getItems().size()==2 && "\"OK\"".equals(input(page,"api-response").getSelectedText()),
+                    "restoring after editing");
             fire(page,"api-response-close");
             fire(page,"api-layout");
             check(HITS.get()==2 && LOGINS.get()==0,"view changes must not cause requests");

@@ -200,7 +200,7 @@ final class ApiRequestPane extends OpsPage {
         var lower = column(status,viewer.searchBar(),fill(resultTabs));
         lower.getStyleClass().add("api-response-pane");
         placement = new ApiSplitLayout(form.editor,lower);
-        status.getChildren().add(placement.expand());
+        status.getChildren().add(placement.expandResponse());
         setCenter(placement.pane());
         send.setTooltip(new Tooltip("确认后发送一次  Ctrl+Enter"));
         styleMethod(form.method);
@@ -218,7 +218,7 @@ final class ApiRequestPane extends OpsPage {
         quickSave.visibleProperty().bind(temporary.managedProperty().not().and(endpoint.managedProperty().not())
                 .and(widthProperty().greaterThanOrEqualTo(760)));
         quickSave.disableProperty().bind(save.disabledProperty());
-        var siteRow = row(sites,fill(temporary),fill(endpoint),space,detach,service,quickSave,more,placement.toggle());
+        var siteRow = row(sites,fill(temporary),fill(endpoint),space,detach,service,quickSave,more,placement.expandRequest(),placement.toggle());
         var top = column(heading,siteRow);
         top.getStyleClass().add("api-top");
         heightProperty().addListener((o,old,height) -> top.pseudoClassStateChanged(
@@ -227,12 +227,13 @@ final class ApiRequestPane extends OpsPage {
         addEventFilter(KeyEvent.KEY_PRESSED,event -> {
             if (event.getCode() == KeyCode.L && event.isShortcutDown() && !event.isAltDown() && !event.isShiftDown()) {
                 event.consume();
-                placement.restore();
+                placement.showRequest();
                 form.target.requestFocus();
                 form.target.selectAll();
             }
             if (event.getCode() == KeyCode.F && event.isShortcutDown() && !event.isAltDown() && !event.isShiftDown()) {
                 event.consume();
+                placement.showResponse();
                 viewer.find();
             }
             if (event.getCode() == KeyCode.ENTER && event.isShortcutDown() && !event.isAltDown()
@@ -274,6 +275,7 @@ final class ApiRequestPane extends OpsPage {
     private void controls() {
         if (closed()) return;
         send.setDisable(!ready || busy() || blocked || uncertain);
+        placement.requireResponse(busy() || blocked || uncertain);
         sites.setDisable(busy() || uncertain);
         show(detach,bound != null || lockedOrigin != null);
         detach.setText(lockedOrigin != null ? "换址…" : "解绑");
@@ -537,7 +539,7 @@ final class ApiRequestPane extends OpsPage {
         boolean root = bound == null && (!quickDraft() || !temporary.getText().isEmpty()
                 || form.target.getText().startsWith("/"));
         show(temporary,root);
-        form.target.setPromptText(bound != null || root ? "/路径?参数=值" : "输入完整 URL，例如 https://api.example.com/orders");
+        form.target.setPromptText(bound != null || root ? "/路径?参数=值" : "完整 URL，如 https://example.com/api");
     }
 
     private RequestAddress address() {
@@ -580,7 +582,7 @@ final class ApiRequestPane extends OpsPage {
     }
 
     private void inspect() {
-        placement.restore();
+        placement.showRequest();
         var address = address();
         var request = form.read(address);
         boolean offline = bound == null && address.origin().isEmpty() && temporary.getText().isBlank();
@@ -594,7 +596,7 @@ final class ApiRequestPane extends OpsPage {
 
     private void send() {
         if (blocked || uncertain || !ready || busy()) return;
-        placement.restore();
+        placement.showRequest();
         var address = address();
         var request = form.read(address);
         var creds = form.authorization();
@@ -631,6 +633,7 @@ final class ApiRequestPane extends OpsPage {
             warning("草稿或现场已变化，未发送");
             return;
         }
+        placement.showResponse();
         ApiWorkspace workspace = owner.workspace();
         var ticket = new ApiTransport.Ticket(service,risk,request,creds,!service.tls(),permit,
                 () -> !closed() && revision == rev && workspace.validDestination(registration,service,request));
@@ -746,6 +749,7 @@ final class ApiRequestPane extends OpsPage {
     }
 
     private String selectedValue(boolean includeMetadata) {
+        if (placement.requestOnly()) throw new IllegalArgumentException("请先还原请求与响应，再核对要带入的内容。");
         Node active = resultTabs.getSelectionModel().getSelectedItem().getContent();
         if (viewer.isBody(active)) return viewer.selectedBody();
         if (active == snapshot && !snapshot.getSelectedText().isEmpty()
@@ -819,6 +823,7 @@ final class ApiRequestPane extends OpsPage {
     }
 
     void locateResponse(JsonComparison.Span span) {
+        placement.showResponse();
         viewer.hideSearch();
         viewer.original();
         comparison.locate(response,span);

@@ -8,51 +8,74 @@ import javafx.scene.control.Tooltip;
 
 import static com.datacube.fx.OpsUi.*;
 
-/** Retain the same views and a divider position for each axis, including while reading a response alone. */
+/** Retain both views and the divider position for each axis while focusing either pane. */
 final class ApiSplitLayout {
     private static final int MIN_COLUMNS_WIDTH = 880;
-    private final Node request;
+    private final Node request, response;
+    private Node hidden;
     private final SplitPane split;
     private final Button toggle = button("api-layout","",this::change);
-    private final Button expand = button("api-response-expand","",this::expandOrRestore);
-    private boolean columnsRequested, expanded;
+    private final Button edit = button("api-request-expand","",() -> focus(true));
+    private final Button read = button("api-response-expand","",() -> focus(false));
+    private boolean columnsRequested;
     private double rows = .55, columns = .5;
 
     ApiSplitLayout(Node request, Node response) {
         this.request = request;
+        this.response = response;
         split = split(Orientation.VERTICAL,rows,request,response);
         split.setId("api-split");
         split.widthProperty().addListener((o,before,value) -> update());
         toggle.setTooltip(new Tooltip());
         toggle.setMinWidth(32);
-        expand.setTooltip(new Tooltip());
-        expand.getStyleClass().add("api-icon-button");
-        describeExpand();
+        for (var button : new Button[]{edit,read}) {
+            button.getStyleClass().add("api-icon-button");
+            button.setTooltip(new Tooltip());
+        }
+        describeFocus();
         update();
     }
 
-    private void describeExpand() {
-        (expanded ? WorkspaceIcon.RESTORE : WorkspaceIcon.EXPAND).on(expand);
-        String hint = expanded ? "还原请求与响应" : "展开响应";
-        expand.getTooltip().setText(hint);
-        expand.setAccessibleText(hint);
+    private void describeFocus() {
+        describe(edit,hidden == response,"展开请求");
+        describe(read,hidden == request,"展开响应");
+        show(edit,hidden != request);
     }
 
-    private void expandOrRestore() {
-        if (expanded) { restore(); return; }
+    private static void describe(Button action, boolean restore, String label) {
+        (restore ? WorkspaceIcon.RESTORE : WorkspaceIcon.EXPAND).on(action);
+        String hint = restore ? "还原请求与响应" : label;
+        action.getTooltip().setText(hint);
+        action.setAccessibleText(hint);
+    }
+
+    private void focus(boolean editing) {
+        if (hidden != null) { restore(); return; }
         rememberDivider();
-        expanded = true;
-        split.getItems().remove(request);
-        describeExpand();
+        hidden = editing ? response : request;
+        split.getItems().remove(hidden);
+        describeFocus();
         update();
+    }
+
+    boolean requestOnly() { return hidden == response; }
+
+    void showRequest() { if (hidden == request) restore(); }
+
+    void showResponse() { if (requestOnly()) restore(); }
+
+    void requireResponse(boolean required) {
+        if (required) showResponse();
+        edit.setDisable(required);
     }
 
     void restore() {
-        if (!expanded) return;
-        expanded = false;
-        split.getItems().addFirst(request);
+        if (hidden == null) return;
+        if (hidden == request) split.getItems().addFirst(request);
+        else split.getItems().addLast(response);
+        hidden = null;
         split.setDividerPositions(split.getOrientation() == Orientation.HORIZONTAL ? columns : rows);
-        describeExpand();
+        describeFocus();
         update();
     }
 
@@ -68,6 +91,7 @@ final class ApiSplitLayout {
     }
 
     private void update() {
+        boolean expanded = hidden != null;
         boolean wide = split.getWidth() >= MIN_COLUMNS_WIDTH;
         boolean horizontal = columnsRequested && wide;
         boolean changed = horizontal != (split.getOrientation() == Orientation.HORIZONTAL);
@@ -80,13 +104,14 @@ final class ApiSplitLayout {
             (horizontal ? WorkspaceIcon.ROWS : WorkspaceIcon.COLUMNS).on(toggle);
         }
         toggle.setDisable(expanded || !wide);
-        var hint = expanded ? "还原响应后可切换布局" : !wide ? "加宽窗口或收起侧栏后可左右排列"
+        var hint = expanded ? "还原请求与响应后可切换布局" : !wide ? "加宽窗口或收起侧栏后可左右排列"
                 : horizontal ? "上下排列请求和响应" : "左右排列请求和响应";
         toggle.setAccessibleText(hint);
         toggle.getTooltip().setText(hint);
     }
 
     Button toggle() { return toggle; }
-    Button expand() { return expand; }
+    Button expandRequest() { return edit; }
+    Button expandResponse() { return read; }
     SplitPane pane() { return split; }
 }

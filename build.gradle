@@ -375,8 +375,8 @@ application {
 // 全部模块加入根集合。（打包路径由下方 jlink mergedModule 处理，不依赖此项。）
 run {
     jvmArgs += ['--add-modules', 'ALL-MODULE-PATH',
-               // NativeTitleBar 用 FFM 调用 dwmapi/user32（Windows 标题栏明暗），授权原生访问以消除告警
-               '--enable-native-access=com.datacube']
+               // 只授权标题栏与凭据保护所在的应用模块，以及加载 JavaFX 窗口库的图形模块。
+               '--enable-native-access=com.datacube,javafx.graphics']
 }
 
 // 应用图标：由 generateIcon 任务用 buildSrc 的 IcoGenerator（Java2D）从雾紫折页母版
@@ -459,8 +459,8 @@ jlink {
             '-XX:MaxHeapFreeRatio=20',
             '-XX:MinHeapFreeRatio=5',
             '-XX:G1PeriodicGCInterval=30000',
-            // NativeTitleBar 用 FFM 调用 dwmapi/user32（Windows 标题栏明暗），授权原生访问以消除告警
-            '--enable-native-access=com.datacube'
+            // 只授权标题栏与凭据保护所在的应用模块，以及加载 JavaFX 窗口库的图形模块。
+            '--enable-native-access=com.datacube,javafx.graphics'
         ]
     }
 

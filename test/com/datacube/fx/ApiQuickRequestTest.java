@@ -148,7 +148,9 @@ class ApiQuickRequestTest {
                 assertTrue(page.notice.getText().contains("参数名"),page.notice.getText());
                 assertEquals(0,prompts.get());
                 name.setText("memo");
+                fire("request-expand");
                 fire("send");
+                assertEquals(1,find("split",SplitPane.class).getItems().size(),"cancelling should keep the editor expanded");
                 assertEquals(1,prompts.get(),page.notice.getText());
                 assertEquals(0,hits.get());
                 assertFalse(button("detach").isManaged());
@@ -156,6 +158,8 @@ class ApiQuickRequestTest {
                 shortcut(input("path"),KeyCode.ENTER);
                 assertEquals(2,prompts.get());
                 assertTrue(button("send").isDisabled());
+                assertTrue(button("request-expand").isDisabled(),"responses must stay visible during a send");
+                assertEquals(2,find("split",SplitPane.class).getItems().size());
                 return null;
             });
             idle();
@@ -200,6 +204,17 @@ class ApiQuickRequestTest {
                 layout();
                 assertEquals(2,find("split",SplitPane.class).getItems().size());
                 assertEquals(draft,input("body").getText());
+                assertEquals("1.20",pretty.getSelectedText());
+                fire("request-expand");
+                layout();
+                var menu = find("more",MenuButton.class);
+                menu.getItems().stream().filter(item -> "api-to-logs".equals(item.getId())).findFirst().orElseThrow().fire();
+                assertTrue(page.notice.getText().contains("先还原"),"a hidden selection must not be passed to another tool");
+                shortcut(input("path"),KeyCode.F);
+                layout();
+                assertEquals(2,find("split",SplitPane.class).getItems().size());
+                assertSame(pretty,find("json-code",CodeArea.class));
+                assertEquals("/cost",filter.getText());
                 assertEquals("1.20",pretty.getSelectedText());
                 fire("response-format");
                 assertEquals(raw,input("response").getText());
@@ -388,6 +403,60 @@ class ApiQuickRequestTest {
             input("path").setText("/list");
             fire("preflight");
             assertFalse(input("material").getText().isEmpty(),page.notice.getText());
+            return null;
+        });
+    }
+
+    @Test void focusEditorKeepsFieldsAndRestoresAfterResizeAndShortcuts() throws Exception {
+        open((title,details) -> fail("view changes and preflight must not send"));
+        call(() -> {
+            var split = find("split",SplitPane.class);
+            var editor = find("editor",TabPane.class);
+            var output = split.getItems().getLast();
+            var path = input("path");
+            var body = input("body");
+            path.setText("https://demo.invalid/list?limit=2&flag");
+            body.setText("{\"items\":[1,2]}");
+            tab("query");
+            var query = editor.getSelectionModel().getSelectedItem();
+            double height = editor.getHeight();
+            assertEquals("展开请求",button("request-expand").getAccessibleText());
+            fire("request-expand");
+            layout();
+            assertEquals(List.of(editor),split.getItems());
+            assertTrue(editor.getHeight() > height+80);
+            assertTrue(button("layout").isDisabled());
+            assertEquals("还原请求与响应",button("request-expand").getAccessibleText());
+            shortcut(path,KeyCode.L);
+            assertSame(query,editor.getSelectionModel().getSelectedItem());
+            assertEquals(path.getText(),path.getSelectedText());
+            fire("preflight");
+            layout();
+            assertEquals(List.of(editor),split.getItems());
+            assertEquals("api-preview-tab",editor.getSelectionModel().getSelectedItem().getId());
+            assertFalse(input("material").getText().isEmpty());
+            fire("request-expand");
+            layout();
+            assertEquals(List.of(editor,output),split.getItems());
+            split.setDividerPositions(.61);
+            layout();
+            fire("layout");
+            layout();
+            assertEquals(Orientation.HORIZONTAL,split.getOrientation());
+            split.setDividerPositions(.45);
+            layout();
+            fire("request-expand");
+            split.resize(618,530);
+            assertEquals(List.of(editor),split.getItems());
+            fire("request-expand");
+            assertEquals(Orientation.VERTICAL,split.getOrientation());
+            assertEquals(.61,split.getDividerPositions()[0],.02);
+            split.resize(1090,530);
+            assertEquals(Orientation.HORIZONTAL,split.getOrientation());
+            assertEquals(.45,split.getDividerPositions()[0],.02);
+            assertSame(body,input("body"));
+            assertEquals("{\"items\":[1,2]}",body.getText());
+            assertEquals("https://demo.invalid/list?limit=2&flag",path.getText());
             return null;
         });
     }
