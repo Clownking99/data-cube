@@ -39,6 +39,8 @@ X-Client-Id: example
 
 1. 完成第一节后从 **工具 → 接收交接单** 打开 [practice-handoff.txt](practice-handoff.txt)。确认候选版本为入库回执、操作影响为可能写入。应看到“服务端结果未知，先核对处理状态，禁止直接重发”。
 2. 点 **按交接时间窗查日志**，手填 `trial-W2`，日志时区填 `Asia/Shanghai`，前后余量保持 60 秒。选择 [sample-log.txt](sample-log.txt)。UTC 窗口从 `02:24:03.260Z` 到 `02:26:23.260Z`，应命中第 4 和第 5 行。现有观察保持原状。
+3. 保留标识和时间窗，点 **多文件时间线**，先选 [sample-log.txt](sample-log.txt) 作为 F1，点 **添加日志** 再选 [sample-gateway.txt](sample-gateway.txt) 作为 F2。把 F1 的时区设为 `Asia/Shanghai`、F2 设为 `UTC`，然后点 **合并时间线**。
+4. 检查 UTC 顺序。网关收到请求（F2 L1），应用开始等待（F1 L4），网关记录 HTTP 504（F2 L2），随后应用记录超时（F1 L5）。F2 第 3 行在窗外，第 4 行缺时间，第 5 行标识不同。现场排查还要核对两台主机的时钟。504 和应用超时都不能说明这笔入库是否完成，仍需查单。
 
 ## 四、从示例生成草稿
 

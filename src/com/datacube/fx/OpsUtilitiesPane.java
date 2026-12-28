@@ -5,12 +5,18 @@ import com.datacube.httpdebug.protocol.SignatureRule;
 import com.datacube.httpdebug.tools.JsonComparison;
 import com.datacube.httpdebug.tools.LocalEvidence;
 import com.datacube.httpdebug.tools.LogTimeline;
+import com.datacube.httpdebug.tools.MergedLogTimeline;
 import javafx.geometry.Orientation;
 import javafx.scene.Node;
 import javafx.scene.control.*;
+import javafx.scene.layout.Region;
+import javafx.stage.FileChooser;
+import java.io.File;
+import java.nio.file.Path;
 import java.time.Instant;
 import java.time.ZoneId;
 import java.time.format.DateTimeFormatter;
+import java.util.List;
 
 import static com.datacube.fx.OpsUi.*;
 
@@ -26,12 +32,29 @@ final class OpsUtilitiesPane extends OpsPage {
     private final TextField margin = input("ops-log-margin","0 – 3600");
     private final Label range = hint("");
     private final Button contribute = button("ops-log-note","追加到原交接单…",() -> attempt(this::contribute));
+    private final ComboBox<String> noteSource = new ComboBox<>();
+    private final OpsLogSources sources = new OpsLogSources(this::invalidateLog);
+    private final Button single = primary("ops-log-open","选择日志并查找…",() -> attempt(() -> {
+        var path = choose(this,"选择一个 UTF-8 日志文件",null);
+        if (path != null && !closed()) search(path);
+    }));
+    private final Button addFiles = button("ops-log-add","多文件时间线…",() -> attempt(this::chooseLogs));
+    private final Button clearFiles = button("ops-log-clear","返回单文件",sources::clear);
+    private final Button merge = primary("ops-log-merge","合并时间线",() -> attempt(this::mergeLogs));
+    private final Button cancelMerge = button("ops-log-cancel","取消合并",() -> {
+        invalidateLog();
+        cancelOperation();
+    });
+    private final Label zoneCaption = label("无偏移时间按");
+    private final Label logHint = hint("");
+    private List<LogTimeline.Counts> mergedCounts = List.of();
     private LogTimeline.Counts counts;
+    private long logRevision;
     private ApiMessageEditor before,after;
     private OpsJsonDiffView differences;
     private SplitPane comparison;
     private long messageRevision;
-    private final TextArea output = view("ops-evidence","仅显示摘要，不会打开或上传原始日志。",10);
+    private final TextArea output = view("ops-evidence","选择本机文件后，只显示命中摘要和行号，不显示或上传原文。",10);
 
     OpsUtilitiesPane(int initial,String source) {
         this(initial,source,null);
@@ -139,65 +162,143 @@ final class OpsUtilitiesPane extends OpsPage {
         if (initial == 2) trace.setText(source);
         zone.setText(ZoneId.systemDefault().getId());
         margin.setText("60");
-        margin.setMaxWidth(86);
+        margin.setPrefColumnCount(5);
+        margin.setMaxWidth(64);
+        var padding = label("前后各加（秒）");
+        padding.setMinWidth(Region.USE_PREF_SIZE);
+        zoneCaption.setMinWidth(Region.USE_PREF_SIZE);
+        zone.setMaxWidth(210);
+        zone.setMinWidth(122);
         range.setId("ops-log-window");
-        var timing = column(row(label("无偏移时间按"),fill(zone),label("前后各加（秒）"),margin),range);
+        var timing = row(zoneCaption,zone,padding,margin,fill(range));
         show(timing,origin != null || receivedStart != null);
-        for (var field : java.util.List.of(trace,zone,margin)) field.textProperty().addListener((o,a,b) -> invalidateLog());
+        noteSource.setId("ops-log-note-source");
+        noteSource.setPromptText("选择一份日志的计数");
+        noteSource.setPrefWidth(230);
+        noteSource.getSelectionModel().selectedIndexProperty().addListener((o,a,b) -> {
+            int index = b.intValue();
+            counts = index < 0 || index >= mergedCounts.size() ? null : mergedCounts.get(index);
+            contribute.setDisable(counts == null);
+        });
+        busyProperty().addListener((o,a,b) -> { if (!b) setTop(null); });
+        for (var field : List.of(trace,zone,margin)) field.textProperty().addListener((o,a,b) -> invalidateLog());
         invalidateLog();
-        var panel = column(title("定位本机日志"),row(fill(trace),primary("ops-log-open","选择日志并查找…",() -> attempt(() -> {
-            var path = choose(this,"选择一个 UTF-8 日志文件",null);
-            if (path != null) search(path);
-        }))),timing,hint("单文件最多 8 MiB，只展示命中位置及时间、级别和 HTTP 状态。"),contribute,
-                fill(output),
-                title("比较升级前后配置"),wrap(button("ops-config-compare","选择两个配置文件…",() -> attempt(() -> {
+        output.setMinHeight(130);
+        var heading = title("定位本机日志");
+        heading.setMinWidth(Region.USE_PREF_SIZE);
+        var panel = column(row(heading,fill(logHint)),row(fill(trace),single,merge,addFiles,clearFiles),
+                timing,sources,fill(output),wrap(noteSource,contribute),
+                wrap(button("ops-config-compare","比较升级前后配置…",() -> attempt(() -> {
                     var a = choose(this,"选择基准配置",null);
                     if (a == null) return;
                     var b = choose(this,"选择对照配置",null);
-                    if (b != null) {
+                    if (b != null && !closed()) {
                         invalidateLog();
                         background("正在比较…",() -> LocalEvidence.compare(a,b),this::result);
                     }
                 })),hint("支持 JSON 和 UTF-8 .properties，每份最多 1 MiB。")));
+        panel.setMinHeight(Region.USE_COMPUTED_SIZE);
         var scroll = scroll(panel);
         scroll.setFitToHeight(true);
         return scroll;
     }
 
+    private void chooseLogs() {
+        var picker = new FileChooser();
+        picker.setTitle("添加 UTF-8 日志，可多选或分次从不同目录添加");
+        var files = picker.showOpenMultipleDialog(owner(this));
+        if (files != null && !closed()) addLogs(files.stream().map(File::toPath).toList());
+    }
+
+    void addLogs(List<Path> files) {
+        if (!busy() && !closed()) sources.add(files,zone.getText());
+    }
+
     private LogTimeline.Window window() {
-        if (receivedStart != null) return LogTimeline.Window.around(receivedStart,receivedMillis,margin.getText(),zone.getText());
-        return origin == null ? null : origin.window(margin.getText(),zone.getText());
+        String localZone = sources.count() == 0 ? zone.getText() : "UTC";
+        if (receivedStart != null) return LogTimeline.Window.around(receivedStart,receivedMillis,margin.getText(),localZone);
+        return origin == null ? null : origin.window(margin.getText(),localZone);
     }
 
     private void invalidateLog() {
-        counts = null;
-        show(contribute,false);
+        logRevision++;
+        clearObservation();
+        if (!output.getText().isEmpty() && !closed()) status("条件已变化，请重新查找或比对");
         output.clear();
+        boolean multiple = sources.count() > 0;
+        show(single,!multiple);
+        show(zoneCaption,!multiple);
+        show(zone,!multiple);
+        show(clearFiles,multiple);
+        show(merge,multiple);
+        merge.setDisable(sources.count() < 2);
+        addFiles.setText(multiple ? "添加日志…" : "多文件时间线…");
+        addFiles.setDisable(sources.count() >= MergedLogTimeline.MAX_FILES);
+        logHint.setText(multiple
+                ? "选择 2 至 4 份稳定的 UTF-8 日志，每份最多 8 MiB。仅无偏移时间使用下方时区。"
+                : "每份 UTF-8 日志最多 8 MiB。只展示行号、时间、级别和 HTTP 状态。");
         if (origin == null && receivedStart == null) return;
         try { range.setText((origin == null ? "交接单时间窗（UTC）  " : "原请求时间窗（UTC）  ")+window().range()); }
         catch (IllegalArgumentException error) { range.setText(error.getMessage()); }
     }
 
-    void search(java.nio.file.Path path) {
+    private void clearObservation() {
+        counts = null;
+        mergedCounts = List.of();
+        noteSource.getItems().clear();
+        noteSource.setValue(null);
+        show(noteSource,false);
+        show(contribute,false);
+        contribute.setDisable(true);
+    }
+
+    void search(Path path) {
+        if (closed() || busy() || sources.count() > 0) return;
         invalidateLog();
+        long revision = logRevision;
         String id = trace.getText();
         var current = window();
         background("正在查找…",() -> LogTimeline.find(path,id,current),report -> {
-            if (!trace.getText().equals(id) || !java.util.Objects.equals(current,window())) {
+            if (revision != logRevision) {
                 warning("查找条件已变化，请重新查找");
                 return;
             }
             counts = report.counts();
             result(report.details());
+            contribute.setDisable(false);
             show(contribute,origin != null);
+        });
+    }
+
+    private void mergeLogs() {
+        invalidateLog();
+        long revision = logRevision;
+        var selected = sources.snapshot();
+        String id = trace.getText();
+        var current = window();
+        setTop(cancelMerge);
+        background("正在按跟踪标识合并所选日志…",() -> MergedLogTimeline.merge(selected,id,current),report -> {
+            if (revision != logRevision) {
+                warning("合并已取消或条件已变化，请重新合并");
+                return;
+            }
+            result(report.details());
+            if (origin == null) return;
+            mergedCounts = report.byFile();
+            for (int i = 0; i < mergedCounts.size(); i++) {
+                var c = mergedCounts.get(i);
+                noteSource.getItems().add("F"+(i+1)+" · "+c.window().localZone()+" · 窗内 "+c.inside()+" 行");
+            }
+            show(noteSource,true);
+            show(contribute,true);
+            status("合并只用于本机查看。可选一份日志，将其时间窗、时区和计数追加到原交接单。");
         });
     }
 
     private void contribute() {
         var observation = counts;
         if (origin != null && observation != null && origin.offer(this,observation,() -> counts == observation)) {
-            counts = null;
-            show(contribute,false);
+            clearObservation();
             status("已追加脱敏计数，未带出标识、文件名或日志原文");
         }
     }
@@ -209,6 +310,7 @@ final class OpsUtilitiesPane extends OpsPage {
 
     @Override void dispose() {
         origin = null;
+        sources.clear();
         hideDifferences();
         source = "";
         trace.setText("");

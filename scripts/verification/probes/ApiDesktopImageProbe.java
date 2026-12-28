@@ -451,10 +451,27 @@ public final class ApiDesktopImageProbe {
         fx(() -> {
             check(input(logs,"ops-evidence").getText().contains("窗内 2 行"),"handoff log window");
             check(!find(logs,"ops-log-note",Button.class).isVisible(),"received text became a local exchange");
+            logs.addLogs(List.of(examples.resolve("sample-log.txt"),examples.resolve("sample-gateway.txt")));
+            input(logs,"ops-log-zone-1").setText("UTC");
+            check(input(logs,"ops-evidence").getText().isEmpty(),"stale single-file evidence");
+            fire(logs,"ops-log-merge");
+            return null;
+        });
+        settle(logs);
+        fx(() -> {
+            String timeline = input(logs,"ops-evidence").getText();
+            check(timeline.contains("F1 · Asia/Shanghai  窗内 2 行 · 窗外 0 行 · 时间待核实 0 行")
+                    && timeline.contains("F2 · UTC  窗内 2 行 · 窗外 1 行 · 时间待核实 1 行"),"mixed log windows");
+            check(timeline.lines().filter(s -> s.matches("F\\d L\\d .*")).map(s -> s.substring(0,5)).toList()
+                    .equals(List.of("F2 L1","F1 L4","F2 L2","F1 L5","F2 L4")),"merged timeline order");
+            check(!timeline.contains("trial-W2") && !timeline.contains("sample-") && !timeline.contains("stage=")
+                    && !find(logs,"ops-log-note",Button.class).isVisible(),"merged log disclosure");
+            fire(logs,"ops-log-clear");
+            check(input(logs,"ops-evidence").getText().isEmpty() && logs.lookup("#ops-log-file-0")==null,"held log selection");
             return null;
         });
         check(HITS.get()==4 && LOGINS.get()==1,"offline work dispatched requests");
-        System.out.println("PASS offline package review and cancellation, navigation, curl, target parameters, handoff and log window");
+        System.out.println("PASS offline package review and cancellation, navigation, curl, target parameters, handoff and mixed-zone log timeline");
     }
 
     private static void rehearse(HttpsServer peer,Path home,Path guide) throws Exception {
