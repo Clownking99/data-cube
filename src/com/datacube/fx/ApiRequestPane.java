@@ -162,9 +162,11 @@ final class ApiRequestPane extends OpsPage {
         var service = button("api-sites","环境管理",() -> owner.library(true));
         var review = button("api-preflight","本地核对",() -> attempt(this::inspect));
         var save = button("api-save-template","另存模板…",() -> attempt(this::saveTemplate));
+        save.disableProperty().bind(busyProperty().or(form.templateFormat().not()));
         var compare = button("api-compare","草稿报文比对",() -> attempt(() -> {
-            JsonMessage.utf8(form.body(),JsonMessage.REQUEST_BYTES);
-            owner.tools(0,form.body());
+            String body = form.body();
+            JsonMessage.utf8(body,JsonMessage.REQUEST_BYTES);
+            owner.tools(0,body);
         }));
         var more = SqlActionMenus.menu("更多","api-more",save,compare,
                 button("api-compare-responses","比对已收响应…",() -> attempt(this::compareResponses)),
@@ -218,6 +220,7 @@ final class ApiRequestPane extends OpsPage {
         quickSave.visibleProperty().bind(temporary.managedProperty().not().and(endpoint.managedProperty().not())
                 .and(widthProperty().greaterThanOrEqualTo(760)));
         quickSave.disableProperty().bind(save.disabledProperty());
+        quickSave.setTooltip(new Tooltip("模板支持 JSON 或无正文。表单、纯文本和 XML 仅在本页使用。"));
         var siteRow = row(sites,fill(temporary),fill(endpoint),space,detach,service,quickSave,more,placement.expandRequest(),placement.toggle());
         var top = column(heading,siteRow);
         top.getStyleClass().add("api-top");
@@ -243,7 +246,7 @@ final class ApiRequestPane extends OpsPage {
             }
         });
         busyProperty().addListener((o,was,busy) -> controls());
-        for (var node : List.<Node>of(form.editor,form.method,form.target,review,save,compare,temporary)) {
+        for (var node : List.<Node>of(form.editor,form.method,form.target,review,compare,temporary)) {
             if (!node.isDisable()) node.disableProperty().bind(busyProperty());
         }
         filling = false;
@@ -618,6 +621,7 @@ final class ApiRequestPane extends OpsPage {
                 + "\n路由  " + (service.proxy().isEmpty() ? "直连" : service.proxy())
                 + "\n信任  " + (service.caFile().isEmpty() ? "JDK 默认" : "本站 CA · " + service.caSha256().substring(0,12))
                 + "\n正文  " + inspected.body().length + " 字节 · 鉴权 " + request.auth() + " · " + request.signing().algorithm()
+                + (inspected.contentType().isEmpty() ? "" : "\nContent-Type  "+inspected.contentType())
                 + form.identitySource()
                 + request.slots().describe(request.signing())
                 + (request.slots().active() ? "\n以上动态字段在派发时重新生成，与对应的请求头取同一个值。" : "")
@@ -692,6 +696,7 @@ final class ApiRequestPane extends OpsPage {
         snapshot.clear();
         if (s != null && !stale) {
             String prefix = s.time()+"\n"+s.method()+" "+s.path()+"\n头  "+s.headerNames()+"\n鉴权  "+authorization
+                    +(s.contentType().isEmpty() ? "" : "\nContent-Type  "+s.contentType())
                     +(s.timestamp().isEmpty() ? "" : "\n时间戳  "+s.timestamp())
                     +(s.nonce().isEmpty() ? "" : "\n随机串  "+s.nonce())
                     +"\n正文  "+s.bodyBytes()+" 字节\n正文 SHA-256  "+s.digest()
@@ -729,6 +734,9 @@ final class ApiRequestPane extends OpsPage {
     }
 
     private void saveTemplate() {
+        if (form.bodyType() != RequestRecipe.BodyType.JSON) {
+            throw new IllegalArgumentException("模板只保存 JSON 或无正文请求。当前格式仅在本页调试。");
+        }
         if (form.hasTargetParameters()) throw new IllegalArgumentException("带路径或 Query 占位参数的草稿仅限本页，不能另存模板。");
         var group = input("api-new-group","系统或业务模块");
         var name = input("api-new-name","接口名称");

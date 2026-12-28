@@ -140,7 +140,7 @@ public final class ApiTransport {
             request = new HttpUriRequestBase(frozen.method(),uri);
             frozen.headers().forEach(request::setHeader);
             byte[] body = frozen.body();
-            if (body.length > 0) request.setEntity(new ByteArrayEntity(body, ContentType.APPLICATION_JSON));
+            if (body.length > 0) request.setEntity(new ByteArrayEntity(body,ContentType.parse(frozen.contentType())));
             if (!frozen.target().equals(request.getPath())) return failure(State.INVALID);
             response = executor.submit(() -> exchange(t));
             return response.get(Math.max(1,remaining()),TimeUnit.NANOSECONDS);

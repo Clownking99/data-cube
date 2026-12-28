@@ -206,7 +206,7 @@ class OpsLogTimelineTest {
 
     private static OpsHistoryPane.Row original() {
         var sent = new ExchangeResult.Snapshot("POST","/private","PRIVATE","PRIVATE",START,"","",
-                "PRIVATE",7,12,"PRIVATE",ReleaseCheck.Peer.UNKNOWN);
+                "PRIVATE",7,12,"PRIVATE",ReleaseCheck.Peer.UNKNOWN,"PRIVATE");
         var result = new ExchangeResult(START,20_000,0,ExchangeResult.State.TIMEOUT,true,true,
                 RequestRecipe.Business.UNKNOWN,sent,"PRIVATE","PRIVATE",7);
         return OpsHistoryPane.Row.from(result,ServiceBinding.Environment.TEST,ServiceBinding.Risk.WRITE,"a263773646f8");

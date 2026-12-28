@@ -24,7 +24,7 @@ public record RequestInspection(String overview, String signingInput) {
         if (recipe.auth() != RequestRecipe.Auth.NONE) {
             out.append("\n有效期  ").append(expiresAt == null ? "未知，未提供到期时间" : expiresAt);
         }
-        if (!recipe.body().isEmpty()) out.append("\nContent-Type  application/json · 自动生成");
+        if (!frozen.contentType().isEmpty()) out.append("\nContent-Type  ").append(frozen.contentType()).append(" · 自动生成");
         for (var header : recipe.headers()) {
             boolean included = rule.parts().stream().anyMatch(p -> p.equalsIgnoreCase("header:"+header.name()));
             out.append('\n').append(header.name()).append("  业务头 · ").append(included ? "参与签名" : "不参与签名");

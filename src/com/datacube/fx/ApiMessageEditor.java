@@ -20,8 +20,8 @@ final class ApiMessageEditor {
     private final Label facts = hint("");
     private final ComboBox<String> endings;
     private final PauseTransition debounce = new PauseTransition(Duration.millis(180));
-    private final Node node;
-    private final javafx.scene.layout.FlowPane actions;
+    private Node node;
+    private final List<Node> actions;
     private final String caption;
     private String original;
     private boolean loading;
@@ -31,9 +31,13 @@ final class ApiMessageEditor {
     }
 
     ApiMessageEditor(OpsPage page, String id, Runnable changed, String caption) {
+        this(page,id,changed,caption,null);
+    }
+
+    ApiMessageEditor(OpsPage page,String id,Runnable changed,String caption,String plainPrompt) {
         this.changed = changed;
         this.caption = caption.isEmpty() ? "" : caption+" · ";
-        area = text(id, "输入 JSON，或载入本地 UTF-8 文件", 8);
+        area = text(id,plainPrompt == null ? "输入 JSON，或载入本地 UTF-8 文件" : plainPrompt,8);
         if (!caption.isEmpty()) area.setAccessibleText(caption);
         area.setWrapText(false);
         endings = choice(id+"-eol", "LF", new String[]{"LF","CRLF"}, s -> s);
@@ -58,11 +62,15 @@ final class ApiMessageEditor {
             if (source == null) throw new IllegalArgumentException("剪贴板中没有文本");
             load(source);
         }));
-        actions = wrap(endings,preview,open,paste);
-        node = column(actions,fill(area),facts);
+        actions = plainPrompt == null ? List.of(endings,preview,open,paste) : List.of(endings,open,paste);
         debounce.setOnFinished(e -> update());
         area.textProperty().addListener((o,old,value) -> {
-            if (!loading) { original = null; changed.run(); debounce.playFromStart(); }
+            if (!loading) {
+                original = null;
+                changed.run();
+                if (value.length() <= 4096) { debounce.stop(); update(); }
+                else { facts.setText(caption+"正在计算字节数…"); debounce.playFromStart(); }
+            }
         });
         endings.valueProperty().addListener((o,old,value) -> {
             if (!loading) { original = null; changed.run(); update(); }
@@ -96,9 +104,16 @@ final class ApiMessageEditor {
         area.selectRange(to,from);
     }
 
-    Node node() { return node; }
-    void prepend(Node action) { actions.getChildren().addFirst(action); }
-    void editable(boolean editable) { node.setDisable(!editable); }
+    Node node() {
+        if (node == null) node = column(wrap(actions.toArray(Node[]::new)),fill(area),facts);
+        return node;
+    }
+
+    // The request editor hosts the same controls in a shared toolbar with the current body type.
+    List<Node> actions() { return actions; }
+    TextArea area() { return area; }
+    Label facts() { return facts; }
+    void editable(boolean editable) { node().setDisable(!editable); }
 
     void load(String text) {
         JsonMessage.utf8(text, JsonMessage.REQUEST_BYTES);
@@ -120,7 +135,7 @@ final class ApiMessageEditor {
     private final Runnable changed;
 
     private void update() {
-        try { facts.setText(caption+JsonMessage.describe(raw())); }
+        try { facts.setText(caption+JsonMessage.describe(raw(),JsonMessage.REQUEST_BYTES)); }
         catch (IllegalArgumentException e) { facts.setText(caption+"正文超出上限或编码无效"); }
     }
 

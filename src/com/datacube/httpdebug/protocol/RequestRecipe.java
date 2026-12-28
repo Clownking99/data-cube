@@ -9,7 +9,7 @@ import java.util.Objects;
 /** Values live in a request tab. They are never part of a portable template or diagnostic message. */
 public record RequestRecipe(String method, String target, String body, List<Header> headers,
                             Auth auth, String authName, SignatureRule signing, ResponseRule response, BodySlots slots,
-                            TargetParameters targetParameters) {
+                            TargetParameters targetParameters, BodyType bodyType) {
     public RequestRecipe(String method,String target,String body,List<Header> headers,Auth auth,String authName,
                          SignatureRule signing,ResponseRule response) {
         this(method,target,body,headers,auth,authName,signing,response,BodySlots.NONE);
@@ -18,8 +18,39 @@ public record RequestRecipe(String method, String target, String body, List<Head
                          SignatureRule signing,ResponseRule response,BodySlots slots) {
         this(method,target,body,headers,auth,authName,signing,response,slots,null);
     }
+    public RequestRecipe(String method,String target,String body,List<Header> headers,Auth auth,String authName,
+                         SignatureRule signing,ResponseRule response,BodySlots slots,TargetParameters parameters) {
+        this(method,target,body,headers,auth,authName,signing,response,slots,parameters,BodyType.JSON);
+    }
     public enum Auth { NONE, BEARER, CUSTOM }
     public enum Business { ACCEPTED, REJECTED, UNKNOWN }
+
+    /** One owner for entity metadata, independent of user-supplied business headers. */
+    public enum BodyType {
+        JSON("application/json"), FORM("application/x-www-form-urlencoded"),
+        TEXT("text/plain; charset=UTF-8"), XML("application/xml; charset=UTF-8");
+
+        private final String contentType;
+        BodyType(String contentType) { this.contentType = contentType; }
+        public String contentType() { return contentType; }
+
+        void validate(String body, BodySlots slots) {
+            if (this != JSON && slots.active()) throw new IllegalArgumentException("正文动态字段只适用于 JSON，请先清除指针");
+            switch (this) {
+                case JSON -> { if (!body.isEmpty()) JsonMessage.parse(body); }
+                case FORM -> {
+                    if (FormBody.parse(body).isEmpty()) throw new IllegalArgumentException("请至少启用一个表单字段");
+                }
+                case TEXT, XML -> {
+                    // XML is opaque text. Never load a parser, schema, DTD or external entity here.
+                    JsonMessage.utf8(body,JsonMessage.REQUEST_BYTES);
+                    if (body.chars().anyMatch(c -> Character.isISOControl(c) && c != '\n' && c != '\r' && c != '\t')) {
+                        throw new IllegalArgumentException("正文含无法显示的控制字符");
+                    }
+                }
+            }
+        }
+    }
 
     public record Header(String name, String value) {
         public Header { HttpFields.businessName(name); }
@@ -69,9 +100,11 @@ public record RequestRecipe(String method, String target, String body, List<Head
         Objects.requireNonNull(response);
         if (auth == Auth.CUSTOM) HttpFields.customName(authName);
         else if (!"".equals(authName)) throw new IllegalArgumentException("请清空未启用的自定义授权头");
-        if (method.equals("GET") && !body.isEmpty()) throw new IllegalArgumentException("GET 仅支持路径和 Query，请清空正文");
-        if (!body.isEmpty()) JsonMessage.parse(body);
-        Objects.requireNonNull(slots).validate(method,signing);
+        if (method.equals("GET") && (!body.isEmpty() || bodyType != BodyType.JSON)) {
+            throw new IllegalArgumentException("GET 仅支持路径和 Query，请清空正文");
+        }
+        Objects.requireNonNull(bodyType).validate(body,Objects.requireNonNull(slots));
+        slots.validate(method,signing);
         checkNames(headers.stream().map(Header::name).toList(), auth, authName, signing);
     }
 
@@ -97,6 +130,7 @@ public record RequestRecipe(String method, String target, String body, List<Head
             body = body.clone();
         }
         @Override public byte[] body() { return body.clone(); }
+        public String contentType() { return headers.getOrDefault("Content-Type",""); }
         @Override public String toString() { return method + " · " + body.length + " 字节"; }
     }
 
@@ -107,7 +141,7 @@ public record RequestRecipe(String method, String target, String body, List<Head
     public Frozen freeze(String pathPrefix, Instant time, String nonce, Authorization authorization) {
         String actual = HttpFields.target(pathPrefix + target);
         var fields = new HttpFields();
-        if (!body.isEmpty()) fields.add("Content-Type", "application/json");
+        if (!body.isEmpty()) fields.add("Content-Type",bodyType.contentType());
         for (Header entry : headers) fields.business(entry.name(), entry.value());
         byte[] bytes = renderedBytes(time,nonce);
         SignatureRule.Material material = signing.sign(method, actual, fields, bytes, time, nonce, authorization.signingKey());

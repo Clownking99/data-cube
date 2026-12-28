@@ -153,7 +153,11 @@ public final class JsonMessage {
     }
 
     public static String describe(String text) {
-        int bytes = utf8(text, RESPONSE_BYTES).length;
+        return describe(text,RESPONSE_BYTES);
+    }
+
+    public static String describe(String text, int limit) {
+        int bytes = utf8(text, limit).length;
         boolean crlf = text.contains("\r\n");
         String rest = crlf ? text.replace("\r\n", "") : text;
         String eol = rest.indexOf('\r') >= 0 ? "含单独 CR" :

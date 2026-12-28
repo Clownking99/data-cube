@@ -1,6 +1,8 @@
 package com.datacube.fx;
 
 import com.datacube.httpdebug.protocol.RequestRecipe;
+import com.datacube.httpdebug.protocol.RequestRecipe.BodyType;
+import com.datacube.httpdebug.protocol.SignatureRule;
 import com.datacube.httpdebug.workspace.ApiWorkspace.Registration;
 import com.datacube.httpdebug.workspace.RequestAddress;
 import com.datacube.httpdebug.workspace.ServiceBinding;
@@ -87,6 +89,174 @@ class ApiQuickRequestTest {
     private <T> void choose(String name,T value) { ((ComboBox<T>)find(name,ComboBox.class)).setValue(value); }
     private static void shortcut(Node node,KeyCode code) {
         node.fireEvent(new KeyEvent(KeyEvent.KEY_PRESSED,"","",code,false,true,false,false));
+    }
+
+    @Test void formRowsAndWireKeepDuplicatesEscapesAndOnlySendEnabledValuesOnce() throws Exception {
+        var requests = new AtomicInteger();
+        var prompts = new AtomicInteger();
+        var captured = new AtomicReference<List<String>>();
+        var server = HttpServer.create(new InetSocketAddress("127.0.0.1",0),0);
+        String body = "tag=a%20%2b&%74ag=%E4%B8%AD+%2B%26%3D&empty=";
+        String digest = SignatureRule.sha256(body.getBytes(StandardCharsets.UTF_8));
+        server.createContext("/",e -> {
+            try (e) {
+                requests.incrementAndGet();
+                captured.set(List.of(e.getRequestMethod(),e.getRequestURI().toASCIIString(),
+                        e.getRequestHeaders().get("Content-Type").toString(),
+                        new String(e.getRequestBody().readAllBytes(),StandardCharsets.UTF_8)));
+                byte[] response = "{\"code\":0}".getBytes(StandardCharsets.UTF_8);
+                e.getResponseHeaders().set("Content-Type","application/json");
+                e.sendResponseHeaders(200,response.length);
+                e.getResponseBody().write(response);
+            }
+        });
+        server.start();
+        try {
+            open((title,details) -> {
+                prompts.incrementAndGet();
+                assertTrue(details.contains("application/x-www-form-urlencoded"),details);
+                assertTrue(details.contains(body.length()+" 字节"));
+                assertFalse(details.contains("HIDDEN"));
+                return true;
+            });
+            call(() -> {
+                input("path").setText("http://127.0.0.1:"+server.getAddress().getPort()+"/search?q=a+b");
+                input("body").setText("{\"old\":\"HIDDEN\"}");
+                choose("body-type",BodyType.FORM);
+                layout();
+                assertNull(page.lookup("#api-body"));
+                assertTrue(button("quick-save").isDisabled());
+                fire("send");
+                assertTrue(page.notice.getText().contains("至少"),page.notice.getText());
+                fire("urlencoded-mode");
+                var wire = input("urlencoded-raw");
+                wire.setText("tag=a%20%2b&%74ag=replace&empty=&secret=HIDDEN");
+                fire("urlencoded-mode");
+                layout();
+                var rows = page.lookup(".api-urlencoded-row").getParent().getChildrenUnmodifiable();
+                assertEquals(4,rows.size());
+                assertEquals("a +",((TextField)rows.getFirst().lookup(".api-urlencoded-value")).getText());
+                ((TextField)rows.get(1).lookup(".api-urlencoded-value")).setText("中 +&=");
+                ((CheckBox)rows.getLast().lookup(".check-box")).fire();
+                fire("urlencoded-mode");
+                assertEquals(body,wire.getText());
+                assertTrue(find("urlencoded-facts",Label.class).getText().contains("丢弃"));
+                fire("urlencoded-mode");
+                assertEquals(4,rows.size());
+                assertFalse(((CheckBox)rows.getLast().lookup(".check-box")).isSelected());
+                fire("preflight");
+                assertTrue(input("material").getText().contains(digest),page.notice.getText());
+                assertTrue(input("material").getText().contains(BodyType.FORM.contentType()));
+                assertFalse(input("material").getText().contains("tag="));
+                tab("body");
+                fire("urlencoded-add");
+                layout();
+                ((TextField)rows.getLast().lookup(".api-urlencoded-value")).setText("unmatched");
+                assertEquals("",input("material").getText());
+                fire("send");
+                assertTrue(page.notice.getText().contains("字段名"));
+                ((Button)rows.getLast().lookup(".api-urlencoded-remove")).fire();
+                fire("urlencoded-mode");
+                wire.setText("k=%C0%AF");
+                fire("urlencoded-mode");
+                assertTrue(wire.isManaged());
+                fire("send");
+                assertTrue(page.notice.getText().contains("UTF-8"),page.notice.getText());
+                assertEquals(0,prompts.get());
+                wire.setText(body);
+                fire("urlencoded-mode");
+                assertEquals(3,rows.size());
+                shortcut(input("path"),KeyCode.ENTER);
+                assertEquals(1,prompts.get(),page.notice.getText());
+                assertTrue(find("body-type",ComboBox.class).isDisabled());
+                return null;
+            });
+            idle();
+            assertEquals(List.of("POST","/search?q=a+b","[application/x-www-form-urlencoded]",body),captured.get());
+            call(() -> {
+                var actual = input("sent").getText();
+                assertTrue(actual.contains(BodyType.FORM.contentType()));
+                assertTrue(actual.contains(digest));
+                assertTrue(actual.endsWith(body));
+                assertFalse(actual.contains("HIDDEN"));
+                assertFalse(input("handoff").getText().contains("tag="));
+                choose("body-type",BodyType.JSON);
+                assertTrue(input("body").getText().contains("HIDDEN"));
+                assertFalse(button("quick-save").isDisabled());
+                assertTrue(find("result",Label.class).getText().contains("草稿已变更"));
+                assertEquals(actual,input("sent").getText());
+                return null;
+            });
+            assertEquals(1,requests.get());
+        } finally { server.stop(0); }
+    }
+
+    @Test void postFormatsStaySeparateGetHasNoEntityAndChangingEnvironmentClearsInactiveDrafts() throws Exception {
+        var confirmations = new AtomicInteger();
+        open((title,details) -> {
+            confirmations.incrementAndGet();
+            assertTrue(details.contains("GET "));
+            assertTrue(details.contains("0 字节"));
+            assertFalse(details.contains("Content-Type"));
+            return false;
+        });
+        var registration = owner.load().register(new ServiceBinding("B",ServiceBinding.Environment.TEST,
+                "Orders","https://test.invalid","","","","",""),null);
+        switchAllowed.set(true);
+        call(() -> {
+            page.catalogChanged();
+            input("path").setText("https://one.invalid/start");
+            input("body").setText("{\"original\":1}");
+            choose("body-type",BodyType.TEXT);
+            input("text-body").setText("第一行\n第二行 ");
+            choose("text-body-eol","CRLF");
+            fire("preflight");
+            assertTrue(input("material").getText().contains(BodyType.TEXT.contentType()));
+            assertTrue(input("material").getText().contains(SignatureRule.sha256("第一行\r\n第二行 ".getBytes(StandardCharsets.UTF_8))));
+            tab("body");
+            choose("body-type",BodyType.XML);
+            assertEquals("",input("material").getText());
+            assertNull(page.lookup("#api-xml-body-pretty"));
+            input("xml-body").setText("<example/>");
+            fire("preflight");
+            assertTrue(input("material").getText().contains(BodyType.XML.contentType()));
+            tab("body");
+            choose("body-type",BodyType.FORM);
+            fire("urlencoded-mode");
+            input("urlencoded-raw").setText("a=PRIVATE");
+            choose("method","GET");
+            assertEquals("api-query-tab",find("editor",TabPane.class).getSelectionModel().getSelectedItem().getId());
+            fire("send");
+            assertEquals(1,confirmations.get(),page.notice.getText());
+            choose("method","POST");
+            assertEquals("a=PRIVATE",input("urlencoded-raw").getText());
+            choose("body-type",BodyType.XML);
+            assertEquals("<example/>",input("xml-body").getText());
+            choose("body-type",BodyType.TEXT);
+            assertEquals("第一行\n第二行 ",input("text-body").getText());
+            choose("body-type",BodyType.JSON);
+            assertEquals("{\"original\":1}",input("body").getText());
+            input("body-time").setText("/original");
+            choose("body-type",BodyType.TEXT);
+            fire("send");
+            assertEquals(1,confirmations.get());
+            assertTrue(page.notice.getText().contains("只适用于 JSON"),page.notice.getText());
+            choose("site-choice",registration);
+            assertEquals(BodyType.JSON,find("body-type",ComboBox.class).getValue());
+            assertEquals("",input("body").getText());
+            assertEquals("",input("body-time").getText());
+            choose("body-type",BodyType.TEXT);
+            assertEquals("",input("text-body").getText());
+            assertEquals("LF",find("text-body-eol",ComboBox.class).getValue());
+            choose("body-type",BodyType.XML);
+            assertEquals("",input("xml-body").getText());
+            choose("body-type",BodyType.FORM);
+            layout();
+            assertEquals(1,page.lookupAll(".api-urlencoded-row").size());
+            fire("urlencoded-mode");
+            assertEquals("",input("urlencoded-raw").getText());
+            return null;
+        });
     }
 
     @Test void explicitSendPreservesQueryAndBodyAndResponseToolsNeverReissue() throws Exception {

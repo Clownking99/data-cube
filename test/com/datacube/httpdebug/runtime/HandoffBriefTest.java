@@ -24,7 +24,7 @@ class HandoffBriefTest {
     private static final String PRIVATE = "private-body-marker";
     private static ExchangeResult result(State state,int status,Business business,boolean sent,boolean released) {
         var snapshot = new ExchangeResult.Snapshot("POST","/private",PRIVATE,PRIVATE,START,"","",
-                PRIVATE,7,12,PRIVATE,ReleaseCheck.Peer.UNKNOWN);
+                PRIVATE,7,12,PRIVATE,ReleaseCheck.Peer.UNKNOWN,PRIVATE);
         return new ExchangeResult(START,20_000,status,state,sent,released,business,sent ? snapshot : null,PRIVATE,PRIVATE,7);
     }
     private static String original() {

@@ -1,10 +1,13 @@
 package com.datacube.httpdebug.runtime;
 
 import com.datacube.httpdebug.protocol.PublicSample;
+import com.datacube.httpdebug.protocol.BodySlots;
+import com.datacube.httpdebug.protocol.RequestRecipe.BodyType;
 import com.datacube.httpdebug.protocol.RequestRecipe;
 import com.datacube.httpdebug.protocol.SignatureRule;
 import com.datacube.httpdebug.workspace.ServiceBinding;
 import org.junit.jupiter.params.ParameterizedTest;
+import org.junit.jupiter.api.Test;
 import org.junit.jupiter.params.provider.ValueSource;
 import org.junit.jupiter.api.io.TempDir;
 import javax.crypto.Mac;
@@ -23,6 +26,66 @@ import static org.junit.jupiter.api.Assertions.*;
 /** Fresh throwaway TLS peer. No private key, OS trust edits or live credentials in the repository. */
 class ApiHttpsTest {
     @TempDir Path directory;
+
+    @Test void signedFormTextAndXmlReachTlsPeerWithOneContentTypeAndExactUtf8Bytes() throws Exception {
+        var fixture = ApiTestTlsPeer.create(directory,true);
+        var server = fixture.server();
+        var seen = new java.util.concurrent.CopyOnWriteArrayList<List<String>>();
+        server.createContext("/", exchange -> {
+            try (exchange) {
+                var headers = exchange.getRequestHeaders();
+                seen.add(List.of(exchange.getRequestMethod(),exchange.getRequestURI().toASCIIString(),
+                        headers.get("Content-Type").toString(),headers.getFirst("Content-Length"),
+                        new String(exchange.getRequestBody().readAllBytes(),UTF_8),headers.getFirst("X-Signature"),
+                        headers.getFirst("X-Time"),headers.getFirst("X-Nonce"),headers.getFirst("Authorization")));
+                byte[] reply = "{\"code\":0}".getBytes(UTF_8);
+                exchange.getResponseHeaders().add("Content-Type","application/json");
+                exchange.sendResponseHeaders(200,reply.length);
+                exchange.getResponseBody().write(reply);
+            }
+        });
+        server.start();
+        try {
+            var site = new ServiceBinding("Demo",ServiceBinding.Environment.TEST,"Forms",
+                    "https://127.0.0.1:"+server.getAddress().getPort()+"/base","",
+                    fixture.cert().toString(),fixture.trust().fingerprint(),"","");
+            var auth = new RequestRecipe.Authorization("sample-token","example-key",null);
+            var rule = new SignatureRule(SignatureRule.Algorithm.HMAC_SHA256,
+                    List.of("method","target","timestamp","nonce","body"),SignatureRule.Unit.SECONDS,
+                    SignatureRule.Separator.LF,SignatureRule.Output.HEX,SignatureRule.KeyFormat.UTF8,
+                    "X-Time","X-Nonce","X-Signature");
+            record Example(BodyType type, String mime, String body) {}
+            var samples = List.of(new Example(BodyType.FORM,"application/x-www-form-urlencoded",
+                            "tag=PRIVATE%20%2b&tag=%E4%B8%AD&tag=&x=a+b"),
+                    new Example(BodyType.TEXT,"text/plain; charset=UTF-8","  PRIVATE 文本\r\n尾行\n "),
+                    new Example(BodyType.XML,"application/xml; charset=UTF-8",
+                            "<!DOCTYPE root SYSTEM \"urn:example:inert\">\r\n<root>PRIVATE 示例 &amp; 1</root>"));
+            var transport = new ApiTransport();
+            for (var sample : samples) {
+                var recipe = new RequestRecipe("POST","/submit?v=%20",sample.body(),List.of(),RequestRecipe.Auth.BEARER,
+                        "",rule,new RequestRecipe.ResponseRule("/code","0"),BodySlots.NONE,null,sample.type());
+                var result = transport.start(new ApiTransport.Ticket(site,ServiceBinding.Risk.UNKNOWN,recipe,auth,
+                        false,null,()->true)).completion().get(12,TimeUnit.SECONDS);
+                assertEquals(RequestRecipe.Business.ACCEPTED,result.business(),result.summary());
+                assertTrue(result.released());
+                var observed = seen.getLast();
+                assertEquals(List.of("POST","/base/submit?v=%20","["+sample.mime()+"]",
+                        String.valueOf(sample.body().getBytes(UTF_8).length),sample.body()),observed.subList(0,5));
+                assertEquals("Bearer sample-token",observed.get(8));
+                assertEquals(result.sent().timestamp(),observed.get(6));
+                assertEquals(result.sent().nonce(),observed.get(7));
+                String input = String.join("\n","POST","/base/submit?v=%20",observed.get(6),observed.get(7),sample.body());
+                var mac = Mac.getInstance("HmacSHA256");
+                mac.init(new SecretKeySpec(auth.signingKey().getBytes(UTF_8),"HmacSHA256"));
+                assertEquals(HexFormat.of().formatHex(mac.doFinal(input.getBytes(UTF_8))),observed.get(5));
+                assertEquals(sample.mime(),result.sent().contentType());
+                assertEquals(sample.body(),result.sent().body());
+                assertEquals(SignatureRule.sha256(sample.body().getBytes(UTF_8)),result.sent().digest());
+                assertFalse(result.handoff(site.environment(),ServiceBinding.Risk.UNKNOWN,null).contains("PRIVATE"));
+            }
+            assertEquals(samples.size(),seen.size());
+        } finally { server.stop(0); }
+    }
 
     @ParameterizedTest @ValueSource(booleans = {true,false})
     void realTlsPeerIndependentlyChecksTheActualBodyAndDynamicHeaders(boolean matchingHost) throws Exception {

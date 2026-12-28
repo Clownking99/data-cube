@@ -55,6 +55,7 @@ public record ApiTemplate(String group, String name, String version, Risk risk, 
     }
 
     private static ApiTemplate protocol(String group, String name, String version, Risk risk, RequestRecipe request) {
+        if (request.bodyType() != BodyType.JSON) throw new IllegalArgumentException("现有模板只支持 JSON 或无正文，其他格式仅限本页调试");
         if (request.targetParameters()!=null) {
             throw new IllegalArgumentException("路径与 Query 占位参数只属于本页。请使用不含实际业务值的固定路由另建模板");
         }

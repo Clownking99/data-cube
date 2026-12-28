@@ -1,6 +1,7 @@
 package com.datacube.httpdebug.workspace;
 
 import com.datacube.httpdebug.protocol.JsonMessage;
+import com.datacube.httpdebug.protocol.BodySlots;
 import com.datacube.httpdebug.protocol.PublicSample;
 import com.datacube.httpdebug.protocol.RequestRecipe;
 import com.datacube.httpdebug.protocol.SignatureRule;
@@ -118,6 +119,16 @@ class ApiWorkspaceTest {
         var active = catalog.allowQuery(prod,demo,true);
         var permit = catalog.permit(active,demo);
         assertTrue(permit.covers(active.service(),PublicSample.request(SignatureRule.demo())));
+        var json = PublicSample.request(SignatureRule.demo());
+        for (var type : List.of(BodyType.FORM,BodyType.TEXT,BodyType.XML)) {
+            var altered = new RequestRecipe(json.method(),json.target(),type==BodyType.FORM ? "id=12" : json.body(),
+                    json.headers(),json.auth(),json.authName(),json.signing(),json.response(),BodySlots.NONE,null,type);
+            assertFalse(demo.matches(altered));
+            assertFalse(permit.covers(active.service(),altered));
+            assertThrows(IllegalArgumentException.class,() -> active.service().destination(altered));
+            assertThrows(IllegalArgumentException.class,() -> new ApiTransport.Ticket(active.service(),Risk.QUERY,altered,
+                    Authorization.EMPTY,false,permit,()->true));
+        }
         assertFalse(permit.covers(another.service(),PublicSample.request(SignatureRule.demo())));
         assertFalse(permit.covers(active.service(),raw()));
         assertThrows(IllegalArgumentException.class, () -> new ApiTransport.Ticket(active.service(),Risk.QUERY,raw(),Authorization.EMPTY,false,permit,()->true));
