@@ -238,7 +238,8 @@ final class ApiRequestForm {
         getToken.setDisable(locked);
         loginStatus.setText(!available ? "手填 Token。取 Token 仅限已登记的 HTTPS 联调或预发布现场。"
                 : grant == null ? "可手填 Token，或核准本页鉴权接口。"
-                : "已核准 POST "+grant.profile().path()+" · "+tokenSource());
+                : "已核准 POST "+grant.profile().path()+" · "
+                        +(grant.profile().bodyType() == BodyType.FORM ? "URL 表单" : "JSON")+" · "+tokenSource());
     }
 
     String tokenSource() { return issued == null ? "手工填写" : "本页鉴权接口 · 不回显"; }

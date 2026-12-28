@@ -1,6 +1,7 @@
 package com.datacube.fx;
 
 import com.datacube.httpdebug.protocol.RequestRecipe;
+import com.datacube.httpdebug.protocol.RequestRecipe.BodyType;
 import com.datacube.httpdebug.runtime.TokenExchange;
 import com.datacube.httpdebug.workspace.ApiTemplate;
 import com.datacube.httpdebug.workspace.ApiWorkspace;
@@ -28,6 +29,11 @@ final class ApiTokenDialogs {
                                    ApiTemplate template, TokenExchange previous, BooleanSupplier current) {
         var old = previous == null ? null : previous.profile();
         var path = input("api-login-path","如 /auth/token");
+        var format = choice("api-login-format",old == null ? BodyType.JSON : old.bodyType(),
+                new BodyType[]{BodyType.JSON,BodyType.FORM},t -> t == BodyType.JSON ? "JSON" : "URL 表单");
+        format.setAccessibleText("鉴权请求正文格式");
+        var mime = hint(format.getValue().contentType());
+        format.valueProperty().addListener((o,a,b) -> mime.setText(b.contentType()));
         var identity = input("api-login-identity-name","标识字段");
         var password = input("api-login-secret-name","口令字段");
         var token = input("api-login-pointer","如 /data/token");
@@ -47,8 +53,9 @@ final class ApiTokenDialogs {
         }
         duration.disableProperty().bind(expiry.valueProperty().isEqualTo(TokenExchange.Expiry.UNKNOWN));
         expiry.valueProperty().addListener((o,a,b) -> { if (b == TokenExchange.Expiry.UNKNOWN) duration.clear(); });
-        var fields = column(hint("仅限已获授权的鉴权接口。POST 发送含两个字符串字段的 JSON，不能填写实际凭据。"),
-                field("鉴权路径",path),field("标识字段",identity),field("口令字段",password),
+        var fields = column(hint("仅限已获授权的鉴权接口。此处只填写字段名，实际标识和口令在发送时输入。"),
+                field("鉴权路径",path),field("POST 正文",row(format,mime)),
+                field("标识字段",identity),field("口令字段",password),
                 title("从 HTTP 200 的完整 JSON 读取"),field("Token 指针",token),
                 field("有效期单位",expiry),field("有效期指针",duration),field("成功指针",code),field("成功值",expected),
                 hint("成功条件留空时只要求 HTTP 200 和已配置字段。有效期未知时需人工核实。"));
@@ -57,7 +64,7 @@ final class ApiTokenDialogs {
         if (!confirm(page,"设置本页取 Token 规则",column(label(purpose(site,template)),scroller),"预览规则",null,620)) return null;
         if (!current.getAsBoolean()) throw new IllegalArgumentException("现场已变化，请重新设置");
         var profile = new TokenExchange.Profile(path.getText(),identity.getText(),password.getText(),token.getText(),
-                expiry.getValue(),duration.getText(),new RequestRecipe.ResponseRule(code.getText(),expected.getText()));
+                expiry.getValue(),duration.getText(),new RequestRecipe.ResponseRule(code.getText(),expected.getText()),format.getValue());
         var grant = new TokenExchange(workspace,site,template,profile);
         if (!confirm(page,"核准本页鉴权接口",purpose(site,template)+"\n\n"+description(site,profile)
                 +"\n\n只保存到当前标签。替换规则会清除本页 Token。本次不发请求。","核准本页规则")) return null;
@@ -66,7 +73,8 @@ final class ApiTokenDialogs {
 
     private static String description(ApiWorkspace.Registration site, TokenExchange.Profile profile) {
         return "POST  "+site.service().baseUrl()+profile.path()
-                +"\nJSON 字段  "+profile.identityField()+"、"+profile.secretField()
+                +"\nContent-Type  "+profile.bodyType().contentType()
+                +"\n"+(profile.bodyType() == BodyType.FORM ? "URL 表单" : "JSON")+" 字段  "+profile.identityField()+"、"+profile.secretField()
                 +"\nToken  "+profile.tokenPointer()+"   ·   "+profile.expiry()+" "+profile.expiryPointer()
                 +"\n成功条件  HTTP 200"+(profile.success().pointer().isEmpty() ? " · 未附加业务条件"
                 : " 且 "+profile.success().pointer()+" = "+profile.success().expectedJson());

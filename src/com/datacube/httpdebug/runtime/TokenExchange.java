@@ -1,5 +1,7 @@
 package com.datacube.httpdebug.runtime;
 
+import com.datacube.httpdebug.protocol.BodySlots;
+import com.datacube.httpdebug.protocol.FormBody;
 import com.datacube.httpdebug.protocol.HttpFields;
 import com.datacube.httpdebug.protocol.JsonMessage;
 import com.datacube.httpdebug.protocol.RequestRecipe;
@@ -20,7 +22,7 @@ import java.util.function.BooleanSupplier;
 import static com.datacube.httpdebug.protocol.RequestRecipe.*;
 import static com.datacube.httpdebug.runtime.ExchangeResult.State;
 
-/** One explicit JSON login for one HTTPS service and one business template. Never refreshes or sends the business request. */
+/** One explicit login for one HTTPS service and one business template. Never refreshes or sends the business request. */
 public final class TokenExchange {
     private static final int RESPONSE_LIMIT = 64 * 1024;
 
@@ -33,15 +35,23 @@ public final class TokenExchange {
 
     /** This describes field names and rules only. The two input values are supplied at approval time. */
     public record Profile(String path, String identityField, String secretField, String tokenPointer,
-                          Expiry expiry, String expiryPointer, ResponseRule success) {
+                          Expiry expiry, String expiryPointer, ResponseRule success, BodyType bodyType) {
+        public Profile(String path, String identityField, String secretField, String tokenPointer,
+                       Expiry expiry, String expiryPointer, ResponseRule success) {
+            this(path,identityField,secretField,tokenPointer,expiry,expiryPointer,success,BodyType.JSON);
+        }
+
         public Profile {
+            if (bodyType != BodyType.JSON && bodyType != BodyType.FORM) {
+                throw new IllegalArgumentException("鉴权正文只支持 JSON 和 URL 表单");
+            }
             if (!HttpFields.target(path).matches("/[a-zA-Z0-9_/.-]{1,512}")) {
                 throw new IllegalArgumentException("鉴权接口只接受同一服务下的固定相对路径，不含 Query");
             }
             if (!identityField.matches("[a-zA-Z_][a-zA-Z0-9_-]{0,63}")
                     || !secretField.matches("[a-zA-Z_][a-zA-Z0-9_-]{0,63}")
                     || identityField.equalsIgnoreCase(secretField)) {
-                throw new IllegalArgumentException("请填写两个不同的 JSON 字段名");
+                throw new IllegalArgumentException("请填写两个不同的鉴权字段名");
             }
             if (!pointer(tokenPointer) || expiry == null || success == null
                     || (expiry == Expiry.UNKNOWN ? !expiryPointer.isEmpty() : !pointer(expiryPointer))
@@ -62,8 +72,14 @@ public final class TokenExchange {
                     || identity.chars().anyMatch(Character::isISOControl) || secret.chars().anyMatch(Character::isISOControl)) {
                 throw new IllegalArgumentException("请填写本次鉴权的标识和口令，不含控制字符");
             }
-            String body = JsonMessage.JSON.createObjectNode().put(identityField,identity).put(secretField,secret).toString();
-            return new RequestRecipe("POST",path,body,List.of(),Auth.NONE,"",SignatureRule.none(),ResponseRule.NONE);
+            JsonMessage.utf8(identity,JsonMessage.REQUEST_BYTES);
+            JsonMessage.utf8(secret,JsonMessage.REQUEST_BYTES);
+            String body = bodyType == BodyType.FORM
+                    ? FormBody.join(List.of(new FormBody.Field(identityField,FormBody.encodeComponent(identity)),
+                            new FormBody.Field(secretField,FormBody.encodeComponent(secret))))
+                    : JsonMessage.JSON.createObjectNode().put(identityField,identity).put(secretField,secret).toString();
+            return new RequestRecipe("POST",path,body,List.of(),Auth.NONE,"",SignatureRule.none(),ResponseRule.NONE,
+                    BodySlots.NONE,null,bodyType);
         }
 
         Issued extract(JsonNode tree, Instant started, Instant now) {

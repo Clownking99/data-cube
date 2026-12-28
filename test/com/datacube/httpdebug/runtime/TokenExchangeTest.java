@@ -2,6 +2,7 @@ package com.datacube.httpdebug.runtime;
 
 import com.datacube.httpdebug.protocol.JsonMessage;
 import com.datacube.httpdebug.protocol.RequestRecipe;
+import com.datacube.httpdebug.protocol.RequestRecipe.BodyType;
 import com.datacube.httpdebug.workspace.ApiTemplate;
 import com.datacube.httpdebug.workspace.ApiWorkspace;
 import com.datacube.httpdebug.workspace.ServiceBinding;
@@ -132,7 +133,20 @@ class TokenExchangeTest {
         assertThrows(IllegalArgumentException.class,() -> grant.start("x","example",()->true));
     }
 
-    @Test void tlsLoginDoesNotFollowRedirectsAndChangedOrCancelledCallsNeverPopulateTheSlot() throws Exception {
+    @Test void loginFormatsAreClosedAndExistingProfilesDefaultToJson() {
+        assertEquals(BodyType.JSON,profile(Expiry.UNKNOWN).bodyType());
+        for (var invalid : List.of(BodyType.XML,BodyType.TEXT)) {
+            assertThrows(IllegalArgumentException.class,() -> new TokenExchange.Profile("/auth/issue","id","secret",
+                    "/access",Expiry.UNKNOWN,"",RequestRecipe.ResponseRule.NONE,invalid));
+        }
+        for (String invalid : List.of("id&admin","a=b","Id","a%20b")) {
+            assertThrows(IllegalArgumentException.class,() -> new TokenExchange.Profile("/auth/issue","id",invalid,
+                    "/access",Expiry.UNKNOWN,"",RequestRecipe.ResponseRule.NONE,BodyType.FORM));
+        }
+    }
+
+    @ParameterizedTest @org.junit.jupiter.params.provider.EnumSource(value=BodyType.class,names={"JSON","FORM"})
+    void tlsLoginDoesNotFollowRedirectsAndChangedOrCancelledCallsNeverPopulateTheSlot(BodyType format) throws Exception {
         var fixture = ApiTestTlsPeer.create(dir,true);
         var server = fixture.server();
         var count = new AtomicInteger();
@@ -148,10 +162,16 @@ class TokenExchangeTest {
                 assertEquals("POST",e.getRequestMethod());
                 assertNull(e.getRequestHeaders().getFirst("Authorization"));
                 assertNull(e.getRequestHeaders().getFirst("Cookie"));
-                var request = JsonMessage.parse(new String(e.getRequestBody().readAllBytes(),UTF_8));
-                assertEquals(2,request.size());
-                assertEquals("标识",request.get("clientId").asString());
-                assertEquals("demo-quote-\"",request.get("clientSecret").asString());
+                var wire = new String(e.getRequestBody().readAllBytes(),UTF_8);
+                assertEquals(List.of(format.contentType()),e.getRequestHeaders().get("Content-Type"));
+                if (format == BodyType.FORM) {
+                    assertEquals("clientId=%E6%A0%87%E8%AF%86&clientSecret=demo-quote-%22",wire);
+                } else {
+                    var request = JsonMessage.parse(wire);
+                    assertEquals(2,request.size());
+                    assertEquals("标识",request.get("clientId").asString());
+                    assertEquals("demo-quote-\"",request.get("clientSecret").asString());
+                }
                 if (n == 4) { entered.countDown(); release.await(6,TimeUnit.SECONDS); }
                 if (n == 5) { delayed.countDown(); last.await(6,TimeUnit.SECONDS); return; }
                 var bytes = (n == 3 ? SUCCESS+" ".repeat(65536) : SUCCESS).getBytes(UTF_8);
@@ -169,7 +189,11 @@ class TokenExchangeTest {
             var site = book.register(new ServiceBinding("D",Environment.TEST,"API",
                     "https://127.0.0.1:"+server.getAddress().getPort()+"/base","",fixture.cert().toString(),
                     fixture.trust().fingerprint(),"",""),null);
-            var grant = new TokenExchange(book,site,ApiTemplate.sample(),profile(Expiry.TTL_SECONDS));
+            var rule = new TokenExchange.Profile("/auth/issue","clientId","clientSecret","/data/access",
+                    Expiry.TTL_SECONDS,"/data/ttl",new RequestRecipe.ResponseRule("/ok","true"),format);
+            var grant = new TokenExchange(book,site,ApiTemplate.sample(),rule);
+            var initial = grant;
+            assertThrows(IllegalArgumentException.class,() -> initial.start("incomplete","\uD800",()->true));
             for (int i = 1; i <= 5; i++) {
                 var call = grant.start("标识","demo-quote-\"",()->true);
                 if (i==4) {
@@ -196,7 +220,7 @@ class TokenExchangeTest {
                     assertEquals(ExchangeResult.State.CHANGED,receipt.state());
                     book.reload();
                     site = book.snapshot().services().getFirst();
-                    grant = new TokenExchange(book,site,ApiTemplate.sample(),profile(Expiry.TTL_SECONDS));
+                    grant = new TokenExchange(book,site,ApiTemplate.sample(),rule);
                 }
                 assertNull(call.take());
             }

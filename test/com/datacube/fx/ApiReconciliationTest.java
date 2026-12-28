@@ -1,6 +1,7 @@
 package com.datacube.fx;
 
 import com.datacube.httpdebug.protocol.RequestRecipe;
+import com.datacube.httpdebug.protocol.RequestRecipe.BodyType;
 import com.datacube.httpdebug.protocol.SignatureRule;
 import com.datacube.httpdebug.protocol.JsonMessage;
 import com.datacube.httpdebug.protocol.PublicSample;
@@ -24,6 +25,8 @@ import javafx.scene.layout.StackPane;
 import javafx.stage.Window;
 import org.junit.jupiter.api.Test;
 import org.junit.jupiter.api.io.TempDir;
+import org.junit.jupiter.params.ParameterizedTest;
+import org.junit.jupiter.params.provider.EnumSource;
 
 import java.net.InetSocketAddress;
 import java.nio.file.Files;
@@ -48,7 +51,8 @@ class ApiReconciliationTest {
             new RequestRecipe("GET","/status?receipt=one&other=two","",List.of(),RequestRecipe.Auth.NONE,"",
                     SignatureRule.none(),RequestRecipe.ResponseRule.NONE));
 
-    @Test void explicitLoginFillsOnlyThisTemplateSlotAndNeverSendsOrRecordsTheBusinessRequest() throws Exception {
+    @ParameterizedTest @EnumSource(value=BodyType.class,names={"JSON","FORM"})
+    void explicitLoginFillsOnlyThisTemplateSlotAndNeverSendsOrRecordsTheBusinessRequest(BodyType format) throws Exception {
         var tabs = fx(ContentTabPane::new);
         var managed = fx(() -> (TabPane)tabs.getNode());
         var owner = fx(() -> {
@@ -67,7 +71,10 @@ class ApiReconciliationTest {
                 String json;
                 if (path.equals("/test/auth/token")) {
                     loginHits.incrementAndGet();
-                    assertEquals("{\"clientId\":\"fake-id\",\"clientSecret\":\"fake-input\"}",body);
+                    assertEquals(List.of(format.contentType()),e.getRequestHeaders().get("Content-Type"));
+                    if (format == BodyType.JSON) assertEquals("{\"clientId\":\"fake-id\",\"clientSecret\":\"fake-input\"}",body);
+                    else assertEquals("clientId=fake-id+%2B%E4%B8%AD&clientSecret=fake-input%25%26%3D",body);
+                    assertNull(e.getRequestHeaders().getFirst("Authorization"));
                     assertNull(e.getRequestHeaders().getFirst("X-Access-Token"));
                     assertNull(e.getRequestHeaders().getFirst("X-Tenant-Id"));
                     json = "{\"access\":\"returned-fixture-only\",\"ttl\":120,\"ignored\":\"PRIVATE-REPLY\"}";
@@ -111,17 +118,28 @@ class ApiReconciliationTest {
                 assertFalse(input(page,"api-headers").getText().contains("tenant-local-37"));
                 input(page,"api-token").setText("another-prior-local");
                 dialogs(() -> fire(page,"api-login-setup"),p -> {
+                    var picker = find(p,"api-login-format",ComboBox.class);
+                    assertEquals(List.of(BodyType.JSON,BodyType.FORM),picker.getItems());
+                    assertEquals(BodyType.JSON,picker.getValue());
+                    picker.getSelectionModel().select(format);
                     input(p,"api-login-path").setText("/auth/token");
                     input(p,"api-login-pointer").setText("/access");
                     find(p,"api-login-expiry-mode",ComboBox.class).getSelectionModel().select(1);
                     input(p,"api-login-expiry-pointer").setText("/ttl");
-                },p -> assertTrue(p.getHeaderText().contains("核准")));
+                },p -> {
+                    assertTrue(p.getHeaderText().contains("核准"));
+                    assertTrue(p.getContent().lookupAll(".label").stream().anyMatch(n ->
+                            n instanceof Label label && label.getText().contains(format.contentType())));
+                });
                 assertEquals(0,loginHits.get());
                 assertTrue(input(page,"api-token").getText().isEmpty());
+                assertTrue(find(page,"api-login-state",Label.class).getText().contains(format == BodyType.JSON ? "JSON" : "URL 表单"));
                 dialogs(() -> fire(page,"api-login-fetch"),p -> {
                     assertTrue(find(p,"ops-confirm",Button.class).isDisabled());
-                    input(p,"api-login-id").setText("fake-id");
-                    input(p,"api-login-secret").setText("fake-input");
+                    assertTrue(p.getContent().lookupAll(".label").stream().anyMatch(n ->
+                            n instanceof Label label && label.getText().contains(format.contentType())));
+                    input(p,"api-login-id").setText(format == BodyType.JSON ? "fake-id" : "fake-id +中");
+                    input(p,"api-login-secret").setText(format == BodyType.JSON ? "fake-input" : "fake-input%&=");
                 });
                 fire(page,"api-login-fetch");
                 return null;
