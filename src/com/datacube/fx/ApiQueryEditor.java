@@ -5,7 +5,6 @@ import com.datacube.httpdebug.protocol.TargetParameters;
 import com.datacube.httpdebug.workspace.RequestAddress;
 import javafx.geometry.Insets;
 import javafx.scene.control.*;
-import javafx.scene.layout.HBox;
 import javafx.scene.layout.VBox;
 
 import java.net.URLDecoder;
@@ -103,14 +102,14 @@ final class ApiQueryEditor {
     private void add() {
         if (template || !loaded || entries.size() >= MAX_ROWS) return;
         insert(null);
-        entries.getLast().key.requestFocus();
+        entries.getLast().field.key.requestFocus();
         add.setDisable(entries.size() >= MAX_ROWS);
     }
 
     private void insert(String original) {
         var entry = new Entry(original);
         entries.add(entry);
-        rows.getChildren().add(entry.row);
+        rows.getChildren().add(entry.field.row);
     }
 
     /** Any invalid edit makes the previous URL unsendable until corrected or replaced. */
@@ -120,7 +119,7 @@ final class ApiQueryEditor {
         int active = 0;
         try {
             for (var entry : entries) {
-                if (!entry.enabled.isSelected()) continue;
+                if (!entry.field.enabled.isSelected()) continue;
                 String pair = entry.pair();
                 if (pair == null) continue;
                 query.add(pair);
@@ -146,10 +145,7 @@ final class ApiQueryEditor {
     }
 
     private final class Entry {
-        final TextField key = input(null,"参数名");
-        final TextField value = input(null,"值");
-        final CheckBox enabled = new CheckBox();
-        final HBox row;
+        final ApiFieldRow field = new ApiFieldRow("api-query","参数","参数名",template,ignored -> remove());
         final String original;
         final String rawKey, rawValue, initialKey, initialValue;
 
@@ -160,44 +156,21 @@ final class ApiQueryEditor {
             rawValue = eq < 0 ? "" : original.substring(eq+1);
             initialKey = decode(rawKey);
             initialValue = decode(rawValue);
-            key.setText(initialKey);
-            value.setText(initialValue);
-            key.getStyleClass().add("api-query-key");
-            value.getStyleClass().add("api-query-value");
-            key.setAccessibleText("Query 参数名");
-            value.setAccessibleText("Query 参数值");
-            enabled.setAccessibleText("启用此参数");
-            enabled.setSelected(true);
-            key.setEditable(!template);
-            value.setEditable(!template);
-            key.setPrefColumnCount(10);
-            value.setPrefColumnCount(21);
-            var remove = WorkspaceIcon.CLEAR.on(button(null,"",this::remove));
-            remove.getStyleClass().add("api-query-remove");
-            remove.setAccessibleText("移除此参数");
-            remove.setTooltip(new Tooltip("移除此参数"));
-            show(enabled,!template);
-            show(remove,!template);
-            row = row(enabled,fill(key),fill(value),remove);
-            row.getStyleClass().add("api-query-row");
-            key.disableProperty().bind(enabled.selectedProperty().not());
-            value.disableProperty().bind(enabled.selectedProperty().not());
-            if (!template) {
-                key.textProperty().addListener((o,a,b) -> write());
-                value.textProperty().addListener((o,a,b) -> write());
-                enabled.selectedProperty().addListener((o,a,b) -> write());
-            }
+            field.key.setText(initialKey);
+            field.value.setText(initialValue);
+            field.value.setEditable(!template);
+            if (!template) field.watch(ApiQueryEditor.this::write);
         }
 
         private void remove() {
             if (template || !entries.remove(this)) return;
-            rows.getChildren().remove(row);
+            rows.getChildren().remove(field.row);
             add.setDisable(false);
             write();
         }
 
         private String pair() {
-            String name = key.getText(), text = value.getText();
+            String name = field.key.getText(), text = field.value.getText();
             if (name.equals(initialKey) && text.equals(initialValue)) return original;
             if (name.isEmpty() && text.isEmpty()) return null;
             if (name.isEmpty()) throw new IllegalArgumentException("请填写参数名。");

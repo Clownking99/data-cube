@@ -49,6 +49,7 @@ final class ApiRequestForm {
     private TargetParameters parameters;
     private final Button targetEditor;
     private final ApiQueryEditor query;
+    private final ApiHeaderEditor headerEditor;
     private long bindingEpoch;
 
     ApiRequestForm(OpsPage page, ApiTemplate source, Runnable changed,
@@ -99,7 +100,8 @@ final class ApiRequestForm {
                 : button("api-query-fields","填写参数…",() -> page.attempt(this::form));
         if (source == null) edit.disableProperty().bind(targetEditor.disableProperty());
         query = new ApiQueryEditor(target,changed,source != null,edit);
-        var headers = tab("请求头",headersPanel());
+        headerEditor = new ApiHeaderEditor(source,business,changed);
+        var headers = tab("请求头",headerEditor.view(identityAction,identityStatus));
         headers.setId("api-headers-tab");
         var authTab = tab("鉴权",scroll(authPanel));
         authTab.setId("api-auth-tab");
@@ -195,22 +197,6 @@ final class ApiRequestForm {
         return panel;
     }
 
-    private Node headersPanel() {
-        var panel = column();
-        var items = panel.getChildren();
-        business.setAccessibleText("业务请求头，每行一个名称和值");
-        if (source == null || !source.headerNames().isEmpty()) {
-            items.add(title("业务请求头"));
-            if (ApiSiteIdentity.supported(source)) items.addAll(identityAction,identityStatus);
-            items.addAll(fill(business),hint(source == null ? "每行一个请求头，例如 X-Tenant-Id: example。授权和签名头由对应设置生成。"
-                    : "请保留模板头名和顺序。已从现场读取的头请留空值。"));
-        } else {
-            show(business,false);
-            items.addAll(label("此版本没有需要填写的业务头。"),business);
-        }
-        return panel;
-    }
-
     void production(boolean production) {
         targetEditor.setDisable(production);
         timeSlot.setDisable(production);
@@ -222,12 +208,12 @@ final class ApiRequestForm {
         identityAction.setDisable(!available || locked);
         identityAction.setText(hasIdentity() ? "改用手填…" : "使用现场标识…");
         identityStatus.setText(hasIdentity() ? "本页从现场读取 "+identity.sources(source)+"，请保留对应业务头的空值。"
-                : "可在「现场服务 → 现场标识」设置本窗口的租户或应用标识，仅限已登记的 HTTPS 服务。");
+                : "可在「环境管理 → 现场标识」设置本窗口的租户或应用标识，仅限已登记的 HTTPS 服务。");
     }
 
     boolean hasIdentity() { return identity != ApiSiteIdentity.NONE; }
     String identitySource() { return hasIdentity() ? "\n现场标识  "+identity.sources(source) : ""; }
-    void validateIdentity(ApiSiteIdentity next) { next.resolve(source,ApiMessageEditor.headers(business.getText())); }
+    void validateIdentity(ApiSiteIdentity next) { next.resolve(source,headerEditor.read()); }
     void identity(ApiSiteIdentity next) { identity = next; clearSecrets(); changed.run(); }
 
     void loginState(boolean available, TokenExchange grant, boolean locked) {
@@ -332,6 +318,7 @@ final class ApiRequestForm {
             target.setText(t.target());
         }
         query.reset();
+        headerEditor.reset();
     }
 
     String body() { return message.raw(); }
@@ -393,7 +380,7 @@ final class ApiRequestForm {
         if (hasTargetParameters() && (parameters==null || targetEditor.isDisabled())) {
             throw new IllegalArgumentException("请在非生产临时草稿中点「路径参数」并填写所有占位符");
         }
-        var fields = ApiMessageEditor.headers(business.getText());
+        var fields = headerEditor.read();
         var draft = new RequestRecipe(method.getValue(),parameters==null ? address.target() : parameters.target(),message.raw(),
                 hasIdentity() ? identity.resolve(source,fields) : fields,auth.getValue(),tokenName.getText(),signing.read(),
                 new ResponseRule(pointer.getText(),expected.getText()),new BodySlots(timeSlot.getText(),nonceSlot.getText()),parameters);
@@ -423,6 +410,7 @@ final class ApiRequestForm {
         business.setText("");
         target.setText("");
         query.clear();
+        headerEditor.clear();
         message.dispose();
     }
 }

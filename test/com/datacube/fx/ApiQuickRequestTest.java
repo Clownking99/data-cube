@@ -211,6 +211,82 @@ class ApiQuickRequestTest {
         } finally { server.stop(0); }
     }
 
+    @Test void headerRowsAndBulkTextStayInSyncAndInvalidRowsCannotUsePreviousValues() throws Exception {
+        var confirmations = new AtomicInteger();
+        open((title,details) -> { confirmations.incrementAndGet(); return false; });
+        call(() -> {
+            input("path").setText("https://studio.invalid/v1");
+            tab("headers");
+            var mode = button("header-mode");
+            var raw = input("headers");
+            assertFalse(raw.isManaged());
+            mode.fire();
+            assertTrue(raw.isManaged());
+            String text = "X-Trace: a:b+c\nX-Tenant-Id: demo\nX-Extra: keep";
+            raw.setText(text);
+            mode.fire();
+            layout();
+            var rows = page.lookup(".api-header-row").getParent().getChildrenUnmodifiable();
+            assertEquals(3,rows.size());
+            var first = (TextField)rows.getFirst().lookup(".api-header-value");
+            assertEquals("a:b+c",first.getText());
+            var active = (CheckBox)rows.get(1).lookup(".check-box");
+            active.fire();
+            assertEquals("X-Trace: a:b+c\nX-Extra: keep",raw.getText());
+            mode.fire();
+            assertTrue(find("header-note",Label.class).getText().contains("丢弃"));
+            mode.fire();
+            assertEquals(3,rows.size());
+            active.fire();
+            assertEquals(text,raw.getText());
+            fire("preflight");
+            assertFalse(input("material").getText().isEmpty(),page.notice.getText());
+            tab("headers");
+            fire("header-add");
+            layout();
+            var last = rows.getLast();
+            var key = (TextField)last.lookup(".api-header-key");
+            var value = (TextField)last.lookup(".api-header-value");
+            value.setText("edited");
+            assertTrue(input("material").getText().isEmpty());
+            for (String invalid : List.of("", "X-Trace", "x-trace", "Authorization", "X-Token", "Host","X:bad")) {
+                key.setText(invalid);
+                assertTrue(mode.isDisabled(),invalid);
+                fire("send");
+                assertTrue(page.notice.getText().contains("未同步"),page.notice.getText());
+                assertEquals(0,confirmations.get());
+            }
+            key.setText("X-Customer");
+            assertEquals(text+"\nX-Customer: edited",raw.getText());
+            assertFalse(mode.isDisabled());
+            ((Button)last.lookup(".api-header-remove")).fire();
+            assertEquals(text,raw.getText());
+            fire("send");
+            assertEquals(1,confirmations.get(),page.notice.getText());
+            mode.fire();
+            raw.setText("not a header");
+            mode.fire();
+            assertTrue(raw.isManaged());
+            assertTrue(find("header-note",Label.class).getText().contains("名称"));
+            fire("send");
+            assertEquals(1,confirmations.get());
+            raw.setText("X-Final: once");
+            mode.fire();
+            layout();
+            assertFalse(raw.isManaged());
+            assertEquals(1,page.lookupAll(".api-header-row").size());
+            var row = page.lookup(".api-header-row");
+            ((CheckBox)row.lookup(".check-box")).fire();
+            assertTrue(raw.getText().isEmpty());
+            switchAllowed.set(true);
+            fire("detach");
+            layout();
+            assertTrue(((TextField)page.lookup(".api-header-value")).getText().isEmpty());
+            assertTrue(((CheckBox)page.lookup(".api-header-row").lookup(".check-box")).isSelected());
+            return null;
+        });
+    }
+
     @Test void preflightLocksExactlyOneOriginAndAddressChangesClearAuthorization() throws Exception {
         open((title,details) -> fail("must not send"));
         call(() -> {
