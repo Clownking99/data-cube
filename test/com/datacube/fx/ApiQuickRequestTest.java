@@ -1,0 +1,324 @@
+package com.datacube.fx;
+
+import com.datacube.httpdebug.protocol.RequestRecipe;
+import com.datacube.httpdebug.workspace.ApiWorkspace.Registration;
+import com.datacube.httpdebug.workspace.RequestAddress;
+import com.datacube.httpdebug.workspace.ServiceBinding;
+import com.sun.net.httpserver.HttpServer;
+import javafx.geometry.Orientation;
+import javafx.scene.Node;
+import javafx.scene.Scene;
+import javafx.scene.control.*;
+import javafx.scene.input.KeyCode;
+import javafx.scene.input.KeyEvent;
+import javafx.scene.layout.StackPane;
+import org.fxmisc.richtext.CodeArea;
+import org.junit.jupiter.api.AfterEach;
+import org.junit.jupiter.api.Test;
+import org.junit.jupiter.api.io.TempDir;
+
+import java.net.InetSocketAddress;
+import java.nio.charset.StandardCharsets;
+import java.nio.file.Path;
+import java.util.List;
+import java.util.concurrent.TimeUnit;
+import java.util.concurrent.atomic.AtomicBoolean;
+import java.util.concurrent.atomic.AtomicInteger;
+import java.util.concurrent.atomic.AtomicReference;
+import java.util.function.BiPredicate;
+
+import static com.datacube.fx.FxUiTestSupport.call;
+import static org.junit.jupiter.api.Assertions.*;
+
+class ApiQuickRequestTest {
+    @TempDir Path dir;
+    private ApiRequestPane page;
+    private OpsWorkbench owner;
+    private final AtomicBoolean switchAllowed = new AtomicBoolean();
+
+    private void open(BiPredicate<String,String> confirm) throws Exception {
+        owner = call(() -> new OpsWorkbench(new ContentTabPane(),dir.resolve("services.json"),()->true,null,List::of));
+        page = call(() -> {
+            var p = new ApiRequestPane(owner,null,null,confirm,switchAllowed::get);
+            new Scene(new StackPane(p),1140,740);
+            p.init();
+            return p;
+        });
+        idle();
+    }
+
+    private void idle() throws Exception {
+        long end = System.nanoTime()+TimeUnit.SECONDS.toNanos(12);
+        while (System.nanoTime() < end) {
+            if (call(() -> !page.busy())) {
+                call(() -> { layout(); return null; });
+                return;
+            }
+            Thread.sleep(20);
+        }
+        fail("request page did not become idle");
+    }
+
+    @AfterEach void close() throws Exception {
+        if (page != null) call(() -> { page.finalizeOnFx(); return null; });
+    }
+
+    private void layout() {
+        var root = page.getScene().getRoot();
+        root.applyCss();
+        root.layout();
+    }
+
+    private <T extends Node> T find(String name,Class<T> type) {
+        var node = page.lookup("#api-"+name);
+        assertNotNull(node,name);
+        return type.cast(node);
+    }
+    private TextInputControl input(String name) { return find(name,TextInputControl.class); }
+    private Button button(String name) { return find(name,Button.class); }
+    private void fire(String name) { button(name).fire(); }
+    private void tab(String id) {
+        var tabs = find("editor",TabPane.class);
+        tabs.getSelectionModel().select(tabs.getTabs().stream().filter(t -> ("api-"+id+"-tab").equals(t.getId()))
+                .findFirst().orElseThrow());
+        layout();
+    }
+    @SuppressWarnings("unchecked")
+    private <T> void choose(String name,T value) { ((ComboBox<T>)find(name,ComboBox.class)).setValue(value); }
+    private static void shortcut(Node node,KeyCode code) {
+        node.fireEvent(new KeyEvent(KeyEvent.KEY_PRESSED,"","",code,false,true,false,false));
+    }
+
+    @Test void explicitSendPreservesQueryAndBodyAndResponseToolsNeverReissue() throws Exception {
+        var hits = new AtomicInteger();
+        var prompts = new AtomicInteger();
+        var approved = new AtomicBoolean();
+        var wire = new AtomicReference<List<String>>();
+        String raw = "{\"code\":\"OK\",\"city\":\"杭州\",\"echo\":\"杭州\",\"cost\":1.20}";
+        String draft = "{ \"qty\": 12.00 }";
+        var bytes = raw.getBytes(StandardCharsets.UTF_8);
+        var server = HttpServer.create(new InetSocketAddress("127.0.0.1",0),0);
+        server.createContext("/",e -> {
+            try (e) {
+                hits.incrementAndGet();
+                wire.set(List.of(e.getRequestMethod(),e.getRequestURI().toASCIIString(),
+                        new String(e.getRequestBody().readAllBytes(),StandardCharsets.UTF_8),
+                        e.getRequestHeaders().getFirst("X-Reference")));
+                e.getResponseHeaders().set("Content-Type","application/json; charset=utf-8");
+                e.sendResponseHeaders(200,bytes.length);
+                e.getResponseBody().write(bytes);
+            }
+        });
+        server.start();
+        try {
+            String base = "http://127.0.0.1:"+server.getAddress().getPort();
+            String path = "/demo?q=a+b&q=%2b&flag&space=&memo=%E5%8C%97%20%2B%26";
+            open((title,details) -> {
+                prompts.incrementAndGet();
+                assertTrue(details.contains("POST "+base+path),details);
+                return approved.get();
+            });
+            call(() -> {
+                assertFalse(input("temporary").isManaged());
+                assertEquals("",input("path").getText());
+                input("path").setText(base+"/demo?q=a+b&q=%2b&flag&space=&memo=old");
+                input("body").setText(draft);
+                tab("headers");
+                input("headers").setText("X-Reference: sample-1");
+                tab("outcome");
+                input("success-pointer").setText("/code");
+                input("success").setText("\"OK\"");
+                tab("query");
+                var rows = page.lookup(".api-query-row").getParent().getChildrenUnmodifiable();
+                assertEquals(5,rows.size());
+                var values = rows.stream().map(r -> (TextField)r.lookup(".api-query-value")).toList();
+                assertEquals(List.of("a+b","+","","","old"),values.stream().map(TextField::getText).toList());
+                values.getLast().setText("北 +&");
+                assertEquals(base+path,input("path").getText());
+                var flag = (CheckBox)rows.get(2).lookup(".check-box");
+                flag.fire();
+                assertEquals(base+path.replace("&flag",""),input("path").getText());
+                flag.fire();
+                assertEquals(base+path,input("path").getText());
+                var name = (TextField)rows.getLast().lookup(".api-query-key");
+                name.clear();
+                fire("send");
+                assertTrue(page.notice.getText().contains("参数名"),page.notice.getText());
+                assertEquals(0,prompts.get());
+                name.setText("memo");
+                fire("send");
+                assertEquals(1,prompts.get(),page.notice.getText());
+                assertEquals(0,hits.get());
+                assertFalse(button("detach").isManaged());
+                approved.set(true);
+                shortcut(input("path"),KeyCode.ENTER);
+                assertEquals(2,prompts.get());
+                assertTrue(button("send").isDisabled());
+                return null;
+            });
+            idle();
+            assertEquals(List.of("POST",path,draft,"sample-1"),wire.get());
+            call(() -> {
+                var summary = find("result",Label.class);
+                assertTrue(summary.getText().contains("HTTP 200"),page.notice.getText());
+                assertTrue(summary.getText().contains("业务通过"));
+                assertTrue(summary.getText().contains(bytes.length+" 字节"));
+                assertTrue(summary.getStyleClass().contains("api-accepted"));
+                assertEquals(raw,input("response").getText());
+                assertTrue(button("detach").isManaged());
+                fire("response-format");
+                layout();
+                var pretty = find("json-code",CodeArea.class);
+                assertTrue(pretty.getText().contains("\n"));
+                assertFalse(pretty.isEditable());
+                shortcut(pretty,KeyCode.F);
+                var filter = input("response-filter");
+                filter.setText("杭州");
+                var matches = find("response-count",Label.class);
+                assertEquals("1 / 2",matches.getText());
+                assertEquals("杭州",pretty.getSelectedText());
+                shortcut(filter,KeyCode.ENTER);
+                assertEquals(2,prompts.get());
+                fire("response-next");
+                fire("layout");
+                assertSame(pretty,find("json-code",CodeArea.class));
+                assertEquals("杭州",pretty.getSelectedText());
+                fire("response-format");
+                assertEquals(raw,input("response").getText());
+                assertEquals("杭州",input("response").getSelectedText());
+                input("path").setText("http://other.invalid/demo");
+                assertEquals(base+path,input("path").getText());
+                assertTrue(page.notice.getText().contains("锁定"));
+                input("path").setText(base+"/changed");
+                assertEquals(base+"/changed",input("path").getText());
+                assertFalse(summary.getStyleClass().contains("api-accepted"));
+                assertTrue(summary.getText().contains("草稿已变更"));
+                fire("detach");
+                assertEquals(raw,input("response").getText());
+                switchAllowed.set(true);
+                fire("detach");
+                assertTrue(input("response").getText().isEmpty());
+                assertTrue(input("sent").getText().isEmpty());
+                assertTrue(input("body").getText().isEmpty());
+                assertTrue(input("path").getText().isEmpty());
+                assertTrue(filter.getText().isEmpty());
+                assertFalse(filter.getParent().isVisible());
+                assertTrue(button("response-format").isDisabled());
+                return null;
+            });
+            assertEquals(2,prompts.get());
+            assertEquals(1,hits.get());
+        } finally { server.stop(0); }
+    }
+
+    @Test void preflightLocksExactlyOneOriginAndAddressChangesClearAuthorization() throws Exception {
+        open((title,details) -> fail("must not send"));
+        call(() -> {
+            String host = "https://one.invalid";
+            input("path").setText(host+"/v1");
+            input("body").setText("{}");
+            tab("auth");
+            choose("auth",RequestRecipe.Auth.BEARER);
+            input("token").setText("SYNTHETIC");
+            input("path").setText(host+"/v2?x=1");
+            assertEquals("SYNTHETIC",input("token").getText());
+            input("path").setText("https://two.invalid/v2?x=2");
+            assertTrue(input("token").getText().isEmpty());
+            assertTrue(page.notice.getText().contains("凭据已清除"));
+            input("token").setText("SECOND");
+            fire("preflight");
+            assertFalse(input("material").getText().isEmpty(),page.notice.getText());
+            assertFalse(input("material").getText().contains("SECOND"));
+            assertEquals("api-preview-tab",find("editor",TabPane.class).getSelectionModel().getSelectedItem().getId());
+            var address = input("path");
+            String accepted = address.getText();
+            for (var next : List.of(host+"/v2","/v2","http://two.invalid/a","https://two.invalid:99/a",
+                    "https://two.invalid.other.invalid/a","https://two.invalid@other.invalid/a")) {
+                address.replaceText(0,address.getLength(),next);
+                assertEquals(accepted,address.getText());
+            }
+            address.appendText("&page=1");
+            assertEquals(accepted+"&page=1",address.getText());
+            assertTrue(input("material").getText().isEmpty());
+            assertEquals("SECOND",input("token").getText());
+            switchAllowed.set(true);
+            fire("detach");
+            assertEquals("",address.getText());
+            assertEquals("",input("token").getText());
+            address.setText("x".repeat(RequestAddress.MAX_LENGTH+1));
+            assertEquals("",address.getText());
+            assertTrue(page.notice.getText().contains("过长"));
+            return null;
+        });
+    }
+
+    @Test void productionAndBoundAddressConflictsAreBlockedBeforeConfirmation() throws Exception {
+        open((title,details) -> fail("ambiguous or production destination reached confirmation"));
+        var registry = owner.load();
+        Registration prod = registry.register(new ServiceBinding("A",ServiceBinding.Environment.PRODUCTION,
+                "Orders","https://guard.invalid/orders","","","","",""),null);
+        var test = registry.register(new ServiceBinding("B",ServiceBinding.Environment.TEST,
+                "Orders","https://test.invalid","","","","",""),null);
+        switchAllowed.set(true);
+        call(() -> {
+            page.catalogChanged();
+            choose("method","GET");
+            input("path").setText("https://GUARD.invalid:443/orders/list");
+            fire("send");
+            assertTrue(page.notice.getText().contains("生产"),page.notice.getText());
+            input("path").setText("https://name:DO_NOT_ECHO@test.invalid/v1");
+            fire("send");
+            assertFalse(page.notice.getText().contains("DO_NOT_ECHO"));
+            choose("site-choice",prod);
+            input("path").setText("/list");
+            fire("send");
+            assertTrue(page.notice.getText().contains("查询模板"),page.notice.getText());
+            choose("site-choice",test);
+            assertEquals("https://test.invalid",find("destination",Label.class).getText());
+            input("path").setText("https://different.invalid/orders");
+            fire("send");
+            assertTrue(page.notice.getText().contains("相对路径"),page.notice.getText());
+            input("path").clear();
+            fire("send");
+            assertTrue(page.notice.getText().contains("根路径"),page.notice.getText());
+            input("path").setText("/list");
+            fire("preflight");
+            assertFalse(input("material").getText().isEmpty(),page.notice.getText());
+            return null;
+        });
+    }
+
+    @Test void layoutsRememberBothSizesAndKeepDraftAndEditorAcrossNarrowWindows() throws Exception {
+        open((title,details) -> fail("layout must not send"));
+        call(() -> {
+            var split = find("split",SplitPane.class);
+            var layout = button("layout");
+            var address = input("path");
+            var body = input("body");
+            address.setText("https://orders.invalid/v1");
+            body.setText("{\"name\":\"合成\"}");
+            assertEquals(Orientation.VERTICAL,split.getOrientation());
+            assertFalse(layout.isDisabled());
+            split.setDividerPositions(.6);
+            layout();
+            layout.fire();
+            layout();
+            assertEquals(Orientation.HORIZONTAL,split.getOrientation());
+            split.setDividerPositions(.46);
+            layout();
+            split.resize(620,520);
+            assertTrue(layout.isDisabled());
+            assertEquals(Orientation.VERTICAL,split.getOrientation());
+            assertEquals(.6,split.getDividerPositions()[0],.02);
+            split.resize(1100,520);
+            assertEquals(Orientation.HORIZONTAL,split.getOrientation());
+            assertEquals(.46,split.getDividerPositions()[0],.02);
+            layout.fire();
+            assertEquals(Orientation.VERTICAL,split.getOrientation());
+            assertSame(address,input("path"));
+            assertSame(body,input("body"));
+            assertEquals("{\"name\":\"合成\"}",body.getText());
+            return null;
+        });
+    }
+}

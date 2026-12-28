@@ -541,6 +541,25 @@ public final class ApiDesktopImageProbe {
         check(HITS.get()==2 && NONCES.size()==2,"expected only two explicit sends");
         fx(() -> {
             check(find(page,"api-result",Label.class).getText().contains("业务通过"),"200 condition");
+            String raw = input(page,"api-response").getText();
+            check(raw.contains("synthetic-response-only"),"original response is missing");
+            var split = find(page,"api-split",SplitPane.class);
+            check(split.getOrientation() == javafx.geometry.Orientation.VERTICAL,"stacked layout expected");
+            fire(page,"api-response-format");
+            layout();
+            find(page,"api-json-code",Node.class);
+            fire(page,"api-response-find");
+            input(page,"api-response-filter").setText("synthetic");
+            check("1 / 1".equals(find(page,"api-response-count",Label.class).getText()),"response search");
+            fire(page,"api-layout");
+            layout();
+            check(split.getOrientation() == javafx.geometry.Orientation.HORIZONTAL,"side by side layout");
+            fire(page,"api-response-format");
+            check(raw.equals(input(page,"api-response").getText())
+                    && "synthetic".equals(input(page,"api-response").getSelectedText()),"raw response lost");
+            fire(page,"api-response-close");
+            fire(page,"api-layout");
+            check(HITS.get()==2 && LOGINS.get()==0,"view changes must not cause requests");
             tab(page,"api-results",2);
             String snapshot = input(page,"api-sent").getText();
             check(snapshot.contains("签名输入 SHA-256  "+SIGNED_DIGEST.get()) && snapshot.contains("手工填写"),

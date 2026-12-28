@@ -1,0 +1,212 @@
+package com.datacube.fx;
+
+import com.datacube.httpdebug.protocol.JsonMessage;
+import com.datacube.httpdebug.runtime.ExchangeResult;
+import javafx.scene.Node;
+import javafx.scene.control.*;
+import javafx.scene.input.KeyCode;
+import javafx.scene.input.KeyEvent;
+import javafx.scene.layout.HBox;
+import javafx.scene.layout.StackPane;
+
+import java.util.List;
+
+import static com.datacube.fx.OpsUi.*;
+
+/** Local views of a single receipt. The unformatted body always owns comparison offsets. */
+final class ApiResponseViewer {
+    private final TextArea raw;
+    private final TabPane results;
+    private final StackPane body;
+    private final OpsPage page;
+    private final List<TextArea> fields;
+    private final TextField query = input("api-response-filter","在当前响应页查找");
+    private final Label count = hint("");
+    private final Button previous = tool("api-response-previous",WorkspaceIcon.UP,"上一处  Shift+Enter",() -> move(-1));
+    private final Button next = tool("api-response-next",WorkspaceIcon.DOWN,"下一处  Enter",() -> move(1));
+    private final Button close = tool("api-response-close",WorkspaceIcon.CLEAR,"关闭查找  Esc",this::hideSearch);
+    private final Button format = button("api-response-format","格式化 JSON",this::toggleFormat);
+    private final Button search = tool("api-response-find",WorkspaceIcon.SEARCH,"查找  Ctrl+F",this::find);
+    private final HBox searchBar = row(fill(query),count,previous,next,close);
+    private ApiJsonPreview pretty;
+    private int index, total, offset;
+
+    ApiResponseViewer(OpsPage page, TabPane results, TextArea raw, TextArea headers,
+                      TextArea snapshot, TextArea handoff) {
+        this.raw = raw;
+        this.results = results;
+        this.page = page;
+        this.body = new StackPane(raw);
+        body.setMinSize(0,0);
+        results.getTabs().getFirst().setContent(body);
+        fields = List.of(raw,headers,snapshot,handoff);
+        searchBar.setId("api-response-search");
+        count.setId("api-response-count");
+        count.setMinWidth(Label.USE_PREF_SIZE);
+        query.setAccessibleText("在当前响应页中查找");
+        query.setTextFormatter(new TextFormatter<>(edit -> edit.getControlNewText().length() <= 512 ? edit : null));
+        query.textProperty().addListener((o,old,value) -> refresh());
+        searchBar.addEventFilter(KeyEvent.KEY_PRESSED,e -> {
+            if (e.getCode() == KeyCode.ESCAPE) {
+                hideSearch();
+                if (formatted()) pretty.focus();
+                else if (selected() >= 0) fields.get(selected()).requestFocus();
+                e.consume();
+            } else if (e.getCode() == KeyCode.ENTER && e.getTarget() == query) {
+                move(e.isShiftDown() ? -1 : 1);
+                e.consume();
+            }
+        });
+        results.getSelectionModel().selectedIndexProperty().addListener((o,old,index) -> {
+            if (index.intValue() < 0) return;
+            show(format,selected()==0);
+            refresh();
+        });
+        for (TextArea current : fields) {
+            current.textProperty().addListener((o,old,value) -> {
+                if (!searchBar.isVisible() || selected() < 0 || current != fields.get(selected())) return;
+                refresh();
+                // TextInputControl.setText clears the selection after notifying text listeners.
+                if (total > 0) javafx.application.Platform.runLater(() -> {
+                    if (!page.closed() && searchBar.isVisible() && selected() >= 0 && !formatted()
+                            && current == fields.get(selected()) && total > 0) select();
+                });
+            });
+        }
+        clear();
+    }
+
+    private static Button tool(String id, WorkspaceIcon icon, String description, Runnable action) {
+        Button button = icon.on(button(id,"",action));
+        button.setAccessibleText(description);
+        button.setTooltip(new Tooltip(description));
+        button.getStyleClass().add("api-icon-button");
+        return button;
+    }
+
+    HBox searchBar() { return searchBar; }
+    boolean inSearch(javafx.event.EventTarget target) {
+        for (Node n = target instanceof Node node ? node : null; n != null; n = n.getParent()) {
+            if (n == searchBar) return true;
+        }
+        return false;
+    }
+    Button search() { return search; }
+    Button format() { return format; }
+
+    void display(ExchangeResult result, boolean stale) {
+        clear();
+        if (stale) return;
+        raw.setWrapText(result.text().length() <= 16_384);
+        raw.setText(result.text().replace("\r\n","\n").replace('\r','\n'));
+        raw.positionCaret(0);
+        boolean complete = result.state() == ExchangeResult.State.RESPONSE && result.bodyBytes() > 0
+                && result.bodyBytes() <= JsonMessage.DISPLAY_BYTES;
+        format.setDisable(!complete);
+        format.setTooltip(new Tooltip(complete ? "查看缩进排版，不改变响应原文" : "需完整的 JSON 响应，最多 256 KiB"));
+    }
+
+    void clear() {
+        hideSearch();
+        original();
+        raw.clear();
+        raw.setPromptText("发送后在这里查看响应正文");
+        format.setDisable(true);
+    }
+
+    void original() {
+        if (pretty == null) return;
+        body.getChildren().remove(pretty.node());
+        pretty.dispose();
+        pretty = null;
+        show(raw,true);
+        format.setText("格式化 JSON");
+        refresh();
+    }
+
+    private void toggleFormat() {
+        if (format.isDisabled() || page.closed()) return;
+        if (pretty != null) { original(); return; }
+        try {
+            var formatted = JsonMessage.format(raw.getText(),true);
+            JsonMessage.utf8(formatted,JsonMessage.DISPLAY_BYTES);
+            pretty = new ApiJsonPreview(formatted);
+            show(raw,false);
+            body.getChildren().add(pretty.node());
+            format.setText("查看原文");
+            refresh();
+        } catch (IllegalArgumentException invalid) {
+            page.warning("无法在 256 KiB 内排版完整 JSON，已保留原文。");
+        }
+    }
+
+    boolean isBody(Node node) { return node == body; }
+
+    String selectedBody() {
+        if (pretty != null) return pretty.selected();
+        if (!raw.getSelectedText().isEmpty() && raw.getText().endsWith(JsonMessage.PREVIEW_SUFFIX)
+                && raw.getSelection().getEnd() > raw.getLength()-JsonMessage.PREVIEW_SUFFIX.length()) {
+            throw new IllegalArgumentException("请勿选择预览截断提示");
+        }
+        return raw.getSelectedText();
+    }
+
+    private int selected() { return results.getSelectionModel().getSelectedIndex(); }
+    private boolean formatted() { return selected() == 0 && pretty != null; }
+    private String text() { return formatted() ? pretty.text() : fields.get(selected()).getText(); }
+
+    void find() {
+        show(searchBar,true);
+        query.requestFocus();
+        query.selectAll();
+        refresh();
+    }
+
+    void hideSearch() {
+        show(searchBar,false);
+        query.clear();
+        index = total = offset = 0;
+        count.setText("");
+    }
+
+    private void refresh() {
+        if (!searchBar.isVisible() || selected() < 0) return;
+        total = index = offset = 0;
+        String value = text(), needle = query.getText();
+        if (!needle.isEmpty()) {
+            for (int pos = value.indexOf(needle); pos >= 0; pos = value.indexOf(needle,pos+needle.length())) {
+                if (total == 0) offset = pos;
+                total++;
+            }
+        }
+        previous.setDisable(total < 2);
+        next.setDisable(total < 2);
+        if (total > 0) select();
+        else {
+            if (formatted()) pretty.select(0,0);
+            else fields.get(selected()).deselect();
+            count.setText(needle.isEmpty() ? "" : "未找到");
+        }
+    }
+
+    private void move(int delta) {
+        if (selected() < 0 || total == 0 || query.getText().isEmpty()) return;
+        String value = text(), needle = query.getText();
+        index = Math.floorMod(index + delta,total);
+        // Reuse the same non-overlapping match set even for repeated prefixes, e.g. aa in aaaaa.
+        if (delta > 0 && index != 0) offset = value.indexOf(needle,offset+needle.length());
+        else {
+            offset = value.indexOf(needle);
+            for (int i = 0; i < index && offset >= 0; i++) offset = value.indexOf(needle,offset+needle.length());
+        }
+        if (offset < 0) { refresh(); return; }
+        select();
+    }
+
+    private void select() {
+        count.setText((index+1)+" / "+total);
+        int end = offset+query.getLength();
+        if (formatted()) pretty.select(offset,end);
+        else fields.get(selected()).selectRange(end,offset);
+    }
+}

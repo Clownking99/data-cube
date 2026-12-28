@@ -12,6 +12,9 @@ import javafx.scene.Node;
 import javafx.scene.control.*;
 import javafx.scene.input.Clipboard;
 import javafx.scene.input.ClipboardContent;
+import javafx.scene.input.KeyCode;
+import javafx.scene.input.KeyEvent;
+import javafx.scene.layout.Region;
 import javafx.scene.layout.VBox;
 
 import java.time.Instant;
@@ -38,6 +41,8 @@ final class ApiRequestPane extends OpsPage {
     private final TextArea snapshot = view("api-sent","仅记录本次发送快照，不含授权、签名值和 Query",5);
     private final TextArea handoff = view("api-handoff","收到结果后可预览交接记录",5);
     private TabPane resultTabs;
+    private ApiResponseViewer viewer;
+    private final Button lookup = button("api-to-data","数据核对…",() -> attempt(this::verifyData));
     private int sentStart = -1, sentEnd = -1;
     private OpsHistoryPane.Row record;
     private ApiFollowUp.Plan queryDraft;
@@ -48,7 +53,7 @@ final class ApiRequestPane extends OpsPage {
     private final Label check = title("本地核对");
     private final CheckBox reveal = new CheckBox("显示签名原文");
     private RequestInspection inspection;
-    private final Button send = primary("api-send","发送…",() -> attempt(this::send));
+    private final Button send = WorkspaceIcon.SEND.on(primary("api-send","发送",() -> attempt(this::send)));
     private final Button cancel = button("api-cancel","取消等待",this::cancelOperation);
     private final Button resolve = button("api-resolve","已核对处理状态…",() -> attempt(this::resolve));
     private final Button detach = button("api-detach","解绑",() -> attempt(() -> switchSite(null)));
@@ -56,7 +61,8 @@ final class ApiRequestPane extends OpsPage {
     private final BiPredicate<String,String> confirmation;
     private final java.util.function.BooleanSupplier switchApproval;
     private Tab tab;
-    private boolean addressLocked;
+    // Null while editable, empty for a locked split address, or the exact origin of a direct URL.
+    private String lockedOrigin;
     private ApiRequestForm form;
     private Registration bound;
     private boolean filling;
@@ -105,7 +111,8 @@ final class ApiRequestPane extends OpsPage {
         form = new ApiRequestForm(this,template,this::dirty,() -> attempt(this::configureLogin),
                 () -> attempt(this::fetchToken),() -> attempt(this::revokeLogin),() -> attempt(this::chooseIdentity));
         sites.setId("api-site-choice");
-        sites.setPromptText("临时联调");
+        sites.setPromptText("不绑定环境");
+        sites.setAccessibleText("当前请求的服务环境");
         sites.setPrefWidth(208);
         sites.setMinWidth(98);
         sites.valueProperty().addListener((o,old,next) -> {
@@ -118,13 +125,40 @@ final class ApiRequestPane extends OpsPage {
             }
             switchSite(next);
         });
+        temporary.setAccessibleText("临时服务根地址");
         temporary.textProperty().addListener((o,old,next) -> {
-            if (!filling) { form.clearSecrets(); form.forgetTargetValues(); dirty(); }
+            if (!filling && !closed()) {
+                boolean cleared = form.changeOrigin(true);
+                addressVisibility();
+                dirty();
+                if (cleared) warning("服务地址已改变，本页凭据已清除。请重新核对鉴权和签名。");
+            }
+        });
+        form.target.setAccessibleText("请求 URL 或相对路径");
+        form.target.setTextFormatter(new TextFormatter<>(edit -> {
+            if (!edit.isContentChange() || closed() || filling) return edit;
+            String next = edit.getControlNewText();
+            if (next.length() > RequestAddress.MAX_LENGTH) {
+                warning("请求地址过长，未采用这次修改。");
+                return null;
+            }
+            if (lockedOrigin != null && !lockedOrigin.equals(RequestAddress.editingOrigin(next))) {
+                warning("服务地址已锁定。可直接修改路径和 Query，换服务请点「换址」。");
+                return null;
+            }
+            return edit;
+        }));
+        form.target.textProperty().addListener((o,old,next) -> {
+            if (closed() || filling) return;
+            if (!RequestAddress.editingOrigin(old).equals(RequestAddress.editingOrigin(next)) && form.changeOrigin(false)) {
+                warning("服务地址已改变，本页凭据已清除。请重新核对鉴权和签名。");
+            }
+            addressVisibility();
         });
         endpoint.setId("api-destination");
         summary.setId("api-result");
         check.setId("api-inspection");
-        var service = button("api-sites","现场…",() -> owner.library(true));
+        var service = button("api-sites","环境管理",() -> owner.library(true));
         var review = button("api-preflight","本地核对",() -> attempt(this::inspect));
         var save = button("api-save-template","另存模板…",() -> attempt(this::saveTemplate));
         var compare = button("api-compare","草稿报文比对",() -> attempt(() -> {
@@ -138,52 +172,67 @@ final class ApiRequestPane extends OpsPage {
                 button("api-to-logs","按本次时间窗查日志…",() -> attempt(() -> transfer(2))),
                 button("api-to-query","选中单号带入查询模板…",() -> attempt(this::followUp)),
                 button("api-release","现场验收",() -> attempt(this::release)),
-                button("api-to-history","本次联调记录",owner::history),
+                button("api-to-history","请求记录",owner::history),
                 button("api-offline-open","核对公开样例…",() -> owner.offline(template,
                         template != null && template.signing().algorithm() != SignatureRule.Algorithm.NONE
                         && record != null && record.sent() ? record : null)));
-        var siteRow = row(sites,fill(temporary),fill(endpoint),detach,service,more);
-        var badge = title(form.method.getValue());
-        badge.getStyleClass().add("tag-chip");
-        var heading = row(template == null ? form.method : badge,fill(form.target),review,send,cancel);
-        var top = column(siteRow,heading);
-        top.getStyleClass().add("ops-toolbar");
-        setTop(top);
-
         reveal.setId("api-reveal-material");
         reveal.setTooltip(new Tooltip("原文可能含业务头、Query 或正文。仅在本页查看，交接不包含原文。"));
         show(reveal,false);
         reveal.selectedProperty().addListener((o,old,value) -> {
             if (inspection != null) local.setText(renderInspection(value));
         });
-        local.setPromptText(template == null ? "先填路径和 JSON，再在「鉴权与头」配置 Token。点「本地核对」查看头来源、正文摘要和签名顺序。"
+        local.setPromptText(template == null ? "填写请求内容，点「本地核对」查看头来源、正文摘要和签名顺序。"
                 : template.label()+"\n\n1   选择服务或输入联调地址\n2   使用「填写参数」替换合成值\n3   按模板填写鉴权与业务头\n4   点「本地核对」检查签名材料");
         var material = column(row(fill(check),reveal),fill(local),hint("仅限本机查看。实际发送会重新生成时间戳和随机串。"));
-        var materialTab = tab("核对",null);
-        var draft = split(Orientation.HORIZONTAL,.59,form.editor,material);
-        // In a narrow split move the same inspector into the editor so every action remains reachable.
-        Runnable layout = () -> {
-            boolean compact = getWidth() < 785;
-            if (compact && !form.editor.getTabs().contains(materialTab)) {
-                draft.getItems().remove(material);
-                materialTab.setContent(material);
-                form.editor.getTabs().add(materialTab);
-            } else if (!compact && form.editor.getTabs().contains(materialTab)) {
-                form.editor.getTabs().remove(materialTab);
-                materialTab.setContent(null);
-                draft.getItems().add(material);
-                draft.setDividerPositions(.59);
-            }
-        };
-        widthProperty().addListener((o,a,b) -> layout.run());
+        var materialTab = tab("核对",material);
+        materialTab.setId("api-preview-tab");
+        form.editor.getTabs().add(materialTab);
         var copy = button("api-copy-report","复制这份摘要",() -> attempt(this::copy));
         var saveRecord = button("api-save-report","导出…",() -> attempt(this::saveReport));
-        resultTabs = tabs("api-results",tab("返回报文",response),tab("响应头",headers),
+        resultTabs = tabs("api-results",tab("响应正文",null),tab("响应头",headers),
                 tab("发送快照",snapshot),tab("交接预览",column(fill(handoff),wrap(copy,saveRecord,appendQuery))));
-        var lookup = button("api-to-data","数据核对…",() -> attempt(this::verifyData));
+        viewer = new ApiResponseViewer(this,resultTabs,response,headers,snapshot,handoff);
         lookup.setTooltip(new Tooltip("可在返回报文或发送快照的正文中选中单号，带入同一现场的只读核对页"));
-        var lower = column(row(fill(summary),resolve,lookup),fill(resultTabs));
-        setCenter(split(Orientation.VERTICAL,.58,draft,lower));
+        var status = row(fill(summary),resolve,lookup,viewer.format(),viewer.search());
+        status.setId("api-response-status");
+        var lower = column(status,viewer.searchBar(),fill(resultTabs));
+        lower.getStyleClass().add("api-response-pane");
+        var layout = new ApiSplitLayout(form.editor,lower);
+        setCenter(layout.pane());
+        send.setTooltip(new Tooltip("确认后发送一次  Ctrl+Enter"));
+        styleMethod(form.method);
+        var badge = title(form.method.getValue());
+        badge.getStyleClass().add("api-fixed-method");
+        badge.setMinWidth(Label.USE_PREF_SIZE);
+        form.target.getStyleClass().add("api-address");
+        var heading = row(template == null ? form.method : badge,fill(form.target),review,send,cancel);
+        heading.getStyleClass().add("api-address-bar");
+        var space = fill(new Region());
+        space.maxWidthProperty().bind(javafx.beans.binding.Bindings.when(
+                temporary.managedProperty().or(endpoint.managedProperty())).then(0.0).otherwise(Double.MAX_VALUE));
+        var quickSave = button("api-quick-save","另存模板…",save::fire);
+        quickSave.managedProperty().bind(quickSave.visibleProperty());
+        quickSave.visibleProperty().bind(temporary.managedProperty().not().and(endpoint.managedProperty().not())
+                .and(widthProperty().greaterThanOrEqualTo(760)));
+        quickSave.disableProperty().bind(save.disabledProperty());
+        var siteRow = row(sites,fill(temporary),fill(endpoint),space,detach,service,quickSave,more,layout.toggle());
+        var top = column(heading,siteRow);
+        top.getStyleClass().add("api-top");
+        heightProperty().addListener((o,old,height) -> top.pseudoClassStateChanged(
+                javafx.css.PseudoClass.getPseudoClass("compact"), height.doubleValue() < 560));
+        setTop(top);
+        addEventFilter(KeyEvent.KEY_PRESSED,event -> {
+            if (event.getCode() == KeyCode.F && event.isShortcutDown() && !event.isAltDown() && !event.isShiftDown()) {
+                event.consume();
+                viewer.find();
+            }
+            if (event.getCode() == KeyCode.ENTER && event.isShortcutDown() && !event.isAltDown()
+                    && !event.isShiftDown() && !viewer.inSearch(event.getTarget())) {
+                event.consume();
+                if (!send.isDisabled()) send.fire();
+            }
+        });
         busyProperty().addListener((o,was,busy) -> controls());
         for (var node : List.<Node>of(form.editor,form.method,form.target,review,save,compare,temporary)) {
             if (!node.isDisable()) node.disableProperty().bind(busyProperty());
@@ -218,12 +267,13 @@ final class ApiRequestPane extends OpsPage {
         if (closed()) return;
         send.setDisable(!ready || busy() || blocked || uncertain);
         sites.setDisable(busy() || uncertain);
-        show(detach,bound != null || addressLocked);
-        detach.setText(addressLocked ? "换址…" : "解绑");
-        temporary.setEditable(!addressLocked && !uncertain);
+        show(detach,bound != null || lockedOrigin != null);
+        detach.setText(lockedOrigin != null ? "换址…" : "解绑");
+        temporary.setEditable(lockedOrigin == null && !uncertain);
         detach.setDisable(busy() || uncertain);
         show(cancel,(operation != null || login != null) && busy());
         show(resolve,uncertain && !busy());
+        show(lookup,bound != null && record != null && record.sent() && !busy());
         show(appendQuery,linkedReply && !busy() && !blocked);
         form.loginState(loginAvailable(),tokenRule,blocked || uncertain);
         form.identityState(bound != null && bound.service().tls(),blocked || uncertain);
@@ -355,14 +405,15 @@ final class ApiRequestPane extends OpsPage {
         try {
             bound = next;
             tokenRule = null;
-            addressLocked = false;
+            lockedOrigin = null;
             sites.setValue(next);
             temporary.setText("");
             resetPayload();
             endpoint.setText(next == null ? "" : next.service().baseUrl());
             endpoint.setTooltip(next == null ? null : new Tooltip(next.service().caption()+"\n"+next.service().baseUrl()));
             show(endpoint,next != null);
-            show(temporary,next == null);
+            if (quickDraft()) form.target.clear();
+            addressVisibility();
             sites.getStyleClass().remove("ops-production");
             if (next != null && next.service().environment() == Environment.PRODUCTION) sites.getStyleClass().add("ops-production");
             updateTitle();
@@ -371,7 +422,8 @@ final class ApiRequestPane extends OpsPage {
         dirty();
         modified = false;
         status((template == null ? "" : template.label()+" · 合成参数待核对 · ") +
-                (next == null ? "先填写服务根地址，或选择现场。切换将清除凭据、业务值和响应。"
+                (quickDraft() ? "直接填写 URL，或选择上方环境。发送前会显示一次确认。"
+                : next == null ? "请填服务根地址或选择环境。切换会清除凭据、业务值和响应。"
                 : next.service().caption()+" · 仅本页绑定。切换前请保留需要的脱敏记录。"));
         if (derivedFrom != null) status("已从 "+derivedFrom.label()+" 生成可编辑草稿，使用合成参数，未沿用凭据或许可。");
         if (curl != null) warning("cURL 结构草稿 · 已替换业务值。请补齐参数、鉴权和签名后再预览。"
@@ -400,16 +452,17 @@ final class ApiRequestPane extends OpsPage {
                 tokenRule = null;
                 revision++;
                 bound = null;
-                addressLocked = false;
+                lockedOrigin = null;
                 sites.setValue(null);
                 sites.getStyleClass().remove("ops-production");
                 endpoint.setTooltip(null);
                 endpoint.setText("");
                 show(endpoint,false);
-                show(temporary,true);
                 temporary.clear();
                 clearInspection();
                 resetPayload();
+                if (quickDraft()) form.target.clear();
+                addressVisibility();
                 modified = false;
                 updateTitle();
                 forgetResults();
@@ -428,11 +481,12 @@ final class ApiRequestPane extends OpsPage {
         linkedReply = false;
         show(appendQuery,false);
         sentStart = sentEnd = -1;
-        response.setText("");
+        if (viewer != null) viewer.clear();
         headers.setText("");
         snapshot.setText("");
         handoff.setText("");
         summary.setText("尚未发送");
+        summary.getStyleClass().removeAll("api-accepted","api-rejected");
         submitted = -1;
         lastSummary = "";
         observed = null;
@@ -459,14 +513,43 @@ final class ApiRequestPane extends OpsPage {
         linkedReply = false;
         show(appendQuery,false);
         clearInspection();
-        if (submitted >= 0 && submitted != revision) summary.setText(lastSummary+" · 草稿已变更");
+        if (submitted >= 0 && submitted != revision) {
+            summary.setText(lastSummary+" · 草稿已变更");
+            summary.getStyleClass().removeAll("api-accepted","api-rejected");
+        }
         if (!busy() && !uncertain) status("当前草稿尚未核对");
     }
 
-    private ServiceBinding service() {
+    private boolean quickDraft() {
+        return bound == null && template == null && derivedFrom == null && curl == null;
+    }
+
+    private void addressVisibility() {
+        boolean root = bound == null && (!quickDraft() || !temporary.getText().isEmpty()
+                || form.target.getText().startsWith("/"));
+        show(temporary,root);
+        form.target.setPromptText(bound != null || root ? "/路径?参数=值" : "输入完整 URL，例如 https://api.example.com/orders");
+    }
+
+    private RequestAddress address() {
+        if (bound != null && form.target.getText().isEmpty()) {
+            throw new IllegalArgumentException("请填写相对路径，如需访问根路径请填写 /");
+        }
+        var address = RequestAddress.parse(form.target.getText());
+        if (!address.origin().isEmpty() && (!quickDraft() || !temporary.getText().isEmpty())) {
+            throw new IllegalArgumentException("已有服务地址，请仅填写相对路径。可另开新请求使用完整 URL。");
+        }
+        if (lockedOrigin != null && !lockedOrigin.equals(address.origin())) {
+            throw new IllegalArgumentException("服务地址已锁定，切换目标请点「换址」。");
+        }
+        return address;
+    }
+
+    private ServiceBinding service(RequestAddress address) {
         if (bound == null) {
-            if (temporary.getText().isBlank()) throw new IllegalArgumentException("请先填写临时联调根地址，或绑定已登记服务");
-            return new ServiceBinding("临时",Environment.TEST,"本页",temporary.getText(),"","","","","");
+            String base = address.origin().isEmpty() ? temporary.getText() : address.origin();
+            if (base.isBlank()) throw new IllegalArgumentException("请填写完整 URL，或填写服务根地址并指定相对路径");
+            return RequestAddress.temporary(base);
         }
         if (!owner.workspace().isCurrent(bound)) throw new IllegalArgumentException("现场已变化，请重新绑定");
         return bound.service();
@@ -488,20 +571,23 @@ final class ApiRequestPane extends OpsPage {
     }
 
     private void inspect() {
-        var request = form.read();
-        String prefix = bound == null && temporary.getText().isBlank() ? "" : service().prefix();
+        var address = address();
+        var request = form.read(address);
+        boolean offline = bound == null && address.origin().isEmpty() && temporary.getText().isBlank();
+        String prefix = offline ? "" : service(address).prefix();
         preview(request,prefix,form.authorization());
-        if (bound == null && !temporary.getText().isBlank()) { addressLocked = true; controls(); }
-        form.editor.getTabs().stream().filter(t -> t.getText().equals("核对")).findFirst()
+        if (bound == null && !offline) { lockedOrigin = address.origin(); controls(); }
+        form.editor.getTabs().stream().filter(t -> "api-preview-tab".equals(t.getId())).findFirst()
                 .ifPresent(t -> form.editor.getSelectionModel().select(t));
         status("本机计算完成，未发送。核对供应商固定材料请用离线签名核对页。");
     }
 
     private void send() {
         if (blocked || uncertain || !ready || busy()) return;
-        var request = form.read();
+        var address = address();
+        var request = form.read(address);
         var creds = form.authorization();
-        var service = service();
+        var service = service(address);
         var target = service.destination(request);
         var registration = bound;
         owner.workspace().checkDestination(registration,service,request);
@@ -509,7 +595,7 @@ final class ApiRequestPane extends OpsPage {
         ApiWorkspace.QueryPermit permit = null;
         if (service.environment() == Environment.PRODUCTION) {
             if (template == null || registration == null || !registration.permits(template)) {
-                throw new IllegalArgumentException("生产环境只允许已在现场管理页核准的查询模板");
+                throw new IllegalArgumentException("生产环境只允许已在环境管理页核准的查询模板");
             }
             permit = owner.workspace().permit(registration,template);
         }
@@ -543,7 +629,7 @@ final class ApiRequestPane extends OpsPage {
         boolean matchesQuery = queryLink != null && bound == initial && risk == Risk.QUERY && queryLink.matches(request);
         operation = owner.transport.start(ticket);
         linkedReply = false;
-        if (registration == null) addressLocked = true;
+        if (registration == null) lockedOrigin = address.origin();
         submitted = rev;
         check.setText("发送前预览 · 非实发快照");
         var environment = service.environment();
@@ -566,14 +652,19 @@ final class ApiRequestPane extends OpsPage {
         boolean stale = rev != revision;
         if (!result.released()) { failedRelease(); blocked = true; }
         uncertain = result.unknownEffect() && risk != Risk.QUERY;
-        lastSummary = result.summary();
+        lastSummary = result.summary()+(result.httpStatus()==0 ? "" : " · "+result.bodyBytes()+" 字节")
+                +(result.bodyBytes() > JsonMessage.DISPLAY_BYTES && !result.text().isEmpty() ? " · 正文仅预览前 256 KiB" : "");
         summary.setText(lastSummary+(stale ? " · 旧绑定" : ""));
+        summary.getStyleClass().removeAll("api-accepted","api-rejected");
+        if (!stale && result.released() && result.business() == RequestRecipe.Business.ACCEPTED) {
+            summary.getStyleClass().add("api-accepted");
+        } else if (result.httpStatus() >= 400 || result.business() == RequestRecipe.Business.REJECTED) {
+            summary.getStyleClass().add("api-rejected");
+        }
         comparison = !stale && bound != null && risk == Risk.QUERY
                 ? ApiResponseComparison.capture(template,bound,result) : null;
-        // JavaFX line wrapping of a single large JSON token can stall the UI during layout.
-        response.setWrapText(result.text().length() <= 16_384);
-        response.setText(stale ? "" : result.text().replace("\r\n","\n").replace('\r','\n'));
-        response.positionCaret(0);
+        viewer.display(result,stale);
+        resultTabs.getSelectionModel().selectFirst();
         headers.setText(stale ? "" : result.responseHeaders());
         var s = result.sent();
         observed = null;
@@ -611,7 +702,7 @@ final class ApiRequestPane extends OpsPage {
         if (blocked) warning("后台释放未确认，本页停止发送");
         else if (uncertain) warning("服务端结果未知。可从发送快照正文选单号，点「数据核对」或「更多」查状态。请勿直接重发。");
         else if (stale) warning("现场已变化，不回填旧响应。");
-        else status("本次已结束 · 原文仅在本页，脱敏摘要可从「联调记录」查看。");
+        else status("本次已结束 · 原文仅在本页，脱敏摘要可从「请求记录」查看。");
         controls();
     }
 
@@ -630,7 +721,7 @@ final class ApiRequestPane extends OpsPage {
         var version = input("api-new-version","如 1.0");
         ApiTemplate original = template == null ? derivedFrom : template;
         if (original != null) { group.setText(original.group()); name.setText(original.name()); }
-        var request = form.read();
+        var request = form.read(address());
         if (confirm(this,"另存接口模板",column(field("分组",group),field("名称",name),field("版本",version),
                 hint("仅保留固定路径、字段名、类型和协议规则。下一步将预览实际保存内容。")),"预览")) {
             var entry = ApiTemplate.capture(group.getText(),name.getText(),version.getText(),form.risk.getValue(),request);
@@ -645,11 +736,11 @@ final class ApiRequestPane extends OpsPage {
 
     private String selectedValue(boolean includeMetadata) {
         Node active = resultTabs.getSelectionModel().getSelectedItem().getContent();
-        if ((active == response || active == snapshot) && active instanceof TextInputControl field
-                && !field.getSelectedText().isEmpty() && field.getSelection().getEnd() > selectableEnd(field)) {
+        if (viewer.isBody(active)) return viewer.selectedBody();
+        if (active == snapshot && !snapshot.getSelectedText().isEmpty()
+                && snapshot.getSelection().getEnd() > selectableEnd(snapshot)) {
             throw new IllegalArgumentException("请勿选择预览截断提示");
         }
-        if (active == response) return response.getSelectedText();
         if (active != snapshot || snapshot.getSelectedText().isEmpty()) return "";
         var selected = snapshot.getSelection();
         if (!includeMetadata && (sentStart < 0 || selected.getStart() < sentStart || selected.getEnd() > sentEnd)) {
@@ -717,6 +808,8 @@ final class ApiRequestPane extends OpsPage {
     }
 
     void locateResponse(JsonComparison.Span span) {
+        viewer.hideSearch();
+        viewer.original();
         comparison.locate(response,span);
         resultTabs.getSelectionModel().select(0);
         response.requestFocus();
@@ -742,7 +835,7 @@ final class ApiRequestPane extends OpsPage {
 
     private String reviewedReport() {
         if (record == null || !record.handoff().equals(handoff.getText())) {
-            throw new IllegalArgumentException("请先核对本次交接预览，旧现场的摘要可从联调记录查看");
+            throw new IllegalArgumentException("请先核对本次交接预览，旧环境的摘要可从请求记录查看");
         }
         return record.handoff();
     }
@@ -781,6 +874,10 @@ final class ApiRequestPane extends OpsPage {
         if (login != null) login.cancel();
         login = null;
         bound = null;
+        lockedOrigin = null;
+        temporary.clear();
+        endpoint.setText("");
+        endpoint.setTooltip(null);
         tab = null;
     }
 }

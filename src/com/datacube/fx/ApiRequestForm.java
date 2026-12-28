@@ -3,6 +3,7 @@ package com.datacube.fx;
 import com.datacube.httpdebug.protocol.*;
 import com.datacube.httpdebug.runtime.TokenExchange;
 import com.datacube.httpdebug.workspace.ApiTemplate;
+import com.datacube.httpdebug.workspace.RequestAddress;
 import com.datacube.httpdebug.workspace.ServiceBinding.Risk;
 import javafx.scene.Node;
 import javafx.scene.control.*;
@@ -47,6 +48,7 @@ final class ApiRequestForm {
     private ApiParameterEditor.Draft applied;
     private TargetParameters parameters;
     private final Button targetEditor;
+    private final ApiQueryEditor query;
     private long bindingEpoch;
 
     ApiRequestForm(OpsPage page, ApiTemplate source, Runnable changed,
@@ -79,7 +81,10 @@ final class ApiRequestForm {
                     hint("按 JSON 类型匹配。字段缺失时结果未知，HTTP 状态单独显示。"));
         dynamicHint.setId("api-body-dynamic");
         show(dynamicHint,false);
-        var bodyTab = tab("JSON 正文",column(dynamicHint,fill(message.node())));
+        var body = new javafx.scene.layout.VBox(dynamicHint,fill(message.node()));
+        body.setMinSize(0,0);
+        var bodyTab = tab("JSON 正文",body);
+        bodyTab.setId("api-body-tab");
         var slots = column(title("正文复用动态头 · 仅本页"),
                 hint("仅限联调和预发布。在 POST 正文中预留空字符串，时间戳也可预留整数 0。未配置的字段保持原样。"),
                 field("时间戳指针",timeSlot),field("随机串指针",nonceSlot),
@@ -90,8 +95,26 @@ final class ApiRequestForm {
         Node protocol = source == null ? signing.node() : signing.reference(source.signing());
         var settings = column(protocol,slots);
         settings.setPadding(javafx.geometry.Insets.EMPTY);
-        editor = tabs("api-editor",bodyTab,tab("鉴权与头",scroll(authPanel)),tab("签名规则",scroll(settings)),
-                tab("业务判断",scroll(outcome)));
+        var edit = source == null ? button("api-query-slots","路径参数…",() -> page.attempt(this::editTarget))
+                : button("api-query-fields","填写参数…",() -> page.attempt(this::form));
+        if (source == null) edit.disableProperty().bind(targetEditor.disableProperty());
+        query = new ApiQueryEditor(target,changed,source != null,edit);
+        var headers = tab("请求头",headersPanel());
+        headers.setId("api-headers-tab");
+        var authTab = tab("鉴权",scroll(authPanel));
+        authTab.setId("api-auth-tab");
+        var signatureTab = tab("签名",scroll(settings));
+        signatureTab.setId("api-sign-tab");
+        var outcomeTab = tab("业务判断",scroll(outcome));
+        outcomeTab.setId("api-outcome-tab");
+        editor = tabs("api-editor",bodyTab,authTab,signatureTab,outcomeTab,query.view(),headers);
+        method.valueProperty().addListener((o,old,next) -> {
+            if ("GET".equals(next) && bodyTab.isSelected() && message.raw().isEmpty()) {
+                editor.getSelectionModel().select(query.view());
+            } else if ("POST".equals(next) && query.view().isSelected()) {
+                editor.getSelectionModel().select(bodyTab);
+            }
+        });
         if (source != null) {
             method.setValue(source.method());
             risk.setValue(source.risk());
@@ -108,7 +131,7 @@ final class ApiRequestForm {
         }
         if (source == null) {
             message.prepend(targetEditor);
-            target.setTooltip(new Tooltip("固定相对路径，或用 {参数名} 占位后点「路径参数」填写。"));
+            target.setTooltip(new Tooltip("直接填写 HTTP(S) URL，或选择环境后填相对路径。用 {参数名} 占位时请点「路径参数」。"));
             tokenName.disableProperty().bind(auth.valueProperty().isNotEqualTo(Auth.CUSTOM));
             auth.valueProperty().addListener((o,old,v) -> { clearSecrets(); tokenName.clear(); });
             tokenName.textProperty().addListener((o,old,v) -> clearSecrets());
@@ -132,7 +155,12 @@ final class ApiRequestForm {
     private Node authPanel() {
         var panel = column();
         var items = panel.getChildren();
-        if (source == null) items.addAll(field("方式",auth),field("授权头",tokenName));
+        if (source == null) {
+            var custom = field("授权头",tokenName);
+            custom.visibleProperty().bind(auth.valueProperty().isEqualTo(Auth.CUSTOM));
+            custom.managedProperty().bind(custom.visibleProperty());
+            items.addAll(field("鉴权方式",auth),custom);
+        }
         else {
             var description = title(switch (source.auth()) {
                 case NONE -> "此版本无需 Token";
@@ -147,20 +175,34 @@ final class ApiRequestForm {
         var tokenField = field("Token",token);
         var expiresField = field("到期时间",expiration);
         var keyField = field("签名密钥",secret);
-        show(tokenField,usesToken);
-        show(expiresField,usesToken);
-        show(keyField,signed);
+        for (var row : List.of(tokenField,expiresField)) {
+            row.visibleProperty().bind(auth.valueProperty().isNotEqualTo(Auth.NONE));
+            row.managedProperty().bind(row.visibleProperty());
+        }
+        var enabled = signing.enabled();
+        keyField.visibleProperty().bind(enabled);
+        keyField.managedProperty().bind(keyField.visibleProperty());
+        enabled.addListener((o,was,active) -> { if (!active) secret.clear(); });
         items.addAll(tokenField,expiresField);
         if (source != null && usesToken) items.addAll(wrap(configureLogin,getToken,revokeLogin),loginStatus);
         items.add(keyField);
         if (usesToken || signed) {
-            items.addAll(button("api-forget-auth","清除会话凭据",this::clearSecrets),
-                    hint("凭据仅限本页，不写入模板和历史。切换现场或授权方式后请重新填写。"));
+            var forget = button("api-forget-auth","清除会话凭据",this::clearSecrets);
+            forget.visibleProperty().bind(enabled.or(auth.valueProperty().isNotEqualTo(Auth.NONE)));
+            forget.managedProperty().bind(forget.visibleProperty());
+            items.addAll(forget,hint("凭据仅用于本页。签名密钥在启用签名后填写，切换环境或鉴权方式会清空凭据。"));
         }
+        return panel;
+    }
+
+    private Node headersPanel() {
+        var panel = column();
+        var items = panel.getChildren();
+        business.setAccessibleText("业务请求头，每行一个名称和值");
         if (source == null || !source.headerNames().isEmpty()) {
             items.add(title("业务请求头"));
             if (ApiSiteIdentity.supported(source)) items.addAll(identityAction,identityStatus);
-            items.addAll(business,hint(source == null ? "请勿填写凭据或签名结果，动态头由签名规则生成。"
+            items.addAll(fill(business),hint(source == null ? "每行一个请求头，例如 X-Tenant-Id: example。授权和签名头由对应设置生成。"
                     : "请保留模板头名和顺序。已从现场读取的头请留空值。"));
         } else {
             show(business,false);
@@ -262,6 +304,16 @@ final class ApiRequestForm {
         secret.setText("");
     }
 
+    boolean changeOrigin(boolean splitAddress) {
+        boolean hadSecrets = issued != null || !token.getText().isEmpty() || !secret.getText().isEmpty();
+        clearSecrets();
+        if (splitAddress) {
+            forgetTargetValues();
+            query.reset();
+        }
+        return hadSecrets;
+    }
+
     void resetPayload() {
         forgetTargetValues();
         identity = ApiSiteIdentity.NONE;
@@ -279,6 +331,7 @@ final class ApiRequestForm {
             message.load(t.body().isEmpty() ? "" : JsonMessage.format(t.body(),true));
             target.setText(t.target());
         }
+        query.reset();
     }
 
     String body() { return message.raw(); }
@@ -294,10 +347,11 @@ final class ApiRequestForm {
 
     private void editTarget() {
         long before = bindingEpoch;
-        var values = new ApiTargetEditor(target.getText(),parameters).open(page);
+        var address = RequestAddress.parse(target.getText());
+        var values = new ApiTargetEditor(address.target(),parameters).open(page);
         if (values==null || page.closed()) return;
         if (before!=bindingEpoch || targetEditor.isDisabled()) throw new IllegalArgumentException("目标已变化，请重新填写参数");
-        target.setText(values.pattern());
+        target.setText(address.origin()+values.pattern());
         parameters = values;
         targetEditor.setText("路径参数 ("+values.values().size()+")…");
         changed.run();
@@ -334,12 +388,13 @@ final class ApiRequestForm {
         applied = draft;
     }
 
-    RequestRecipe read() {
+    RequestRecipe read(RequestAddress address) {
+        query.validate();
         if (hasTargetParameters() && (parameters==null || targetEditor.isDisabled())) {
             throw new IllegalArgumentException("请在非生产临时草稿中点「路径参数」并填写所有占位符");
         }
         var fields = ApiMessageEditor.headers(business.getText());
-        var draft = new RequestRecipe(method.getValue(),parameters==null ? target.getText() : parameters.target(),message.raw(),
+        var draft = new RequestRecipe(method.getValue(),parameters==null ? address.target() : parameters.target(),message.raw(),
                 hasIdentity() ? identity.resolve(source,fields) : fields,auth.getValue(),tokenName.getText(),signing.read(),
                 new ResponseRule(pointer.getText(),expected.getText()),new BodySlots(timeSlot.getText(),nonceSlot.getText()),parameters);
         if (source != null && !source.matches(draft)) {
@@ -367,6 +422,7 @@ final class ApiRequestForm {
         clearSecrets();
         business.setText("");
         target.setText("");
+        query.clear();
         message.dispose();
     }
 }

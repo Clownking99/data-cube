@@ -64,6 +64,8 @@ final class ApiRuleEditor {
 
     Node node() { return root; }
 
+    javafx.beans.binding.BooleanBinding enabled() { return algorithm.valueProperty().isNotEqualTo(Algorithm.NONE); }
+
     /** Versioned protocols are readable instructions, even when the editor itself is locked. */
     Node reference(SignatureRule value) {
         var summary = column(title(value.algorithm() == Algorithm.NONE ? "此版本未启用签名" : "HMAC-SHA256 · 模板规则"));
