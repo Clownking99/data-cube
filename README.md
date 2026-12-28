@@ -343,9 +343,16 @@ PR 和推送到 `main` 会运行 [verify.yml](.github/workflows/verify.yml)：Wi
 执行完整单元测试，Linux 使用一次性 CI 密码验证真实 Redis 协议，Windows 额外验证
 `jlink`。该流程不使用开发或生产 Redis 凭据。
 
-推送 `v*` tag 或手动运行 [release.yml](.github/workflows/release.yml) 才会发布版本。
-发布任务必须先通过同一验证门禁，并在 jpackage 前再次执行测试；手动发布会在最新
-tag 上递增 patch。
+推送 `v主版本.次版本.修订号` 标签或手动运行 [release.yml](.github/workflows/release.yml) 才会发布版本。
+发布任务必须先通过上述验证，并在 jpackage 前再次执行测试。手动发布会递增修订号。
+勾选 **dry_run** 可以完整演练构建和扫描，不创建标签、不更改发布页或上传附件。
+
+打包后，Windows 运行器更新 Microsoft Defender 安全情报，分别扫描最终安装包、免安装 ZIP、
+启动程序和应用目录。扫描采用微软提供的[自定义扫描模式](https://learn.microsoft.com/zh-cn/defender-endpoint/command-line-arguments-microsoft-defender-antivirus)，
+包含归档内容并忽略运行器的路径排除，检测结果仅用于阻断发布，不改写文件或系统防护设置。
+检出威胁、扫描跳过或失败、病毒库超过 24 小时、未能确认每个目标的扫描结果时都会停止。
+工作流摘要记录引擎、安全情报版本和两份附件的 SHA-256，上传前再次核对哈希。
+如遇疑似误报，保留隔离并通过[微软安全情报门户](https://www.microsoft.com/en-us/wdsi/filesubmission)申请复核。
 
 ## Oracle → PostgreSQL 迁移
 

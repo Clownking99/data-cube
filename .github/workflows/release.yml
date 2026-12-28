@@ -5,6 +5,11 @@ on:
     tags:
       - 'v*'
   workflow_dispatch:
+    inputs:
+      dry_run:
+        description: '只构建并扫描，不创建标签或发布附件'
+        type: boolean
+        default: false
 
 permissions:
   contents: read
@@ -65,6 +70,10 @@ jobs:
             fi
             echo "is_tag=false" >> "$GITHUB_OUTPUT"
           fi
+          if [[ ! "$NEXT" =~ ^v[0-9]+\.[0-9]+\.[0-9]+$ ]]; then
+            echo "Expected a vMAJOR.MINOR.PATCH release tag" >&2
+            exit 1
+          fi
           echo "tag=$NEXT" >> "$GITHUB_OUTPUT"
           echo "app_version=${NEXT#v}" >> "$GITHUB_OUTPUT"
 
@@ -100,8 +109,31 @@ jobs:
           Copy-Item "build/jpackage/DataCube-$app.exe" "DataCube-$tag-win64-setup.exe"
           Get-ChildItem "DataCube-$tag-*" | Select-Object Name, @{N='MB';E={"{0:N1}" -f ($_.Length/1MB)}}
 
+      - name: Scan release files with Microsoft Defender
+        id: defender
+        timeout-minutes: 15
+        shell: pwsh
+        env:
+          RELEASE_TAG: ${{ steps.version.outputs.tag }}
+        run: |
+          . ./scripts/verification/ReleaseDefender.ps1
+          $result = Invoke-ReleaseDefender -Tag $env:RELEASE_TAG -Root $PWD.Path -Image 'build/jpackage/DataCube'
+          "setup=$($result.SetupHash)" >> $env:GITHUB_OUTPUT
+          "portable=$($result.PortableHash)" >> $env:GITHUB_OUTPUT
+          @"
+          ### Microsoft Defender · $env:RELEASE_TAG
+
+          已扫描安装包、免安装 ZIP、启动程序及应用目录，未检出威胁。
+          引擎 $($result.Engine)，安全情报 $($result.Intelligence)。
+
+          | 产物 | SHA-256 |
+          | --- | --- |
+          | 安装包 | $($result.SetupHash) |
+          | 免安装 ZIP | $($result.PortableHash) |
+          "@ >> $env:GITHUB_STEP_SUMMARY
+
       - name: Create tag
-        if: steps.version.outputs.is_tag != 'true'
+        if: ${{ !inputs.dry_run && steps.defender.outcome == 'success' && steps.version.outputs.is_tag != 'true' }}
         shell: bash
         run: |
           git config user.name "github-actions[bot]"
@@ -110,11 +142,16 @@ jobs:
           git push origin "${{ steps.version.outputs.tag }}"
 
       - name: Publish release
+        if: ${{ !inputs.dry_run && steps.defender.outcome == 'success' }}
         shell: pwsh
         env:
           GH_TOKEN: ${{ github.token }}
+          SCANNED_SETUP: ${{ steps.defender.outputs.setup }}
+          SCANNED_PORTABLE: ${{ steps.defender.outputs.portable }}
         run: |
           $tag = "${{ steps.version.outputs.tag }}"
+          . ./scripts/verification/ReleaseDefender.ps1
+          Assert-ReleaseDigests -Tag $tag -Root $PWD.Path -SetupHash $env:SCANNED_SETUP -PortableHash $env:SCANNED_PORTABLE
           $repo = "${{ github.repository }}"
           $portable = "DataCube-$tag-win64-portable.zip"
           $setup = "DataCube-$tag-win64-setup.exe"
@@ -139,6 +176,7 @@ jobs:
           if ($LASTEXITCODE -ne 0) { throw "gh release publication failed ($LASTEXITCODE)" }
 
       - name: Summary
+        if: ${{ !inputs.dry_run && steps.defender.outcome == 'success' }}
         shell: pwsh
         run: |
           $tag = "${{ steps.version.outputs.tag }}"

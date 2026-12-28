@@ -42,6 +42,10 @@ jobs:
           distribution: temurin
           java-version: '25'
       - uses: gradle/actions/setup-gradle@v6
+      - name: Test Defender release checks
+        if: runner.os == 'Windows'
+        shell: pwsh
+        run: ./scripts/verification/Test-ReleaseDefender.ps1
       - name: Unit tests
         run: ${{ matrix.gradle }} clean :buildSrc:test test --no-daemon --console=plain
       - name: Windows linked image
