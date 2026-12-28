@@ -557,6 +557,17 @@ public final class ApiDesktopImageProbe {
             fire(page,"api-response-format");
             check(raw.equals(input(page,"api-response").getText())
                     && "synthetic".equals(input(page,"api-response").getSelectedText()),"raw response lost");
+            find(page,"api-response-pointer",CheckBox.class).fire();
+            input(page,"api-response-filter").setText("/code");
+            fire(page,"api-response-locate");
+            check("\"OK\"".equals(input(page,"api-response").getSelectedText()),"JSON pointer selection");
+            fire(page,"api-response-expand");
+            layout();
+            check(split.getItems().size()==1,"response focus");
+            fire(page,"api-response-expand");
+            layout();
+            check(split.getItems().size()==2 && "\"OK\"".equals(input(page,"api-response").getSelectedText()),
+                    "restoring response selection");
             fire(page,"api-response-close");
             fire(page,"api-layout");
             check(HITS.get()==2 && LOGINS.get()==0,"view changes must not cause requests");

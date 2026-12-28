@@ -1,10 +1,10 @@
-# DataCube 内网运维工作台
+# DataCube
 
-在同一套 Windows 桌面中联调 HTTP 接口、查日志、核对 Oracle、PostgreSQL 和 Redis，并整理交接摘要。首次打开即可离线核对签名，无需登录或连接数据库。
+DataCube 是一款 Windows 桌面工具，集数据库管理、API 调试和本地工具于一体。可连接获准访问的内网或公网服务，也可在离线环境核对签名、比对 JSON 和查找日志。
 
-打开 `DataCube.exe`，选择 **离线签名核对** 体验秒与毫秒的差异，或选择 **新建请求** 进入联调。原有 SQL、Redis、导出和迁移入口保留。
+打开 `DataCube.exe`，点 **新建请求**，直接填写完整 URL，或从 **API 调试** 选择已有环境和模板。请求与响应默认上下排布，宽屏可切换左右排布。**数据库** 可打开 SQL、浏览数据和管理 Redis。**工具箱** 收纳签名核对、报文比对、时间戳和日志工具。
 
-[现场使用指南](docs/product/intranet-toolbox/usage.md) · [离线演练](docs/product/intranet-toolbox/examples/README.md) · [合作方接入确认单](docs/product/intranet-toolbox/partner-checklist.md) · [方案进度和待办](docs/product/intranet-toolbox/progress-offline-318.md) · [响应与日志验证](docs/product/intranet-toolbox/verification-compare-20261228.md)
+[使用指南](docs/product/intranet-toolbox/usage.md) · [桌面界面设计](docs/product/intranet-toolbox/desktop-design.md) · [离线演练](docs/product/intranet-toolbox/examples/README.md) · [合作方接入确认单](docs/product/intranet-toolbox/partner-checklist.md) · [方案进度和待办](docs/product/intranet-toolbox/progress-offline-318.md) · [响应与日志验证](docs/product/intranet-toolbox/verification-compare-20261228.md)
 
 发布产物内置运行时（jlink），终端用户无需安装 Java。
 
@@ -13,7 +13,8 @@
 
 ## 功能特性
 
-- **接口联调**支持 GET / POST、UTF-8 JSON、Query、Bearer 或自定义 Token 头、时间戳与 HMAC-SHA256。可按模板版本核对独立公开样例。经核准的 HTTPS 联调或预发布服务支持单独取 Token，业务请求需另行确认。生产仅开放已核准的查询模板。
+- **API 调试**支持 GET / POST、UTF-8 JSON、URL 与参数表同步、请求头逐行与批量编辑、Bearer 或自定义 Token 头、时间戳与 HMAC-SHA256。可按模板版本核对独立公开样例。经核准的 HTTPS 联调或预发布服务支持单独取 Token，业务请求需另行确认。生产仅开放已核准的查询模板。
+- **响应查看**分别显示 HTTP 状态、业务判断、耗时和读入字节数。可查看原文、排版 JSON、查找文本、按 JSON 指针定位字段，或展开响应查看长报文。原文保留在本页，切换视图不会重新发送请求。
 - **报文比对**可按 JSON 字段查找新增、移除、类型和值的变化，并定位两侧原文。乱序明细可按指定唯一字段配对。保留按 UTF-8 字节核对签名材料的入口。可直接比较同现场同版查询模板的两次已收响应，无需重发。
 - **多文件时间线**按同一个跟踪标识核对网关与应用日志。可为每份日志单独设置时区，按 UTC 排列命中行，只在确认后向原交接单追加所选文件的计数。
 - **离线交付**可按业务模块查找、收藏模板，把多个版本和授权公开对照打成联调包。接班人用脱敏交接单查找候选版本和日志时间窗。临时请求可从脱敏 cURL 提取结构，按路径段与 Query 分别填写参数。

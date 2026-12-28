@@ -40,7 +40,7 @@ final class OpsHandoffPane extends OpsPage {
         var right = column(title("本机模板"),match,wrap(detail,offline),title("补充观察"),fill(observations));
         var view = split(Orientation.HORIZONTAL,.50,left,right);
         widthProperty().addListener((o,a,b) -> view.setOrientation(b.doubleValue()<630 ? Orientation.VERTICAL : Orientation.HORIZONTAL));
-        var top = column(actions,hint("外部记录仅供参考，请独立核实来源。此处不绑定现场，不写入本次联调记录。"));
+        var top = column(actions,hint("外部记录仅供参考，请独立核实来源。此处不绑定环境，不写入本次请求记录。"));
         setTop(top);
         setCenter(view);
         view.disableProperty().bind(busyProperty());

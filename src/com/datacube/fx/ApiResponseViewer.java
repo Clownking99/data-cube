@@ -2,6 +2,7 @@ package com.datacube.fx;
 
 import com.datacube.httpdebug.protocol.JsonMessage;
 import com.datacube.httpdebug.runtime.ExchangeResult;
+import com.datacube.httpdebug.tools.JsonValueLocator;
 import javafx.scene.Node;
 import javafx.scene.control.*;
 import javafx.scene.input.KeyCode;
@@ -27,9 +28,12 @@ final class ApiResponseViewer {
     private final Button close = tool("api-response-close",WorkspaceIcon.CLEAR,"关闭查找  Esc",this::hideSearch);
     private final Button format = button("api-response-format","格式化 JSON",this::toggleFormat);
     private final Button search = tool("api-response-find",WorkspaceIcon.SEARCH,"查找  Ctrl+F",this::find);
-    private final HBox searchBar = row(fill(query),count,previous,next,close);
+    private final CheckBox pointer = new CheckBox("JSON 指针");
+    private final Button locate = button("api-response-locate","定位",this::locate);
+    private final HBox searchBar = row(fill(query),pointer,count,previous,next,locate,close);
     private ApiJsonPreview pretty;
     private int index, total, offset;
+    private boolean located;
 
     ApiResponseViewer(OpsPage page, TabPane results, TextArea raw, TextArea headers,
                       TextArea snapshot, TextArea handoff) {
@@ -45,7 +49,15 @@ final class ApiResponseViewer {
         count.setMinWidth(Label.USE_PREF_SIZE);
         query.setAccessibleText("在当前响应页中查找");
         query.setTextFormatter(new TextFormatter<>(edit -> edit.getControlNewText().length() <= 512 ? edit : null));
-        query.textProperty().addListener((o,old,value) -> refresh());
+        pointer.setId("api-response-pointer");
+        pointer.setMinWidth(CheckBox.USE_PREF_SIZE);
+        pointer.setTooltip(new Tooltip("按 JSON Pointer 定位字段，例如 /data/items/0/id"));
+        pointer.selectedProperty().addListener((o,old,value) -> {
+            located = false;
+            refresh();
+            if (searchBar.isVisible()) query.requestFocus();
+        });
+        query.textProperty().addListener((o,old,value) -> { located = false; refresh(); });
         searchBar.addEventFilter(KeyEvent.KEY_PRESSED,e -> {
             if (e.getCode() == KeyCode.ESCAPE) {
                 hideSearch();
@@ -53,7 +65,8 @@ final class ApiResponseViewer {
                 else if (selected() >= 0) fields.get(selected()).requestFocus();
                 e.consume();
             } else if (e.getCode() == KeyCode.ENTER && e.getTarget() == query) {
-                move(e.isShiftDown() ? -1 : 1);
+                if (byPointer()) locate();
+                else move(e.isShiftDown() ? -1 : 1);
                 e.consume();
             }
         });
@@ -164,14 +177,50 @@ final class ApiResponseViewer {
 
     void hideSearch() {
         show(searchBar,false);
+        pointer.setSelected(false);
+        located = false;
         query.clear();
         index = total = offset = 0;
         count.setText("");
     }
 
+    private boolean byPointer() {
+        return selected() == 0 && !format.isDisable() && pointer.isSelected();
+    }
+
+    private void locate() {
+        if (!byPointer() || page.closed() || query.getText().isEmpty()) return;
+        located = true;
+        try {
+            var match = JsonValueLocator.locate(text(),query.getText());
+            if (match.isPresent()) {
+                var span = match.get();
+                if (formatted()) pretty.select(span.start(),span.end());
+                else raw.selectRange(span.end(),span.start());
+                count.setText("已定位");
+            } else count.setText("未找到");
+        } catch (IllegalArgumentException invalid) {
+            count.setText("指针无效");
+        }
+    }
+
     private void refresh() {
         if (!searchBar.isVisible() || selected() < 0) return;
         total = index = offset = 0;
+        show(pointer,selected() == 0 && !format.isDisable());
+        boolean path = byPointer();
+        show(locate,path);
+        show(previous,!path);
+        show(next,!path);
+        query.setPromptText(path ? "/data/items/0/id" : "在当前响应页查找");
+        if (path) {
+            locate.setDisable(query.getText().isEmpty());
+            if (formatted()) pretty.select(0,0);
+            else raw.deselect();
+            count.setText("");
+            if (located) locate();
+            return;
+        }
         String value = text(), needle = query.getText();
         if (!needle.isEmpty()) {
             for (int pos = value.indexOf(needle); pos >= 0; pos = value.indexOf(needle,pos+needle.length())) {

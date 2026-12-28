@@ -118,12 +118,12 @@ final class OpsHistoryPane extends OpsPage {
         });
         if (!list.getItems().isEmpty()) list.getSelectionModel().selectFirst();
         var clear = button("ops-history-reset","清空列表…",() -> attempt(() -> {
-            if (!list.getItems().isEmpty() && confirm(this,"清空本次联调记录",
+            if (!list.getItems().isEmpty() && confirm(this,"清空本次请求记录",
                     "仅清除这份会话摘要列表。已打开的请求标签和已导出的文件保持原状。","清空")) {
                 list.getItems().clear();
                 text.textProperty().unbind();
                 text.clear();
-                status("已清空本次联调记录");
+                status("已清空本次请求记录");
             }
         }));
         var copy = button("ops-history-copy","复制所选摘要",() -> attempt(() -> {
@@ -142,7 +142,7 @@ final class OpsHistoryPane extends OpsPage {
             background("导出中…",() -> { TemplateFile.saveNew(path,safe); return true; },
                     ok -> status("已导出所选记录"));
         }));
-        var panel = column(wrap(title("本次联调记录"),button("ops-receive-handoff","接收交接单",receive),clear),
+        var panel = column(wrap(title("本次请求记录"),button("ops-receive-handoff","接收交接单",receive),clear),
                 hint("最近 32 次操作 · 列表使用本机时间，摘要使用 UTC。退出后清除，无重发操作。"),list,
                 row(fill(title("交接预览")),copy,save),fill(text));
         panel.disableProperty().bind(busyProperty());

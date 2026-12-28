@@ -42,6 +42,7 @@ final class ApiRequestPane extends OpsPage {
     private final TextArea handoff = view("api-handoff","收到结果后可预览交接记录",5);
     private TabPane resultTabs;
     private ApiResponseViewer viewer;
+    private ApiSplitLayout placement;
     private final Button lookup = button("api-to-data","数据核对…",() -> attempt(this::verifyData));
     private int sentStart = -1, sentEnd = -1;
     private OpsHistoryPane.Row record;
@@ -198,8 +199,9 @@ final class ApiRequestPane extends OpsPage {
         status.setId("api-response-status");
         var lower = column(status,viewer.searchBar(),fill(resultTabs));
         lower.getStyleClass().add("api-response-pane");
-        var layout = new ApiSplitLayout(form.editor,lower);
-        setCenter(layout.pane());
+        placement = new ApiSplitLayout(form.editor,lower);
+        status.getChildren().add(placement.expand());
+        setCenter(placement.pane());
         send.setTooltip(new Tooltip("确认后发送一次  Ctrl+Enter"));
         styleMethod(form.method);
         var badge = ApiTemplateBrowser.method(form.method.getValue());
@@ -216,13 +218,19 @@ final class ApiRequestPane extends OpsPage {
         quickSave.visibleProperty().bind(temporary.managedProperty().not().and(endpoint.managedProperty().not())
                 .and(widthProperty().greaterThanOrEqualTo(760)));
         quickSave.disableProperty().bind(save.disabledProperty());
-        var siteRow = row(sites,fill(temporary),fill(endpoint),space,detach,service,quickSave,more,layout.toggle());
+        var siteRow = row(sites,fill(temporary),fill(endpoint),space,detach,service,quickSave,more,placement.toggle());
         var top = column(heading,siteRow);
         top.getStyleClass().add("api-top");
         heightProperty().addListener((o,old,height) -> top.pseudoClassStateChanged(
                 javafx.css.PseudoClass.getPseudoClass("compact"), height.doubleValue() < 560));
         setTop(top);
         addEventFilter(KeyEvent.KEY_PRESSED,event -> {
+            if (event.getCode() == KeyCode.L && event.isShortcutDown() && !event.isAltDown() && !event.isShiftDown()) {
+                event.consume();
+                placement.restore();
+                form.target.requestFocus();
+                form.target.selectAll();
+            }
             if (event.getCode() == KeyCode.F && event.isShortcutDown() && !event.isAltDown() && !event.isShiftDown()) {
                 event.consume();
                 viewer.find();
@@ -474,6 +482,7 @@ final class ApiRequestPane extends OpsPage {
     }
 
     private void forgetResults() {
+        if (placement != null && !closed()) placement.restore();
         handoff.textProperty().unbind();
         comparison = null;
         record = null;
@@ -571,6 +580,7 @@ final class ApiRequestPane extends OpsPage {
     }
 
     private void inspect() {
+        placement.restore();
         var address = address();
         var request = form.read(address);
         boolean offline = bound == null && address.origin().isEmpty() && temporary.getText().isBlank();
@@ -584,6 +594,7 @@ final class ApiRequestPane extends OpsPage {
 
     private void send() {
         if (blocked || uncertain || !ready || busy()) return;
+        placement.restore();
         var address = address();
         var request = form.read(address);
         var creds = form.authorization();

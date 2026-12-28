@@ -149,6 +149,8 @@ class ApiResponseViewerTest {
                 p.viewer.display(response("partial"+JsonMessage.PREVIEW_SUFFIX,State.RESPONSE,
                         JsonMessage.DISPLAY_BYTES+1),false);
                 assertTrue(p.viewer.format().isDisabled());
+                p.viewer.find();
+                assertFalse(p.lookup("#api-response-pointer").isManaged());
                 p.raw.selectAll();
                 assertThrows(IllegalArgumentException.class,p.viewer::selectedBody);
                 p.raw.selectRange(0,7);

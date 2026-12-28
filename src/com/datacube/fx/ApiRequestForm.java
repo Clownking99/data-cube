@@ -133,7 +133,7 @@ final class ApiRequestForm {
         }
         if (source == null) {
             message.prepend(targetEditor);
-            target.setTooltip(new Tooltip("直接填写 HTTP(S) URL，或选择环境后填相对路径。用 {参数名} 占位时请点「路径参数」。"));
+            target.setTooltip(new Tooltip("Ctrl+L 选中地址。可填写完整 URL 或选择环境后填相对路径。用 {参数名} 占位请点「路径参数」。"));
             tokenName.disableProperty().bind(auth.valueProperty().isNotEqualTo(Auth.CUSTOM));
             auth.valueProperty().addListener((o,old,v) -> { clearSecrets(); tokenName.clear(); });
             tokenName.textProperty().addListener((o,old,v) -> clearSecrets());

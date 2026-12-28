@@ -176,13 +176,7 @@ public final class JsonComparison {
             if (branch == null) {
                 parser.skipChildren();
             } else if (branch.index >= 0) {
-                int start = Math.toIntExact(parser.currentTokenLocation().getCharOffset());
-                parser.skipChildren();
-                parser.finishToken();
-                int end = Math.toIntExact(parser.currentLocation().getCharOffset());
-                // A parser may consume a trailing separator when it finishes a root-level number.
-                while (end > start && raw.charAt(end-1) <= ' ') end--;
-                var span = new Span(start, end);
+                var span = JsonValueLocator.consume(parser,raw);
                 var old = changes.get(branch.index);
                 changes.set(branch.index, new Change(old.kind, old.path, old.before, old.after,
                         left ? span : old.left, left ? old.right : span));

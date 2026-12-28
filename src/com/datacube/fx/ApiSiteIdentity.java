@@ -49,7 +49,7 @@ record ApiSiteIdentity(String tenant,String application) {
         if (!draft.stream().map(Header::name).toList().equals(template.headerNames())) {
             throw new IllegalArgumentException("请保留模板业务头的原名和顺序");
         }
-        if (names(template).isEmpty()) throw new IllegalArgumentException("请先在「现场服务 → 现场标识」填写本版模板所需的标识");
+        if (names(template).isEmpty()) throw new IllegalArgumentException("请先在「环境管理 → 现场标识」填写本版模板所需的标识");
         return draft.stream().map(header -> {
             String id = value(header.name());
             if (id.isEmpty()) return header;

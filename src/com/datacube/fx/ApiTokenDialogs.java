@@ -78,7 +78,7 @@ final class ApiTokenDialogs {
         var secret = secret("api-login-secret","仅本次使用");
         var fields = column(label(purpose(site,template)),label(description(site,rule.profile())),
                 field("本次标识",identity),field("本次口令",secret),
-                hint("确认后清除旧 Token，发送一次鉴权请求。不会发送或重发业务请求，鉴权报文不进入联调记录。"));
+                hint("确认后清除旧 Token，发送一次鉴权请求。不会发送或重发业务请求，鉴权报文不进入请求记录。"));
         var content = scroll(fields);
         content.setPrefViewportHeight(385);
         try {
