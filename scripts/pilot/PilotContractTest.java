@@ -1,6 +1,7 @@
 package com.datacube.fx;
 
 import com.datacube.httpdebug.workspace.ApiWorkspace;
+import com.datacube.httpdebug.protocol.RequestRecipe.BodyType;
 import com.datacube.httpdebug.workspace.ServiceBinding;
 import javafx.application.Platform;
 import javafx.collections.ListChangeListener;
@@ -11,6 +12,8 @@ import javafx.stage.Window;
 
 import java.nio.file.Files;
 import java.nio.file.Path;
+import java.security.MessageDigest;
+import java.util.HexFormat;
 import java.util.List;
 import java.util.concurrent.*;
 import java.util.concurrent.atomic.AtomicInteger;
@@ -127,6 +130,18 @@ public final class PilotContractTest {
         check(actual.contains(outcome),"expected "+outcome+" but received "+actual);
     }
 
+    private static void setupLogin(ApiRequestPane get,boolean form) throws Exception {
+        act(get,"api-login-setup",new Step("设置本页",p -> {
+            input(p,"api-login-path").setText("/auth/token");
+            if (form) choose(p,"api-login-format",BodyType.FORM);
+            input(p,"api-login-pointer").setText("/data/token");
+            ui(p,"api-login-expiry-mode",ComboBox.class).getSelectionModel().select(1);
+            input(p,"api-login-expiry-pointer").setText("/data/ttl");
+            input(p,"api-login-code").setText("/code");
+            input(p,"api-login-expected").setText("0");
+        }),new Step("核准本页"));
+    }
+
     private static void readAndAuthenticate() throws Exception {
         var get = open("库存查询",0);
         act(get,"api-fields",new Step("填写业务参数",p -> {
@@ -135,14 +150,7 @@ public final class PilotContractTest {
         }));
         credentials(get,"old-demo","","X-Tenant-Id: example");
         send(get,"联调","401");
-        act(get,"api-login-setup",new Step("设置本页",p -> {
-            input(p,"api-login-path").setText("/auth/token");
-            input(p,"api-login-pointer").setText("/data/token");
-            ui(p,"api-login-expiry-mode",ComboBox.class).getSelectionModel().select(1);
-            input(p,"api-login-expiry-pointer").setText("/data/ttl");
-            input(p,"api-login-code").setText("/code");
-            input(p,"api-login-expected").setText("0");
-        }),new Step("核准本页"));
+        setupLogin(get,false);
         for (String value : List.of("wrong","sample")) {
             act(get,"api-login-fetch",new Step("确认取 Token",p -> {
                 input(p,"api-login-id").setText("trial");
@@ -261,6 +269,88 @@ public final class PilotContractTest {
         });
     }
 
+    @SuppressWarnings("unchecked")
+    private static <T> void choose(Node root,String id,T value) {
+        ComboBox<T> choices = ui(root,id,ComboBox.class);
+        check(!choices.isDisabled() && choices.getItems().contains(value),"unavailable "+id);
+        choices.setValue(value);
+    }
+
+    private static void exerciseDrafts() throws Exception {
+        var auth = open("库存查询",0);
+        fx(() -> { tab(auth,"api-editor",1); return null; });
+        setupLogin(auth,true);
+        act(auth,"api-login-fetch",new Step("确认取 Token",p -> {
+            input(p,"api-login-id").setText("trial");
+            input(p,"api-login-secret").setText("sample");
+        }));
+        check(fx(() -> !input(auth,"api-expiry").getText().isBlank()
+                && input(auth,"api-token").getText().isBlank()),"form login");
+
+        var draft = fx(() -> {
+            ops.request(null,initial.services().getFirst());
+            return selected();
+        });
+        settle(draft);
+        fx(() -> {
+            input(draft,"api-path").setText("/api/v1/preview");
+            var editor = ui(draft,"api-editor",TabPane.class);
+            editor.getSelectionModel().select(editor.getTabs().stream()
+                    .filter(t -> "api-outcome-tab".equals(t.getId())).findFirst().orElseThrow());
+            input(draft,"api-success-pointer").setText("/code");
+            input(draft,"api-success").setText("0");
+            return null;
+        });
+        for (String method : List.of("POST","PUT","PATCH","GET","DELETE","HEAD","OPTIONS")) {
+            String body = fx(() -> {
+                choose(draft,"api-method",method);
+                BodyType type = switch (method) {
+                    case "POST" -> BodyType.TEXT;
+                    case "PUT" -> BodyType.XML;
+                    case "PATCH" -> BodyType.FORM;
+                    default -> null;
+                };
+                if (type==null) return "";
+                tab(draft,"api-editor",0);
+                choose(draft,"api-body-type",type);
+                if (type==BodyType.FORM) ui(draft,"api-urlencoded-mode",Button.class).fire();
+                String text = switch (method) {
+                    case "POST" -> "第一行\n第二行 ";
+                    case "PUT" -> "<item id=\"A1\">中心库</item>";
+                    default -> "tag=East+%2b+West&tag=%E5%8C%97&empty=";
+                };
+                String control = switch (type) {
+                    case FORM -> "api-urlencoded-raw";
+                    case TEXT -> "api-text-body";
+                    case XML -> "api-xml-body";
+                    default -> throw new AssertionError();
+                };
+                input(draft,control).setText(text);
+                return text;
+            });
+            boolean metadata = method.equals("HEAD") || method.equals("OPTIONS");
+            send(draft,"联调",metadata ? "已收到响应头" : "业务通过");
+            fx(() -> {
+                if (metadata) {
+                    check(result(draft).contains(method.equals("HEAD") ? "200" : "204")
+                            && input(draft,"api-response-headers").getText().contains("GET, POST, PUT, PATCH, DELETE, HEAD, OPTIONS"),
+                            "missing method list");
+                } else {
+                    byte[] bytes = body.getBytes(java.nio.charset.StandardCharsets.UTF_8);
+                    String hash = HexFormat.of().formatHex(MessageDigest.getInstance("SHA-256").digest(bytes));
+                    String expected = "{\"code\":0,\"method\":\""+method+"\",\"bytes\":"+bytes.length
+                            +",\"sha256\":\""+hash+"\"}";
+                    check(expected.equals(input(draft,"api-response").getText()),"receipt mismatch "+method);
+                }
+                tab(draft,"api-results",4);
+                for (String phase : List.of("prepare","wait","read")) {
+                    check(ui(draft,"api-timing-"+phase,Label.class).getText().endsWith(" ms"),"timing "+phase);
+                }
+                return null;
+            });
+        }
+    }
+
     public static void main(String[] args) throws Exception {
         Path home = Path.of(System.getProperty("user.home"));
         var file = home.resolve(".datacube/ops/workspace-v1.json");
@@ -287,6 +377,7 @@ public final class PilotContractTest {
                     && initial.services().stream().allMatch(s -> s.queries().isEmpty()),"workspace binding");
             readAndAuthenticate();
             reconcile();
+            exerciseDrafts();
             check(fx(shell::shutdownAsync).toCompletableFuture().get(20,TimeUnit.SECONDS)==ShutdownOutcome.COMPLETED,
                     "shutdown incomplete");
             check(before.equals(Files.readString(file)),"workspace changed");

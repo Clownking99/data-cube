@@ -6,7 +6,7 @@ DataCube 是一款可在内网和外网使用的 Windows 桌面工具，提供�
 
 ## 先走通一次请求
 
-新建请求 → 选方法、粘贴完整 URL → 按需填参数、鉴权、请求头和 JSON → 确认后发送一次 → 同屏看响应。测试环境是可选项，数据库连接也独立于请求。常规窗口采用上下排布，宽屏可手动切换左右。排布变化只移动视图，不换目标、不重新取 Token、不再发一次请求。
+新建请求 → 选方法、粘贴完整 URL → 按需填参数、鉴权、请求头和正文 → 确认后发送一次 → 同屏看响应。测试环境是可选项，数据库连接也独立于请求。常规窗口采用上下排布，宽屏可手动切换左右。排布变化只移动视图，不换目标、不重新取 Token、不再发一次请求。
 
 | 对照的具体操作 | DataCube 的取舍 |
 | --- | --- |
@@ -16,7 +16,14 @@ DataCube 是一款可在内网和外网使用的 Windows 桌面工具，提供�
 | [Postman 响应查看](https://learning.postman.com/docs/use/send-requests/response-data/responses/)分别呈现正文、头、HTTP 状态、大小和耗时。 | 标出 HTTP、业务结论、耗时和正文读入字节。原文、格式化视图和查找只使用当前响应，另保留发送快照和交接预览。截断、编码异常和未知业务结果不能标成成功。 |
 | [Apifox 快捷键](https://docs.apifox.com/keyboard-shortcuts)覆盖发送和查找。 | 快捷操作只在对应请求内生效。发送与鼠标共用同一次确认，禁止绕过锁定、校验和生产授权。 |
 
-对标按操作逐项验收。团队、项目权限、云端协作和在线文档不在设计范围。当前产品聚焦 HTTP 与 JSON。多种 Body、更多 HTTP 方法、Cookie、OAuth、脚本、协议扩展等能力须分别设计传输、签名、授权、记录和回归边界。
+对标按操作逐项验收。团队、项目权限、云端协作和在线文档不在设计范围。本轮覆盖 HTTP 方法、JSON、URL 表单、纯文本、XML、Token 交换和请求分段耗时。Cookie、OAuth、文件上传和其他协议尚未纳入。
+
+### 从填写到接收
+
+- POST、PUT 或 PATCH 允许选择正文格式。每种格式在当前标签里保留自己的草稿。URL 表单允许重复键，确认框显示实际类型与字节数。编码依据 [WHATWG 表单序列化规则](https://url.spec.whatwg.org/#application/x-www-form-urlencoded)和 [JDK 的 UTF-8 表单编码](https://docs.oracle.com/en/java/javase/25/docs/api/java.base/java/net/URLEncoder.html)。已编码的输入保留用户写法，字段编辑与签名核对共用最终字节。
+- HEAD 选择响应头展示。无正文 OPTIONS 同样显示响应头。无正文不代表业务通过。DELETE 固定为写操作，当前编辑器不发送 DELETE 正文。方法语义见 [RFC 9110 的 HEAD](https://www.rfc-editor.org/rfc/rfc9110.html#section-9.3.2) 和 [DELETE](https://www.rfc-editor.org/rfc/rfc9110.html#section-9.3.5)。
+- 快速草稿的格式范围与模板兼容范围分开。模板、脱敏 cURL 导入和生产许可继续使用 GET、POST 及其原有 JSON 规则。取 Token 单独核准路径、字段与类型。取到 Token 不会自动重放请求。
+- 响应区将耗时单独列为一页。用同一单调时钟标记发起、派发、收到响应头、收完正文或中断四个时点。条长表示本阶段占比。分段不拆猜测的 DNS、TLS 或服务端执行时间，也不写入交接单。
 
 ## 已落地的调试操作
 

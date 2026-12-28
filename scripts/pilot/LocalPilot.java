@@ -44,6 +44,11 @@ public final class LocalPilot implements AutoCloseable {
     private static final String STOCK = "/api/v1/stock?item=A%20B&warehouse=%E5%8C%97%26%E5%8D%97";
     private static final String WRITE = "/api/v1/receipts";
     private static final String AUTH = "/auth/token";
+    private static final String PREVIEW = "/api/v1/preview";
+    private static final List<String> METHODS = List.of("GET","POST","PUT","PATCH","DELETE","HEAD","OPTIONS");
+    private static final List<String> TYPES = List.of("application/json","application/x-www-form-urlencoded",
+            "text/plain; charset=UTF-8","application/xml; charset=UTF-8");
+    private static final String LOGIN_FORM = "clientId=trial&clientSecret=sample";
     private static final String LOGIN = "{\"clientId\":\"trial\",\"clientSecret\":\"sample\"}";
     private static final String RECEIPT = "{\"receiptNo\":\"DEMO-7\",\"count\":3,\"confirmed\":true}";
     private static final String[] DOCUMENTS = {"01-outbound.json","02-stock.json","03-receipt.json","05-receipt-status.json"};
@@ -205,6 +210,10 @@ public final class LocalPilot implements AutoCloseable {
             for (Lab lab : labs) {
                 if (!target.startsWith(lab.prefix+"/")) continue;
                 String route = target.substring(lab.prefix.length());
+                if (route.equals(PREVIEW)) {
+                    preview(lab,e);
+                    return;
+                }
                 if (!List.of(STOCK,STATUS,AUTH,OUTBOUND,WRITE).contains(route)) break;
                 boolean get = route.equals(STOCK) || route.equals(STATUS);
                 if (!(get ? "GET" : "POST").equals(e.getRequestMethod())) break;
@@ -223,12 +232,40 @@ public final class LocalPilot implements AutoCloseable {
         }
     }
 
+    /** Fixed receipt only. No body parsing, side effects or reflection of supplied fields. */
+    private void preview(Lab lab,HttpExchange e) throws Exception {
+        String method = e.getRequestMethod();
+        e.getResponseHeaders().set("Allow",String.join(", ",METHODS));
+        e.getResponseHeaders().set("Cache-Control","no-store");
+        e.getResponseHeaders().set("Connection","close");
+        byte[] bytes = e.getRequestBody().readNBytes(MAX_BODY+1);
+        boolean valid = METHODS.contains(method) && !e.getRequestHeaders().containsKey("Authorization")
+                && !e.getRequestHeaders().containsKey("X-Access-Token")
+                && (bytes.length==0 || bytes.length<=MAX_BODY && List.of("POST","PUT","PATCH").contains(method)
+                        && TYPES.stream().anyMatch(type -> has(e,"Content-Type",type)));
+        if (!valid) {
+            observe(lab,"preview-rejected");
+            e.sendResponseHeaders(400,-1);
+            return;
+        }
+        observe(lab,"preview-"+method);
+        if (method.equals("HEAD") || method.equals("OPTIONS")) {
+            e.sendResponseHeaders(method.equals("HEAD") ? 200 : 204,-1);
+            return;
+        }
+        send(e,200,"{\"code\":0,\"method\":\""+method+"\",\"bytes\":"+bytes.length
+                +",\"sha256\":\""+sha(bytes)+"\"}");
+    }
+
     private void dispatch(Lab lab,HttpExchange e,String route,byte[] bytes) throws Exception {
         if (route.equals(AUTH)) {
-            if (Arrays.equals(LOGIN.getBytes(UTF_8),bytes)
+            boolean form = has(e,"Content-Type","application/x-www-form-urlencoded")
+                    && Arrays.equals(LOGIN_FORM.getBytes(UTF_8),bytes);
+            boolean json = has(e,"Content-Type","application/json") && Arrays.equals(LOGIN.getBytes(UTF_8),bytes);
+            if ((json || form)
                     && !e.getRequestHeaders().containsKey("Authorization")
                     && !e.getRequestHeaders().containsKey("X-Access-Token")) {
-                reply(lab,e,200,"login","{\"code\":0,\"data\":{\"token\":\""+lab.token+"\",\"ttl\":600}}");
+                reply(lab,e,200,form ? "login-form" : "login","{\"code\":0,\"data\":{\"token\":\""+lab.token+"\",\"ttl\":600}}");
             } else reply(lab,e,401,"login-denied","{\"code\":401}");
             return;
         }
