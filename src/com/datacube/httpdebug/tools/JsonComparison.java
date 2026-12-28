@@ -34,20 +34,27 @@ public final class JsonComparison {
     private final int[] counts;
     private final List<Change> changes;
     private final int firstByte;
+    private final JsonArrayKey.Summary alignment;
 
     private JsonComparison(Collector collector, int firstByte) {
         this.counts = collector.counts;
         this.changes = List.copyOf(collector.changes);
         this.firstByte = firstByte;
+        this.alignment = collector.pairs == null ? null : collector.pairs.summary;
     }
 
     public int count(Kind kind) { return counts[kind.ordinal()]; }
     public int total() { return Arrays.stream(counts).sum(); }
     public List<Change> changes() { return changes; }
+    public JsonArrayKey.Summary alignment() { return alignment; }
     /** One-based, zero only when the original UTF-8 bytes are identical. */
     public int firstByte() { return firstByte; }
 
     public String summary() {
+        return alignment == null ? differenceSummary() : alignment.describe() + "\n" + differenceSummary();
+    }
+
+    private String differenceSummary() {
         if (firstByte == 0) return "JSON 字段和值一致 · 原文字节一致";
         String bytes = "原文第 " + firstByte + " 字节起不同";
         if (total() == 0) return "JSON 字段和值一致 · " + bytes;
@@ -57,10 +64,17 @@ public final class JsonComparison {
     }
 
     public static JsonComparison compare(String left, String right) {
+        return compare(left,right,null);
+    }
+
+    public static JsonComparison compare(String left, String right, JsonArrayKey key) {
         var a = parse(left, "左侧");
         var b = parse(right, "右侧");
-        var result = new Collector();
+        var result = new Collector(key == null ? null : key.pair(a,b));
         result.visit(a, b);
+        if (result.pairs != null && !result.aligned) {
+            throw new IllegalArgumentException("指定数组的上级结构不同，无法按唯一字段配对");
+        }
         if (!result.changes.isEmpty()) {
             result.locate(left, true);
             result.locate(right, false);
@@ -92,8 +106,12 @@ public final class JsonComparison {
     private static final class Collector {
         final int[] counts = new int[Kind.values().length];
         final List<Change> changes = new ArrayList<>();
-        final List<String> path = new ArrayList<>();
-        final Branch positions = new Branch();
+        final List<String> leftPath = new ArrayList<>(), rightPath = new ArrayList<>();
+        final Branch leftPositions = new Branch(), rightPositions = new Branch();
+        final JsonArrayKey.Pairs pairs;
+        boolean aligned;
+
+        Collector(JsonArrayKey.Pairs pairs) { this.pairs = pairs; }
 
         void visit(JsonNode a, JsonNode b) {
             checkCancelled();
@@ -105,6 +123,15 @@ public final class JsonComparison {
                 for (var entry : b.properties()) {
                     if (!a.has(entry.getKey())) child(entry.getKey(), null, entry.getValue());
                 }
+            } else if (pairs != null && a == pairs.left && b == pairs.right) {
+                aligned = true;
+                for (int i = 0; i < a.size(); i++) {
+                    int j = pairs.rightIndex[i];
+                    child(Integer.toString(i),Integer.toString(j),a.get(i),j < 0 ? null : b.get(j));
+                }
+                for (int j = 0; j < b.size(); j++) {
+                    if (!pairs.used[j]) child(Integer.toString(j),null,b.get(j));
+                }
             } else if (a.isArray()) {
                 for (int i = 0; i < Math.max(a.size(), b.size()); i++) child(Integer.toString(i), a.get(i), b.get(i));
             } else if (a.isNumber() ? a.decimalValue().compareTo(b.decimalValue()) != 0 : !a.equals(b)) {
@@ -113,25 +140,32 @@ public final class JsonComparison {
         }
 
         void child(String key, JsonNode a, JsonNode b) {
-            path.add(key);
+            child(key,key,a,b);
+        }
+
+        void child(String leftKey, String rightKey, JsonNode a, JsonNode b) {
+            leftPath.add(leftKey);
+            rightPath.add(rightKey);
             visit(a, b);
-            path.removeLast();
+            leftPath.removeLast();
+            rightPath.removeLast();
         }
 
         void record(Kind kind, JsonNode a, JsonNode b) {
             counts[kind.ordinal()]++;
             if (changes.size() == DISPLAY_LIMIT) return;
-            Branch branch = positions;
-            for (String key : path) branch = branch.children.computeIfAbsent(key, ignored -> new Branch());
-            branch.index = changes.size();
-            changes.add(new Change(kind, displayPath(path), type(a), type(b), null, null));
+            if (a != null) leftPositions.mark(leftPath,changes.size());
+            if (b != null) rightPositions.mark(rightPath,changes.size());
+            String path = displayPath(a == null ? rightPath : leftPath);
+            if (a != null && b != null && !leftPath.equals(rightPath)) path += " → " + displayPath(rightPath);
+            changes.add(new Change(kind, path, type(a), type(b), null, null));
         }
 
         // Only index displayed changes. Skip subtrees with no displayed changes in the original token stream.
         void locate(String raw, boolean left) {
             try (var parser = JsonMessage.JSON.createParser(raw)) {
                 parser.nextToken();
-                index(parser, positions, left, raw);
+                index(parser, left ? leftPositions : rightPositions, left, raw);
             } catch (tools.jackson.core.JacksonException e) {
                 throw new IllegalArgumentException("无法定位 JSON 原文");
             }
@@ -169,6 +203,12 @@ public final class JsonComparison {
     private static final class Branch {
         final Map<String, Branch> children = new HashMap<>();
         int index = -1;
+
+        void mark(List<String> path,int position) {
+            Branch branch = this;
+            for (String key : path) branch = branch.children.computeIfAbsent(key, ignored -> new Branch());
+            branch.index = position;
+        }
     }
 
     // JSON Pointer tokens, escaped for a single line. Keep the full key only in the temporary index above.

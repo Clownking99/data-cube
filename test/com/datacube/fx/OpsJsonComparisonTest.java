@@ -159,6 +159,100 @@ class OpsJsonComparisonTest {
         });
     }
 
+    @Test void localAlignmentIsOptInAndAChangedKeyOrInputCannotReuseThePreviousReport() throws Exception {
+        var page = fx(() -> {
+            var p = new OpsUtilitiesPane(0,"[{\"id\":\"A\",\"n\":1},{\"id\":\"B\",\"n\":2}]");
+            p.init();
+            new Scene(new StackPane(p),680,520);
+            input(p,"ops-right").setText("[{\"id\":\"B\",\"n\":2},{\"id\":\"A\",\"n\":10}]");
+            dialogs(() -> fire(p,"ops-json-align"),d -> {
+                assertTrue(find(d,"ops-confirm",Button.class).isDisabled());
+                assertEquals("",input(d,"ops-array-pointer").getText());
+                input(d,"ops-array-field").setText("id");
+            });
+            return p;
+        });
+        try {
+            await(page);
+            fx(() -> {
+                var root = page.getScene().getRoot();
+                root.applyCss();
+                root.layout();
+                var summary = find(page,"ops-json-summary",Label.class);
+                assertTrue(summary.getText().contains("下标不同 2"));
+                assertTrue(summary.getText().contains("差异 1 项"));
+                assertFalse(summary.isTextTruncated(),"Both summary lines should fit above the difference list");
+                assertEquals(1,find(page,"ops-json-rows",ListView.class).getItems().size());
+                assertEquals("1",input(page,"ops-left").getSelectedText());
+                assertEquals("10",input(page,"ops-right").getSelectedText());
+                fire(page,"ops-json-fields");
+                return null;
+            });
+            await(page);
+            fx(() -> {
+                assertEquals(4,find(page,"ops-json-rows",ListView.class).getItems().size());
+                dialogs(() -> fire(page,"ops-json-align"),d -> input(d,"ops-array-field").setText("absent"));
+                return null;
+            });
+            await(page);
+            fx(() -> {
+                assertNull(page.lookup("#ops-json-diff"));
+                assertTrue(page.notice.getText().contains("缺少有效唯一字段"));
+                dialogs(() -> fire(page,"ops-json-align"),d -> {
+                    input(d,"ops-array-field").setText("id");
+                    input(page,"ops-left").setText("[]");
+                });
+                assertFalse(page.busy());
+                assertTrue(page.notice.getText().contains("报文已修改"));
+                assertNull(page.lookup("#ops-json-diff"));
+                return null;
+            });
+        } finally { fx(() -> { page.finalizeOnFx(); return null; }); }
+    }
+
+    @Test void keyedResponseComparisonLocatesRightRecordWithoutReplayingOrDisclosingIdentifiers() throws Exception {
+        try (var lab = new Lab(dir.resolve("records.json"))) {
+            var baseline = lab.send("站点",Environment.TEST,"/items-before",lab.query);
+            var current = lab.send("站点",Environment.STAGING,"/items-after",lab.query);
+            String handoff = fx(() -> input(current,"api-handoff").getText());
+            fx(() -> {
+                dialogs(() -> compare(current),panel -> {
+                    find(panel,"api-response-baseline",ComboBox.class).getSelectionModel().selectFirst();
+                    assertFalse(find(panel,"ops-confirm",Button.class).isDisabled());
+                    assertTrue(input(panel,"ops-array-field").isDisabled());
+                    find(panel,"ops-array-enable",CheckBox.class).fire();
+                    assertTrue(find(panel,"ops-confirm",Button.class).isDisabled());
+                    input(panel,"ops-array-pointer").setText("/items");
+                    input(panel,"ops-array-field").setText("id");
+                });
+                return null;
+            });
+            await(current);
+            fx(() -> {
+                var dialog = differenceDialog();
+                var window = dialog.getScene().getWindow();
+                try {
+                    ListView<?> rows = find(dialog,"ops-json-rows",ListView.class);
+                    assertEquals(1,rows.getItems().size());
+                    var diff = (JsonComparison.Change)rows.getItems().getFirst();
+                    assertEquals("/items/0/n → /items/1/n",diff.path());
+                    assertFalse(diff.describe().contains("PRIVATE"));
+                    assertTrue(find(dialog,"ops-json-summary",Label.class).getText().contains("唯一字段配对 2 条"));
+                    fire(dialog,"ops-confirm");
+                } finally { if (window.isShowing()) ((Button)dialog.lookupButton(ButtonType.CANCEL)).fire(); }
+                return null;
+            });
+            fx(() -> {
+                assertEquals("14",input(current,"api-response").getSelectedText());
+                assertTrue(input(baseline,"api-response").getSelectedText().isEmpty());
+                assertEquals(handoff,input(current,"api-handoff").getText());
+                assertEquals(2,lab.hits.get());
+                return null;
+            });
+            assertFalse(Files.readString(lab.file).contains("PRIVATE"));
+        }
+    }
+
     @Test void comparesTwoExistingQueriesOnlyAfterSelectionAndNeverSendsOrChangesHandoff() throws Exception {
         try (var lab = new Lab(dir.resolve("book.json"))) {
             var current = lab.send("北区", Environment.STAGING,"/stage",lab.query);
@@ -310,6 +404,8 @@ class OpsJsonComparisonTest {
                     hits.incrementAndGet();
                     var body = switch (e.getRequestURI().getPath()) {
                         case "/stage/orders" -> "{\r\n\"code\":\"0\",\"status\":\"PRIVATE-RIGHT\"}";
+                        case "/items-before/orders" -> "{\"items\":[{\"id\":\"PRIVATE-A\",\"n\":1},{\"id\":\"PRIVATE-B\",\"n\":2}]}";
+                        case "/items-after/orders" -> "{\"items\":[{\"id\":\"PRIVATE-B\",\"n\":2},{\"id\":\"PRIVATE-A\",\"n\":14}]}";
                         case "/large/orders" -> "\"" + "a".repeat(JsonMessage.DISPLAY_BYTES) + "\"";
                         case "/invalid/orders" -> "{\"double\":1,\"double\":2}";
                         default -> "{\"code\":0,\"status\":\"PRIVATE-LEFT\"}";

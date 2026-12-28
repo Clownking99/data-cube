@@ -29,6 +29,7 @@ final class OpsJsonDiffView extends VBox {
         setMinSize(0,0);
         setId("ops-json-diff");
         summary.setId("ops-json-summary");
+        summary.setMinHeight(USE_PREF_SIZE);
         kind.setId("ops-json-kind");
         kind.getItems().add("全部差异");
         for (var k : Kind.values()) kind.getItems().add(k.label);

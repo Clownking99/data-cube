@@ -2,6 +2,7 @@ package com.datacube.fx;
 
 import com.datacube.httpdebug.protocol.JsonMessage;
 import com.datacube.httpdebug.protocol.SignatureRule;
+import com.datacube.httpdebug.tools.JsonArrayKey;
 import com.datacube.httpdebug.tools.JsonComparison;
 import com.datacube.httpdebug.tools.LocalEvidence;
 import com.datacube.httpdebug.tools.LogTimeline;
@@ -106,7 +107,8 @@ final class OpsUtilitiesPane extends OpsPage {
         var diff = button("ops-compare","按字节比对", () -> attempt(() ->
                 status(JsonMessage.difference(before.raw(),after.raw()).map(JsonMessage.Difference::describe)
                         .orElse("两份原文字节一致"))));
-        var fields = primary("ops-json-fields","按字段比对",() -> attempt(this::compareFields));
+        var fields = primary("ops-json-fields","按字段比对",() -> attempt(() -> compareFields(null)));
+        var align = button("ops-json-align","按唯一字段对齐…",() -> attempt(this::alignArray));
         differences = new OpsJsonDiffView(change -> {
             before.locate(change == null ? null : change.left());
             after.locate(change == null ? null : change.right());
@@ -114,24 +116,36 @@ final class OpsUtilitiesPane extends OpsPage {
         comparison = new SplitPane(split(Orientation.HORIZONTAL,.5,before.node(),after.node()));
         comparison.setOrientation(Orientation.VERTICAL);
         comparison.setMinSize(0,0);
-        return column(wrap(fields,diff,check,compact),fill(comparison));
+        return column(wrap(fields,align,diff,check,compact),fill(comparison));
     }
 
     private void hideDifferences() {
         if (differences != null && comparison.getItems().remove(differences)) differences.clear();
     }
 
-    private void compareFields() {
+    private void alignArray() {
+        long revision = messageRevision;
+        var options = new OpsJsonArrayOptions(false);
+        if (!confirm(this,"按唯一字段对齐数组",column(options,
+                hint("只调整本次比对的配对方式，不改变原文或顺序。请填写字段名，不要填真实单号。")),
+                "对齐并比对",options.incomplete(),560) || closed()) return;
+        if (revision != messageRevision) throw new IllegalArgumentException("报文已修改，请重新选择对齐字段");
+        hideDifferences();
+        compareFields(options.selection());
+    }
+
+    private void compareFields(JsonArrayKey key) {
         hideDifferences();
         long revision = messageRevision;
         String left = before.raw(), right = after.raw();
-        background("正在比对 JSON 字段…",() -> JsonComparison.compare(left,right), report -> {
+        background("正在比对 JSON 字段…",() -> JsonComparison.compare(left,right,key), report -> {
             if (messageRevision != revision) { warning("报文已修改，请重新比对"); return; }
             if (report.total() == 0) { status(report.summary()); return; }
             comparison.getItems().add(differences);
             comparison.setDividerPositions(.57);
             differences.render(report);
-            status("左侧为基准。选择差异可定位原文，新增或移除只定位存在的一侧。数组按下标比对。");
+            status(key == null ? "左侧为基准。选择差异可定位原文，新增或移除只定位存在的一侧。数组按下标比对。"
+                    : "已按唯一字段对齐。路径箭头表示左侧与右侧原文位置，单纯换序不计作字段差异。");
         });
     }
 

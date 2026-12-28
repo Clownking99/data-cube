@@ -79,19 +79,21 @@ final class ApiResponseComparison {
         baseline.setMaxWidth(Double.MAX_VALUE);
         baseline.setPromptText("选择另一个已收响应");
         var detail = label("");
+        var options = new OpsJsonArrayOptions(true);
         baseline.valueProperty().addListener((o,a,b) -> detail.setText(b == null ? "" : b.toString()));
         if (!confirm(page,"比对已收响应",column(title(source.template.label()),
-                field("左侧基准",baseline),detail,field("右侧本页",label(source.toString())),
+                field("左侧基准",baseline),detail,field("右侧本页",label(source.toString())),options,
                 hint("仅比较已收到的 JSON。请先核对两次查询的参数和账号范围，模板相同不能证明查询条件相同。"),
                 hint("字段路径可能含业务信息。结果仅在本机查看，不复制字段值，不改交接单，不重新发送。")),
-                "按字段比对",baseline.valueProperty().isNull(),660)) return;
+                "按字段比对",baseline.valueProperty().isNull().or(options.incomplete()),660)) return;
+        var key = options.selection();
         var left = baseline.getValue();
         var other = requirePair(owner,left);
         var workspace = owner.workspace();
         page.background("正在比对两份已收响应…",() -> {
             // Another process may have revoked a registration without a local catalog refresh.
             checkCatalog(workspace,other);
-            var report = JsonComparison.compare(other.json,json);
+            var report = JsonComparison.compare(other.json,json,key);
             checkCatalog(workspace,other);
             return report;
         },report -> {
@@ -104,8 +106,9 @@ final class ApiResponseComparison {
         var selected = new javafx.beans.property.SimpleObjectProperty<JsonComparison.Span>();
         var view = new OpsJsonDiffView(change -> selected.set(change == null ? null : change.right()),null);
         view.render(report);
+        String mode = report.alignment() == null ? "数组按下标比较。" : "已按唯一字段配对，箭头指向右侧原文路径。";
         var body = column(field("左侧基准",label(left.toString())),field("右侧本页",label(source.toString())),
-                fill(view),hint("数组按下标比较。只在左侧存在的字段无法定位到本页。结果不判断业务是否成功。"));
+                fill(view),hint(mode+"只在左侧存在的字段无法定位到本页。结果不判断业务是否成功。"));
         body.getStyleClass().add("ops-page");
         try {
             page.status("已比对两份已收响应，未发送请求。");

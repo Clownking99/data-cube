@@ -355,9 +355,22 @@ public final class ApiDesktopImageProbe {
                     && input(messages,"ops-right").getSelectedText().equals("\"s\""),"JSON source positions");
             input(messages,"ops-right").appendText(" ");
             check(messages.lookup("#ops-json-diff")==null,"stale JSON report");
+            input(messages,"ops-left").setText("{\"items\":[{\"id\":\"a\",\"qty\":5},{\"id\":\"b\",\"qty\":2}]}");
+            input(messages,"ops-right").setText("{\"items\":[{\"id\":\"b\",\"qty\":2},{\"id\":\"a\",\"qty\":9}]}");
             return null;
         });
-        System.out.println("PASS offline JSON field comparison, path filter, both source positions and invalidation");
+        dialog(messages,"ops-json-align","按唯一字段对齐数组",true,d -> {
+            input(d,"ops-array-pointer").setText("/items");
+            input(d,"ops-array-field").setText("id");
+        });
+        fx(() -> {
+            check(find(messages,"ops-json-rows",ListView.class).getItems().size()==1,"keyed JSON count");
+            check(find(messages,"ops-json-summary",Label.class).getText().contains("下标不同 2"),"reordered rows");
+            check(input(messages,"ops-left").getSelectedText().equals("5")
+                    && input(messages,"ops-right").getSelectedText().equals("9"),"keyed JSON locations");
+            return null;
+        });
+        System.out.println("PASS offline JSON field comparison, keyed arrays, path filter, both source positions and invalidation");
         var bundle = examples.resolve("practice-bundle.json");
         var services = ops.workspace().snapshot().services();
         var library = fx(() -> { ops.library(false); return (ApiLibraryPane)current(); });
