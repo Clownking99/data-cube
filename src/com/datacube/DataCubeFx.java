@@ -32,7 +32,7 @@ public class DataCubeFx extends Application {
             appShell.getThemeManager().register(scene);
             // 全局窗口钩子：二级弹窗（关于/设置/导出/更新/Alert）自动跟随主题（含原生标题栏）
             appShell.getThemeManager().installWindowHook();
-            primaryStage.setTitle("DataCube · 内网运维工作台");
+            primaryStage.setTitle("DataCube");
             primaryStage.setScene(scene);
             primaryStage.setMinWidth(900);
             primaryStage.setMinHeight(600);

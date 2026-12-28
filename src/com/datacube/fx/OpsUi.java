@@ -12,7 +12,7 @@ import javafx.util.StringConverter;
 import java.nio.file.Path;
 import java.util.function.Function;
 
-/** Small JavaFX building blocks shared by the intranet tools. No network or database access. */
+/** Small JavaFX building blocks shared by request editors and local tools. */
 final class OpsUi {
     private OpsUi() {}
 
@@ -98,6 +98,16 @@ final class OpsUi {
         box.setValue(initial);
         box.setMaxWidth(Double.MAX_VALUE);
         return box;
+    }
+
+    static void styleMethod(ComboBox<String> method) {
+        method.getStyleClass().add("api-verb");
+        method.setPrefWidth(94);
+        method.setMinWidth(86);
+        method.setMaxWidth(104);
+        var get = javafx.css.PseudoClass.getPseudoClass("get");
+        method.pseudoClassStateChanged(get,"GET".equals(method.getValue()));
+        method.valueProperty().addListener((o,before,value) -> method.pseudoClassStateChanged(get,"GET".equals(value)));
     }
 
     static HBox row(Node... nodes) {

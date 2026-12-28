@@ -51,13 +51,13 @@ final class AboutDialog {
         version.setStyle("-fx-text-fill: -brand-fg-muted;");
 
         Label desc = new Label(
-                "DataCube 是一款面向数据库开发者与管理员的专业工具，"
-                + "目前支持 PostgreSQL 与 Oracle，涵盖对象浏览、SQL 编辑、"
-                + "表设计、数据编辑与库间迁移。");
+                "DataCube 集成数据库管理、API 调试和本地工具。"
+                + "可编辑 SQL、浏览和迁移数据，核对 HTTP 请求的鉴权与签名，"
+                + "比较 JSON 报文和查询日志。");
         desc.setWrapText(true);
         desc.setStyle("-fx-text-fill: -brand-fg-dim;");
 
-        FlowPane tags = new FlowPane(6, 6, tag("PostgreSQL"), tag("Oracle"), tag("SQL 编辑"), tag("数据迁移"));
+        FlowPane tags = new FlowPane(6, 6, tag("PostgreSQL"), tag("Oracle"), tag("Redis"), tag("HTTP"), tag("JSON"));
 
         Text slogan = new Text(BrandLogo.SLOGAN_CN + "  ·  " + BrandLogo.SLOGAN_EN);
         slogan.setFont(Font.font("Microsoft YaHei", FontWeight.NORMAL, 12));

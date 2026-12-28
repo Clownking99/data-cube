@@ -33,13 +33,18 @@ import javafx.scene.Node;
 import javafx.scene.control.Button;
 import javafx.scene.control.Alert;
 import javafx.scene.control.ButtonType;
+import javafx.scene.control.Label;
 import javafx.scene.control.MenuButton;
 import javafx.scene.control.MenuItem;
 import javafx.scene.control.SplitPane;
 import javafx.scene.control.Tab;
 import javafx.scene.control.TabPane;
+import javafx.scene.control.Tooltip;
 import javafx.scene.input.KeyEvent;
 import javafx.scene.layout.BorderPane;
+import javafx.scene.layout.HBox;
+import javafx.scene.layout.Priority;
+import javafx.scene.layout.Region;
 import javafx.scene.layout.StackPane;
 import javafx.stage.FileChooser;
 
@@ -164,18 +169,26 @@ public final class AppShell {
     }
 
     private void build() {
-        root.setStyle("-fx-font-family: 'Microsoft YaHei', 'Segoe UI', sans-serif; -fx-font-size: 13px;");
+        root.getStyleClass().add("workspace-shell");
+        contentTabs.getNode().getStyleClass().add("workspace-tabs");
 
         connectionTree = new ConnectionTreePane(store, connMgr, treeSvc, session, treeActions, tasks);
-        root.setTop(topBar(connectionTree));
-
-        Node sidebar = operations.sidebar(connectionTree.getNode());
+        var collapse = WorkspaceIcon.SIDEBAR.on(new Button());
+        collapse.setId("workspace-sidebar-toggle");
+        root.setTop(topBar(connectionTree,collapse));
+        var data = new javafx.scene.layout.VBox(5,OpsUi.title("数据连接"),OpsUi.fill(connectionTree.getNode()));
+        data.setPadding(new Insets(12,5,0,5));
+        data.getChildren().getFirst().getStyleClass().add("workspace-tree-title");
+        data.setMinSize(0,0);
+        Node sidebar = operations.sidebar(data);
         SplitPane split = new SplitPane(sidebar,
                 startWorkspace(contentTabs, () -> { operations.focusData(); connectionTree.newConnection(); },
                         () -> { operations.focusData(); connectionTree.focusConnections(); }, this::openSqlDrafts,
                         start -> start.addOperations(this::openNewSqlScript, operations)));
-        split.setDividerPositions(0.24);
+        split.getStyleClass().add("workspace-split");
+        split.setDividerPositions(.215);
         SplitPane.setResizableWithParent(sidebar, false);
+        configureSidebar(split,sidebar,collapse);
         root.setCenter(split);
 
         // 快捷键（默认 Ctrl+Shift+H）：找回近期使用的 SQL。用事件过滤器实时匹配
@@ -224,27 +237,55 @@ public final class AppShell {
     }
 
 
-    private Node topBar(ConnectionTreePane treePane) {
-        // 品牌以小立方体图标呈现（标题文字与系统标题栏重复，故省略）
-        Node logo = BrandLogo.mark(20);
+    private void configureSidebar(SplitPane split, Node sidebar, Button collapse) {
+        var hint = new Tooltip("收起侧栏");
+        collapse.setTooltip(hint);
+        collapse.accessibleTextProperty().bind(hint.textProperty());
+        collapse.setOnAction(e -> {
+            if (split.getItems().size() > 1) {
+                sidebar.setUserData(sidebar.getLayoutBounds().getWidth());
+                split.getItems().remove(sidebar);
+                hint.setText("展开侧栏");
+            } else {
+                split.getItems().addFirst(sidebar);
+                double width = sidebar.getUserData() instanceof Double saved && saved > 0 ? saved : 254;
+                split.setDividerPositions(Math.min(.45,width / Math.max(1,split.getWidth())));
+                hint.setText("收起侧栏");
+            }
+        });
+        operations.navigation.onReveal(() -> { if (split.getItems().size() == 1) collapse.fire(); });
+    }
 
-        Button addConnBtn = new Button("＋ 新建连接");
+    private Node topBar(ConnectionTreePane treePane, Button collapse) {
+        Node logo = BrandLogo.mark(25);
+        var brand = new Label("DataCube");
+        brand.getStyleClass().add("workspace-brand");
+        var compact = root.widthProperty().lessThan(1040);
+        brand.visibleProperty().bind(compact.not());
+        brand.managedProperty().bind(brand.visibleProperty());
+
+        Button addConnBtn = new Button("新建连接");
         addConnBtn.setOnAction(e -> { operations.focusData(); treePane.newConnection(); });
-        Button refreshBtn = new Button("⟳ 刷新");
+        Button refreshBtn = new Button("刷新");
         refreshBtn.setOnAction(e -> { operations.focusData(); treePane.refresh(); });
-        Button newSqlBtn = new Button("＋ 新建 SQL");
+        Button newSqlBtn = WorkspaceIcon.PLUS.on(new Button("新建 SQL"));
+        newSqlBtn.setId("workspace-new-sql");
         newSqlBtn.setOnAction(e -> {
             ConnConfig active = session.getActiveConnection();
             treeActions.openSqlEditor(active != null && active.type() == DbType.REDIS ? null : active, null);
         });
-        Button requestBtn = OpsUi.button("api-new","＋ 新建请求",() -> operations.request(null));
+        Button requestBtn = WorkspaceIcon.PLUS.on(OpsUi.button("api-new","新建请求",() -> operations.request(null,null)));
+        Button curl = WorkspaceIcon.IMPORT.on(OpsUi.button("workspace-curl","导入 cURL",operations::importCurl));
         MenuButton sqlFilesMenu = sqlFilesMenu();
-        Button historyBtn = new Button("🕘 SQL 历史");
+        Button historyBtn = new Button("SQL 历史");
         historyBtn.setOnAction(e -> openSqlHistory());
         Button draftsBtn = new Button("SQL 草稿");
         draftsBtn.setId("sql-drafts");
         draftsBtn.setOnAction(event -> openSqlDrafts());
-        Button openTabsBtn = new Button("查找标签");
+        Button openTabsBtn = WorkspaceIcon.SEARCH.on(new Button());
+        openTabsBtn.setTooltip(new Tooltip("查找标签"));
+        openTabsBtn.setAccessibleText("查找标签");
+        openTabsBtn.textProperty().bind(Bindings.when(compact).then("").otherwise("查找标签"));
         openTabsBtn.setId("open-tabs-search");
         openTabsBtn.disableProperty().bind(contentTabs.emptyProperty());
         openTabsBtn.setOnAction(event -> OpenTabsDialog.show((TabPane) contentTabs.getNode(),
@@ -252,18 +293,18 @@ public final class AppShell {
                 () -> !root.isDisabled() && !fileOpenTasks.isClosed()));
         Button themeBtn = new Button();
         Runnable syncThemeBtn = () -> themeBtn.setText(
-                settings.getTheme() == AppSettings.Theme.DARK ? "☀ 亮色" : "🌙 暗色");
+                settings.getTheme() == AppSettings.Theme.DARK ? "切换为亮色" : "切换为暗色");
         syncThemeBtn.run();
         settings.themeProperty().addListener((obs, o, n) -> syncThemeBtn.run());
         themeBtn.setOnAction(e -> themeManager.toggle());
-        Button migrationBtn = new Button("🔄 数据迁移");
+        Button migrationBtn = new Button("数据迁移");
         migrationBtn.setOnAction(e ->
                 contentTabs.openSingletonTab("数据迁移", migrationPane.get().getNode()));
-        Button aboutBtn = new Button("ℹ 关于");
+        Button aboutBtn = new Button("关于 DataCube");
         aboutBtn.setOnAction(e ->
                 AboutDialog.show(updateService.get(),
                         root.getScene() == null ? null : root.getScene().getWindow(), themeManager));
-        Button settingsBtn = new Button("⚙ 设置");
+        Button settingsBtn = new Button("设置");
         settingsBtn.setOnAction(e ->
                 SettingsDialog.show(settings, shortcuts, root.getScene() == null ? null : root.getScene().getWindow(), themeManager));
 
@@ -286,11 +327,20 @@ public final class AppShell {
         });
         Button agentChatBtn=new Button("Agent 对话…");agentChatBtn.setId("agent-conversation-open");
         agentChatBtn.setOnAction(event -> {if(!root.isDisabled()&&shutdownAttempt==null)agentConversations.get().open();});
-        MenuButton tools=SqlActionMenus.menu("工具","workspace-tools",migrationBtn,agentModelBtn,agentChatBtn,themeBtn,settingsBtn,aboutBtn);
-        javafx.scene.layout.FlowPane bar = new javafx.scene.layout.FlowPane(8,6,
-                logo,connections,newSqlBtn,requestBtn,sqlFilesMenu,library,openTabsBtn,tools);
+        MenuButton tools=WorkspaceIcon.SETTINGS.on(SqlActionMenus.menu("","workspace-tools",
+                migrationBtn,agentModelBtn,agentChatBtn,themeBtn,settingsBtn,aboutBtn));
+        tools.setTooltip(new Tooltip("设置、外观与更多工具"));
+        tools.setAccessibleText("设置、外观与更多工具");
+        operations.navigation.forDatabase(connections,newSqlBtn,sqlFilesMenu,library);
+        operations.navigation.forRequests(curl);
+        requestBtn.visibleProperty().bind(compact.and(newSqlBtn.visibleProperty()).not());
+        requestBtn.managedProperty().bind(requestBtn.visibleProperty());
+        var space = new Region();
+        HBox.setHgrow(space, Priority.ALWAYS);
+        var bar = new HBox(6,logo,brand,collapse,operations.navigation.modules(),space,
+                connections,newSqlBtn,sqlFilesMenu,library,curl,requestBtn,openTabsBtn,tools);
         bar.setAlignment(Pos.CENTER_LEFT);
-        bar.setPadding(new Insets(6, 12, 6, 12));
+        bar.setPadding(new Insets(7,12,7,14));
         bar.getStyleClass().add("top-bar");
         return bar;
     }

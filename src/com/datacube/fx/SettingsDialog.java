@@ -163,7 +163,7 @@ public final class SettingsDialog {
         };
         proxyGroup.selectedToggleProperty().addListener((obs, o, n) -> syncProxyEnable.run());
         syncProxyEnable.run();
-        var automaticUpdate = new javafx.scene.control.CheckBox("启动时访问 GitHub 检查更新（内网建议关闭）");
+        var automaticUpdate = new javafx.scene.control.CheckBox("启动时访问 GitHub 检查更新");
         automaticUpdate.setId("updates-on-startup");
         automaticUpdate.setSelected(settings.startupUpdateEnabled());
         automaticUpdate.setDisable(Boolean.getBoolean("datacube.intranet"));

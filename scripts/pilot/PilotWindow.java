@@ -13,7 +13,7 @@ public final class PilotWindow extends Preloader implements ListChangeListener<W
 
     @Override public void onChanged(Change<? extends Window> change) {
         while (change.next()) for (Window w : change.getAddedSubList()) {
-            if (w instanceof Stage app && "DataCube · 内网运维工作台".equals(app.getTitle())) {
+            if (w instanceof Stage app && "DataCube".equals(app.getTitle())) {
                 app.setTitle("DataCube · 本机演练 · 仅使用合成数据");
                 Window.getWindows().removeListener(this);
                 return;

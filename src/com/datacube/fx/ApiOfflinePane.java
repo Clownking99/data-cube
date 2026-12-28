@@ -7,6 +7,7 @@ import com.datacube.httpdebug.workspace.TemplateFile;
 import com.datacube.httpdebug.workspace.TemplateBundle;
 import javafx.geometry.Orientation;
 import javafx.scene.control.*;
+import javafx.scene.layout.VBox;
 import java.nio.file.Path;
 import java.util.List;
 import java.util.stream.Collectors;
@@ -22,7 +23,11 @@ final class ApiOfflinePane extends OpsPage {
     private final TextField nonce = input("check-nonce","固定随机串");
     private final PasswordField key = secret("check-key","仅限授权测试材料，用后清空");
     private final TextArea reference = text("check-expected","合作方提供的签名原文，可留空",6);
-    private final TextField output = input("check-output","预期签名，可留空");
+    private final TextArea output = text("check-output","预期签名，可留空",3);
+    private final VBox verdict = new VBox(3);
+    private final Button locate = button("check-locate","定位差异",this::locateDifference);
+    private TabPane views;
+    private int differingLine;
     private final ComboBox<String> eol = choice("check-eol","LF",new String[]{"LF","CRLF"},s->s);
     private final TextArea actual = view("check-actual","本机计算的签名原文",7);
     private final TextArea digest = view("check-digest","摘要与输出",5);
@@ -68,24 +73,52 @@ final class ApiOfflinePane extends OpsPage {
             if (file != null) openVector(file);
         }));
         show(loadFile,template != null && template.signing().algorithm() != SignatureRule.Algorithm.NONE);
-        var controls = column(wrap(title("离线签名核对"),hint("仅本机计算 · 不发送请求")),
-                row(method,fill(path)),
-                wrap(primary("check-run","本地核对",() -> attempt(this::check)),
-                        changeUnit,loadFile,
-                        button("check-reset","载入公开反例",() -> sample(true)),
-                        button("check-clear","清空材料",this::clear)));
+        var run = WorkspaceIcon.CHECK.on(primary("check-run","本地核对",() -> attempt(this::check)));
+        var actions = wrap(loadFile,button("check-reset","载入公开反例",() -> sample(true)),
+                button("check-clear","清空材料",this::clear),append);
+        actions.setPrefWrapLength(220);
+        actions.setAlignment(javafx.geometry.Pos.CENTER_RIGHT);
+        var caption = title("签名核对");
+        caption.setMinWidth(Label.USE_PREF_SIZE);
+        caption.getStyleClass().add("workspace-page-title");
+        var header = row(caption,hint("本机计算 · 不发送请求"),fill(actions));
+        styleMethod(method);
+        path.getStyleClass().add("api-address");
+        method.setAccessibleText("签名使用的 HTTP 方法");
+        path.setAccessibleText("签名使用的相对路径与查询参数");
+        var addressRow = row(method,fill(path),run);
+        addressRow.getStyleClass().add("api-address-bar");
+        verdict.getStyleClass().add("check-verdict");
+        verdict.getChildren().addAll(result,explanation,source);
+        var feedback = row(fill(verdict),locate,changeUnit);
+        feedback.setId("check-feedback");
+        var controls = column(header,addressRow,feedback);
+        controls.getStyleClass().add("api-top");
+        heightProperty().addListener((o,old,height) -> controls.pseudoClassStateChanged(
+                javafx.css.PseudoClass.getPseudoClass("compact"), height.doubleValue() < 560));
         var left = tabs("check-tabs",tab("JSON 正文",body.node()),tab("固定参数",scroll(column(
                 field("时刻（毫秒）",time),field("随机串",nonce),field("业务头",headers),field("测试密钥",key),
                 hint("时刻始终输入 Unix 毫秒，按规则换算后写入签名。不要填真实 Token 或生产凭据。")))),
                 tab("签名规则",scroll(rule.node())));
-        explanation.getStyleClass().add("ops-warning");
         show(append,original != null);
         append.setTooltip(new Tooltip("载入本版公开对照文件并核对后，可手动追加分类结论。模板自检和编辑过的样例不参与交接。"));
-        digest.setPrefRowCount(9);
-        var right = scroll(column(result,source,explanation,append,title("本机签名原文"),actual,digest,row(label("预期原文"),eol),reference,output,
-                hint("按原文字节核对。材料不同时只指出差异，不推断服务端失败原因。")));
+        actual.setAccessibleText("本机签名原文");
+        reference.setAccessibleText("预期签名原文");
+        reference.setWrapText(true);
+        reference.textProperty().addListener((o,a,b) -> reference.setWrapText(b.length() <= 16_384));
+        output.setWrapText(true);
+        output.setAccessibleText("预期签名输出");
+        digest.setAccessibleText("摘要与本机签名输出");
+        actual.setPromptText("修改材料后，点「本地核对」重新计算原文。");
+        digest.setPromptText("核对后显示正文摘要、输入摘要和可用的签名输出。");
+        eol.setAccessibleText("预期原文的换行符");
+        var pair = column(label("本机签名原文"),fill(actual),row(fill(label("预期原文")),eol),fill(reference));
+        var hashes = column(label("本机摘要与签名"),fill(digest),label("预期签名"),output);
+        views = tabs("check-views",tab("原文对照",pair),tab("摘要与输出",hashes));
         setTop(controls);
-        setCenter(split(Orientation.HORIZONTAL,.52,left,right));
+        var panes = split(Orientation.HORIZONTAL,.48,left,views);
+        panes.setId("check-panes");
+        setCenter(panes);
         controls.disableProperty().bind(busyProperty());
         getCenter().disableProperty().bind(busyProperty());
         reference.textProperty().addListener((o,a,b) -> exactInput = null);
@@ -125,6 +158,10 @@ final class ApiOfflinePane extends OpsPage {
         show(changeUnit,false);
         explanation.setText("");
         show(explanation,false);
+        reference.deselect();
+        verdict.getStyleClass().removeAll("check-matched","check-mismatch");
+        differingLine = 0;
+        show(locate,false);
         actual.clear();
         digest.clear();
         status("固定时钟仅用于对照，不会带入实际请求。");
@@ -215,7 +252,21 @@ final class ApiOfflinePane extends OpsPage {
             show(explanation,true);
             show(changeUnit,true);
         }
+        actual.setWrapText(material.input().length() <= 16_384);
         actual.setText(JsonMessage.preview(material.input().replace("\r","␍")));
+        actual.positionCaret(0);
+        if (enabled && changed.isEmpty() && comparison.result() == PublicSample.Result.MATCH) {
+            verdict.getStyleClass().add("check-matched");
+        } else if (changed.isPresent() || enabled && (comparison.difference() != null
+                || comparison.result() == PublicSample.Result.DIFFERENT_OUTPUT)) {
+            verdict.getStyleClass().add("check-mismatch");
+        }
+        if (enabled && changed.isEmpty() && comparison.difference() != null
+                && !input.replace("\r\n","").contains("\r")
+                && actual.getText().equals(material.input().replace("\r","␍"))) {
+            differingLine = comparison.difference().line();
+            show(locate,true);
+        }
         digest.setText("正文 SHA-256\n"+material.digest()+(enabled ? "\n签名输入 SHA-256\n"+material.inputDigest() : "")
                 +(inputOnly ? "\n未填测试密钥，签名输出未核实"
                 : enabled ? "\n签名输出\n"+material.signature() : ""));
@@ -226,6 +277,26 @@ final class ApiOfflinePane extends OpsPage {
         }
         status("签名输入 " + material.length() + " 字节 · 时间戳 " + material.timestamp()
                 + " · 正文 " + JsonMessage.utf8(request.body(),JsonMessage.REQUEST_BYTES).length + " 字节 · 仅本机计算");
+    }
+
+    private void locateDifference() {
+        if (differingLine <= 0) return;
+        views.getSelectionModel().selectFirst();
+        selectLine(actual);
+        selectLine(reference);
+        status("已选中两份原文的第 "+differingLine+" 行。精确位置按 UTF-8 字节计算。");
+    }
+
+    private void selectLine(TextArea area) {
+        String text = area.getText();
+        int start = 0;
+        for (int i = 1; i < differingLine; i++) {
+            int end = text.indexOf('\n',start);
+            if (end < 0) { area.positionCaret(text.length()); return; }
+            start = end + 1;
+        }
+        int end = text.indexOf('\n',start);
+        area.selectRange(end < 0 ? text.length() : end,start);
     }
 
     private void append() {

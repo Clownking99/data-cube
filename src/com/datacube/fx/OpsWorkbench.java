@@ -36,9 +36,7 @@ final class OpsWorkbench {
     private final ApiTemplateBrowser browser = new ApiTemplateBrowser(this::request,this::showRecent);
     private volatile ApiTemplateDirectory directory = ApiTemplateDirectory.EMPTY;
     private volatile ApiWorkspace catalog;
-    private Runnable showData = () -> {};
-    private Runnable showApis = () -> {};
-    private Runnable showTools = () -> {};
+    final WorkspaceNavigation navigation = new WorkspaceNavigation();
     private ApiLibraryPane library;
     final ConnectionManager connections;
     final Supplier<List<ConnConfig>> connectionSnapshot;
@@ -163,7 +161,7 @@ final class OpsWorkbench {
     void request(ApiTemplate template) { request(template,site.getValue()); }
 
     void request(ApiTemplate template, ApiWorkspace.Registration selected) {
-        showApis.run();
+        navigation.requests();
         open(template == null ? "API · 新建请求" : "API · " + template.name(),
                 () -> new ApiRequestPane(this,template,selected));
     }
@@ -190,31 +188,31 @@ final class OpsWorkbench {
 
     void history() {
         for (var page : pages) if (page instanceof OpsHistoryPane && !page.closed() && tabs.selectExistingContent(page)) return;
-        open("联调记录",() -> new OpsHistoryPane(summaries,this::receive));
+        open("请求记录",() -> new OpsHistoryPane(summaries,this::receive));
     }
 
     void receive() {
-        showTools.run();
+        navigation.tools();
         open("接收交接单",() -> new OpsHandoffPane(this));
     }
 
     void receivedLogs(java.time.Instant start,long millis) {
-        showTools.run();
+        navigation.tools();
         open("交接日志核对",() -> OpsUtilitiesPane.received(start,millis));
     }
 
     void derive(ApiTemplate template) {
-        showApis.run();
+        navigation.requests();
         open("API · 新版本草稿", () -> new ApiRequestPane(this,null,null).derive(template));
     }
 
     void importCurl() {
-        showApis.run();
+        navigation.requests();
         open("导入 cURL",() -> new ApiCurlPane(this));
     }
 
     void fromCurl(CurlDraft draft) {
-        showApis.run();
+        navigation.requests();
         open("API · cURL 草稿",() -> new ApiRequestPane(this,null,null).fromCurl(draft));
     }
 
@@ -227,7 +225,7 @@ final class OpsWorkbench {
     }
 
     void logs(String value,OpsHistoryPane.Row source) {
-        showTools.run();
+        navigation.tools();
         open("日志核对",() -> new OpsUtilitiesPane(2,value,source));
     }
 
@@ -236,12 +234,12 @@ final class OpsWorkbench {
     }
 
     void offline(ApiTemplate template,OpsHistoryPane.Row source) {
-        showTools.run();
+        navigation.tools();
         open("签名核对",() -> new ApiOfflinePane(template,source));
     }
 
     void inspectVector(TemplateBundle.Item item) {
-        showTools.run();
+        navigation.tools();
         open("签名核对",() -> ApiOfflinePane.fromBundle(item));
     }
 
@@ -254,24 +252,25 @@ final class OpsWorkbench {
     }
 
     void tools(int index, String first) {
-        showTools.run();
-        open("本地工具", () -> new OpsUtilitiesPane(index, first));
+        navigation.tools();
+        open(switch (index) { case 0 -> "报文比对"; case 1 -> "时间戳"; default -> "日志与配置"; },
+                () -> new OpsUtilitiesPane(index, first));
     }
 
     void release(ReleaseCheck.Observation observation) {
-        showTools.run();
+        navigation.tools();
         open("现场验收", () -> new OpsReleasePane(observation));
     }
 
     void library(boolean services) {
-        showApis.run();
+        navigation.requests();
         if (library == null || library.closed() || !tabs.selectExistingContent(library)) {
-            open("接口与现场", () -> library = new ApiLibraryPane(this));
+            open("模板与环境", () -> library = new ApiLibraryPane(this));
         }
         if (library != null && !library.closed()) library.select(services);
     }
 
-    void focusData() { showData.run(); }
+    void focusData() { navigation.data(); }
 
     boolean selected() {
         var tab = ((TabPane)tabs.getNode()).getSelectionModel().getSelectedItem();
@@ -279,55 +278,34 @@ final class OpsWorkbench {
     }
 
     Node sidebar(Node data) {
-        var stack = new StackPane();
-        stack.setMinSize(0,0);
-        var group = new ToggleGroup();
-        var db = toggle("ops-data-tab","连接",group);
-        var api = toggle("ops-api-tab","接口",group);
-        var tools = toggle("ops-tools-tab","工具",group);
-        showData = () -> db.setSelected(true);
-        showApis = () -> api.setSelected(true);
-        showTools = () -> tools.setSelected(true);
-        var nav = row(db,api,tools);
-        nav.getStyleClass().add("ops-navigation");
         site.setId("ops-default-site");
-        site.setPromptText("新标签默认现场");
+        site.setPromptText("新标签默认环境");
         site.setMaxWidth(Double.MAX_VALUE);
         site.setMinWidth(0);
         site.setOnShowing(e -> { if (catalog == null) Platform.runLater(() -> library(true)); });
-        var collection = browser.node();
-        var apiList = column(site,wrap(button("ops-hosts","登记现场",() -> library(true)),
-                button("ops-collection","模板管理",() -> library(false))),
-                fill(collection),
-                wrap(button("ops-blank","＋ 新建请求",() -> request(null)),button("ops-history-open","联调记录",this::history)));
-        var toolsList = scroll(column(title("本地工具"),
-                button("ops-sign","签名核对",() -> offline(null)),
-                button("ops-json","JSON 与报文比对",() -> tools(0,"")),
-                button("ops-time","时间戳换算",() -> tools(1,"")),
-                button("ops-logs","日志与配置比对",() -> tools(2,"")),
-                button("ops-receive","接收交接单",this::receive),
-                button("ops-acceptance","现场验收",() -> release(null))));
-        stack.getChildren().addAll(data,apiList,toolsList);
-        group.selectedToggleProperty().addListener((o,old,value) -> {
-            if (value == null) { if (old != null) old.setSelected(true); return; }
-            show(data,value == db);
-            show(apiList,value == api);
-            show(toolsList,value == tools);
-            if (value == api && catalog != null) refresh();
-        });
-        api.setOnAction(e -> { if (catalog == null) library(false); });
-        showData.run();
-        var sidebar = new VBox(nav,fill(stack));
-        sidebar.setId("ops-sidebar");
-        sidebar.setMinWidth(177);
-        return sidebar;
-    }
 
-    private static ToggleButton toggle(String id, String name, ToggleGroup group) {
-        var b = new ToggleButton(name);
-        b.setId(id);
-        b.setToggleGroup(group);
-        b.setMaxWidth(Double.MAX_VALUE);
-        return fill(b);
+        var create = WorkspaceIcon.PLUS.on(button("ops-blank","",() -> request(null)));
+        create.setTooltip(new Tooltip("新建请求"));
+        create.setAccessibleText("新建请求");
+        var header = row(fill(title("请求集合")),create);
+        var collection = browser.node();
+        var hosts = button("ops-hosts","环境管理",() -> library(true));
+        var manage = button("ops-collection","模板管理",() -> library(false));
+        var history = navigation.link("ops-history-open","请求记录",WorkspaceIcon.HISTORY,this::history);
+        var apiList = column(header,fill(collection),history,new Separator(),site,wrap(hosts,manage));
+        apiList.getStyleClass().add("workspace-resources");
+
+        var toolsList = scroll(column(title("调试工具"),
+                navigation.link("ops-sign","签名核对",WorkspaceIcon.SIGN,() -> offline(null)),
+                navigation.link("ops-json","JSON 与报文比对",WorkspaceIcon.DIFF,() -> tools(0,"")),
+                navigation.link("ops-time","时间戳换算",WorkspaceIcon.TIME,() -> tools(1,"")),
+                navigation.link("ops-logs","日志与配置",WorkspaceIcon.LOGS,() -> tools(2,"")),
+                new Separator(),title("交接与验收"),
+                navigation.link("ops-receive","接收交接单",WorkspaceIcon.INBOX,this::receive),
+                navigation.link("ops-acceptance","现场验收",WorkspaceIcon.CHECK,() -> release(null))));
+        toolsList.getStyleClass().add("workspace-resources");
+        return navigation.sidebar((TabPane)tabs.getNode(),data,apiList,toolsList,() -> {
+            if (catalog == null && pages.stream().noneMatch(ApiRequestPane.class::isInstance)) request(null,null);
+        });
     }
 }

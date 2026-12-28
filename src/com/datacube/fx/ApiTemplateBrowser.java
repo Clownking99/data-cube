@@ -96,7 +96,15 @@ final class ApiTemplateBrowser {
         return box;
     }
 
-    Node start() { return new StackPane(browse,recentMenu); }
+    Node start() {
+        WorkspaceIcon.HISTORY.on(browse);
+        WorkspaceIcon.HISTORY.on(recentMenu);
+        browse.getStyleClass().add("workspace-link");
+        recentMenu.getStyleClass().add("workspace-link");
+        var actions = new StackPane(browse,recentMenu);
+        actions.setAlignment(javafx.geometry.Pos.CENTER_LEFT);
+        return actions;
+    }
 
     Node node() {
         var table = new StackPane(tree,empty);

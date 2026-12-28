@@ -125,7 +125,7 @@ final class ApiLibraryPane extends OpsPage {
                         button("api-site-open","新建请求",() -> attempt(() -> owner.request(null,requireSelected()))),
                         button("api-site-remove","移除现场",() -> attempt(this::remove))),
                 field("客户现场",site),field("环境级别",environment),field("服务别名",name),
-                field("服务根地址",address),field("内网代理",proxy),
+                field("服务根地址",address),field("HTTP 代理",proxy),
                 hint("仅登记已获授权的服务。API 代理单独配置。生产与携带凭据的请求要求 HTTPS。"),
                 wrap(button("api-site-ca","选择本机 CA…",() -> attempt(this::pickCa)),
                         button("api-site-system","恢复默认信任",() -> trust("",""))),ca,

@@ -49,31 +49,165 @@
     -fx-highlight-text-fill: white;
 }
 
-/* ── 顶部工具栏 ── */
+/* 主窗口。导航和文档标签反映当前位置，资源选择仅影响新建的标签。 */
+.workspace-shell {
+    -fx-background-color: -brand-bg;
+    -fx-font-family: "Microsoft YaHei UI";
+    -fx-font-size: 13px;
+}
+.workspace-brand, .welcome-heading { -fx-text-fill: -brand-fg; }
+.workspace-icon {
+    -fx-stroke: -brand-fg-dim;
+    -fx-stroke-width: 1.9;
+    -fx-stroke-line-join: round;
+    -fx-stroke-line-cap: round;
+    -fx-fill: transparent;
+}
+.workspace-brand {
+    -fx-font-family: "Segoe UI";
+    -fx-font-weight: bold;
+    -fx-font-size: 17px;
+    -fx-padding: 0 8 2 1;
+}
 .top-bar {
-    -fx-background-color: -brand-surface;
-    -fx-border-color: transparent transparent -brand-border transparent;
+    -fx-background-color: -brand-bg;
+    -fx-border-color: -brand-border;
     -fx-border-width: 0 0 1 0;
 }
-
-/* 顶栏按钮：扁平风格 + 主题色悬停，与工具栏融为一体 */
-.top-bar .button {
-    -fx-background-color: transparent;
+.workspace-shell .button, .workspace-shell .menu-button, .workspace-shell .combo-box,
+.ops-page .button, .ops-page .menu-button, .ops-page .combo-box {
+    -fx-background-color: -workspace-line, -brand-bg;
+    -fx-background-insets: 0, 1;
+    -fx-background-radius: 5, 4;
     -fx-text-fill: -brand-fg;
-    -fx-background-radius: 6;
-    -fx-padding: 4 10 4 10;
     -fx-cursor: hand;
 }
-.top-bar .button:hover {
-    -fx-background-color: rgba(108, 92, 231, 0.14);
+.workspace-shell .button:hover, .workspace-shell .menu-button:hover, .workspace-shell .combo-box:hover,
+.ops-page .button:hover, .ops-page .menu-button:hover, .ops-page .combo-box:hover {
+    -fx-background-color: -workspace-line, -workspace-hover;
 }
-.top-bar .button:armed {
-    -fx-background-color: rgba(108, 92, 231, 0.24);
+.workspace-shell .button:armed, .ops-page .button:armed {
+    -fx-background-color: -workspace-line, -workspace-selected;
 }
-.top-bar .separator .line {
+.workspace-shell .button:focused, .workspace-shell .menu-button:focused, .workspace-shell .combo-box:focused,
+.ops-page .button:focused, .ops-page .menu-button:focused, .ops-page .combo-box:focused {
+    -fx-background-color: -brand-accent,-brand-bg;
+}
+.workspace-shell .text-field, .ops-page .text-field {
+    -fx-background-color: -workspace-line, -brand-bg;
+    -fx-background-insets: 0, 1;
+    -fx-background-radius: 5, 4;
+    -fx-prompt-text-fill: -brand-fg-dim;
+    -fx-text-fill: -brand-fg;
+}
+.workspace-shell .text-field:focused, .ops-page .text-field:focused {
+    -fx-background-color: -brand-accent, -brand-bg;
+}
+.workspace-shell .combo-box > .list-cell, .ops-page .combo-box > .list-cell {
+    -fx-text-fill: -brand-fg;
+    -fx-background-color: transparent;
+}
+.workspace-shell .menu-button > .arrow-button > .arrow,
+.workspace-shell .combo-box > .arrow-button > .arrow { -fx-background-color: -brand-fg-muted; }
+.top-bar .button, .top-bar .menu-button, .ops-navigation .toggle-button,
+.workspace-shell .workspace-link, #ops-blank {
+    -fx-background-color: transparent;
+    -fx-background-insets: 0;
+    -fx-background-radius: 5;
+    -fx-padding: 6 9;
+    -fx-cursor: hand;
+    -fx-text-fill: -brand-fg;
+}
+.top-bar .menu-button { -fx-padding: 2 3 2 0; }
+.top-bar .menu-button > .label { -fx-padding: 4 5 4 8; }
+.top-bar .menu-button > .arrow-button { -fx-padding: 4 4; }
+.ops-navigation .toggle-button {
+    -fx-font-size: 14px;
+    -fx-padding: 6 12;
+    -fx-text-fill: -brand-fg-dim;
+}
+.workspace-shell .workspace-link {
+    -fx-padding: 7 10;
+    -fx-graphic-text-gap: 10;
+    -fx-font-size: 14px;
+}
+.top-bar .button:hover, .top-bar .menu-button:hover, .ops-navigation .toggle-button:hover,
+.workspace-shell .workspace-link:hover, #ops-blank:hover { -fx-background-color: -workspace-hover; }
+.ops-navigation .toggle-button:selected, .workspace-link:current, .workspace-shell .workspace-link:current {
+    -fx-background-color: -workspace-selected;
+    -fx-text-fill: -brand-accent;
+    -fx-font-weight: bold;
+}
+.ops-navigation .toggle-button:selected .workspace-icon, .workspace-link:current .workspace-icon,
+.workspace-link:hover .workspace-icon, .top-bar .button:hover .workspace-icon { -fx-stroke: -brand-accent; }
+.top-bar .button:focused, .top-bar .menu-button:focused, .ops-navigation .toggle-button:focused,
+.workspace-shell .workspace-link:focused, #ops-blank:focused {
+    -fx-background-color: -brand-accent, -brand-bg;
+    -fx-background-insets: 0, 1;
+    -fx-background-radius: 5, 4;
+}
+.ops-navigation .toggle-button:selected:focused, .workspace-shell .workspace-link:current:focused {
+    -fx-background-color: -brand-accent, -workspace-selected;
+}
+.workspace-split, .workspace-split > .split-pane-divider, .ops-page .split-pane {
+    -fx-background-color: -brand-bg;
+    -fx-padding: 0;
+}
+.workspace-split > .split-pane-divider, .ops-page .split-pane > .split-pane-divider {
+    -fx-background-color: -brand-border;
+    -fx-background-insets: 0 2;
+    -fx-padding: 0 2 0 3;
+}
+.ops-page .split-pane:vertical > .split-pane-divider {
+    -fx-background-insets: 2 0;
+    -fx-padding: 2 0 3 0;
+}
+.workspace-split > .split-pane-divider:hover, .ops-page .split-pane > .split-pane-divider:hover {
+    -fx-background-color: -brand-accent;
+}
+.workspace-tabs > .tab-header-area { -fx-padding: 0; }
+.workspace-tabs > .tab-header-area > .tab-header-background {
+    -fx-background-color: -brand-border, -workspace-surface;
+    -fx-background-insets: 0, 0 0 1 0;
+}
+.workspace-tabs > .tab-header-area > .headers-region > .tab {
+    -fx-padding: 8 14 9 14;
+    -fx-background-radius: 0;
+    -fx-background-color: -brand-border, -workspace-surface;
+    -fx-background-insets: 0, 0 1 1 0;
+}
+.workspace-tabs > .tab-header-area > .headers-region > .tab:hover {
+    -fx-background-color: -brand-border, -workspace-hover;
+}
+.workspace-tabs > .tab-header-area > .headers-region > .tab:selected {
+    -fx-background-color: -brand-border, -brand-accent, -brand-bg;
+    -fx-background-insets: 0, 0 1 0 0, 2 1 0 0;
+}
+.workspace-tabs > .tab-header-area .tab .tab-label { -fx-text-fill: -brand-fg-dim; }
+.workspace-tabs > .tab-header-area .tab:selected .tab-label { -fx-text-fill: -brand-fg; -fx-font-weight: bold; }
+.workspace-tabs > .tab-header-area .tab-close-button { -fx-background-color: -brand-fg-muted; }
+.workspace-tabs > .tab-header-area .tab-close-button:hover { -fx-background-color: -status-error; }
+#ops-sidebar, #ops-sidebar .workspace-resources, #ops-sidebar .workspace-resources > .viewport,
+#ops-sidebar .tree-view, #ops-sidebar .tree-cell { -fx-background-color: -workspace-surface; }
+#ops-sidebar .tree-view { -fx-padding: 2 0; }
+#ops-sidebar .tree-cell { -fx-cell-size: 29; -fx-text-fill: -brand-fg; }
+#ops-sidebar .tree-cell:filled:hover { -fx-background-color: -workspace-hover; }
+#ops-sidebar .tree-cell:filled:selected { -fx-background-color: -workspace-selected; -fx-text-fill: -brand-accent; }
+#ops-sidebar .tree-cell .tree-disclosure-node .arrow { -fx-background-color: -brand-fg-dim; }
+#ops-sidebar .tree-view:focused .tree-cell:filled:focused { -fx-underline: true; }
+#ops-sidebar .workspace-resources { -fx-padding: 12 10; }
+#ops-sidebar .scroll-pane.workspace-resources { -fx-padding: 0; }
+#ops-sidebar .ops-title { -fx-padding: 4 6; }
+#ops-sidebar .text-field { -fx-padding: 6 8; }
+#ops-sidebar .separator .line, .workspace-welcome .separator .line {
     -fx-border-color: -brand-border;
-    -fx-border-width: 0 1 0 0;
+    -fx-border-width: 1 0 0 0;
 }
+.workspace-welcome .welcome-heading { -fx-font-weight: bold; -fx-font-size: 27px; }
+.workspace-welcome .welcome-actions .button { -fx-font-size: 14px; -fx-padding: 9 17; }
+.workspace-welcome .workspace-link { -fx-padding: 6 8; }
+.workspace-welcome .menu-button.workspace-link { -fx-padding: 1 0; }
+.workspace-welcome .ops-title { -fx-padding: 0 8 6 8; }
 
 .brand-title {
     -fx-font-size: 15px;
@@ -118,24 +252,7 @@
     -fx-padding: 6 10;
 }
 
-/* Local operations and request editors use the same semantic palette as the database workspace. */
-.ops-navigation {
-    -fx-padding: 7 8;
-    -fx-background-color: -brand-surface;
-    -fx-border-color: transparent transparent -brand-border transparent;
-}
-.ops-navigation .toggle-button {
-    -fx-background-color: transparent;
-    -fx-background-radius: 5;
-    -fx-text-fill: -brand-fg-dim;
-    -fx-padding: 4 7;
-    -fx-cursor: hand;
-}
-.ops-navigation .toggle-button:selected {
-    -fx-background-color: -brand-bg;
-    -fx-text-fill: -brand-accent;
-    -fx-font-weight: bold;
-}
+/* 请求、响应与本机工具 */
 .ops-page { -fx-background-color: -brand-bg; }
 .ops-page .text-input, #ops-sidebar .combo-box, #ops-template-filter { -fx-prompt-text-fill: -brand-fg-dim; }
 #ops-templates .tree-cell { -fx-indent: 12px; }
@@ -151,59 +268,94 @@
 #ops-json-rows .ops-change-path { -fx-font-family: "Consolas", "Microsoft YaHei", monospace; }
 #ops-json-rows .list-cell:selected .label { -fx-text-fill: -fx-text-background-color; }
 .ops-title { -fx-font-weight: bold; -fx-font-size: 14px; -fx-text-fill: -brand-fg; }
-.ops-hint { -fx-text-fill: -brand-fg-dim; -fx-font-size: 12px; }
-.ops-primary {
-    -fx-background-color: -brand-accent-solid;
-    -fx-text-fill: white;
-    -fx-padding: 5 13;
+.ops-page .ops-hint, #ops-sidebar .ops-hint, .ops-hint { -fx-text-fill: -brand-fg-dim; -fx-font-size: 12px; }
+.ops-page .button.ops-primary, .workspace-shell .button.ops-primary {
+    -fx-background-color: -workspace-primary;
+    -fx-background-insets: 0;
     -fx-background-radius: 5;
-    -fx-cursor: hand;
+    -fx-text-fill: white;
+    -fx-padding: 6 14;
     -fx-font-weight: bold;
 }
-.ops-primary:hover { -fx-background-color: derive(-brand-accent-solid,-10%); }
-.ops-primary:focused { -fx-border-color: -brand-accent; -fx-border-radius: 5; }
+.ops-primary .workspace-icon { -fx-stroke: white; }
+.ops-page .button.ops-primary:hover, .workspace-shell .button.ops-primary:hover {
+    -fx-background-color: derive(-workspace-primary,-12%);
+}
+.ops-page .button.ops-primary:focused, .workspace-shell .button.ops-primary:focused {
+    -fx-background-color: -brand-accent, -brand-bg, -workspace-primary;
+    -fx-background-insets: -2, -1, 0;
+    -fx-background-radius: 7,6,5;
+}
 .ops-notice {
     -fx-padding: 6 10;
     -fx-font-size: 12px;
     -fx-text-fill: -brand-fg;
     -fx-background-color: -brand-surface;
 }
-.ops-warning { -fx-text-fill: -warn-fg; -fx-background-color: -warn-bg; }
-.ops-production, .ops-production .list-cell {
+.workspace-shell .ops-warning, .ops-warning { -fx-text-fill: -warn-fg; -fx-background-color: -warn-bg; }
+.ops-production, .ops-page .combo-box.ops-production > .list-cell, .ops-production .list-cell {
     -fx-text-fill: -danger-fg; -fx-background-color: -danger-bg; -fx-font-weight: bold;
 }
 #api-result { -fx-font-weight: bold; }
-.ops-card {
-    -fx-background-color: -brand-bg;
-    -fx-background-radius: 8;
-    -fx-border-color: -brand-border;
-    -fx-border-radius: 8;
-    -fx-padding: 15;
+.ops-page .button.ops-action { -fx-padding: 5 10; }
+.ops-page .combo-box > .list-cell { -fx-padding: 5 8; }
+.ops-page .text-field { -fx-padding: 6 9; }
+.ops-page .tab-pane > .tab-header-area { -fx-padding: 0 0 0 6; }
+.ops-page .tab-pane > .tab-header-area > .tab-header-background {
+    -fx-background-color: -brand-border, -brand-bg;
+    -fx-background-insets: 0, 0 0 1 0;
 }
-.ops-page .button.ops-action, .ops-card .button.ops-action {
-    -fx-background-color: -brand-surface;
-    -fx-border-color: -brand-border;
-    -fx-text-fill: -brand-fg;
-    -fx-padding: 4 9;
-    -fx-border-radius: 5;
-    -fx-background-radius: 5;
-    -fx-cursor: hand;
-}
-.ops-page .button.ops-action:hover, .ops-card .button.ops-action:hover { -fx-border-color: -brand-accent; }
-.ops-page .tab-pane > .tab-header-area > .tab-header-background { -fx-background-color: -brand-surface; }
 .ops-page .tab-pane > .tab-header-area > .headers-region > .tab {
+    -fx-background-color: transparent;
+    -fx-background-radius: 0;
+    -fx-padding: 7 11 8 11;
+}
+.ops-page .tab-pane > .tab-header-area > .headers-region > .tab:hover {
     -fx-background-color: -brand-surface;
-    -fx-padding: 4 10 5 10;
 }
 .ops-page .tab-pane > .tab-header-area > .headers-region > .tab:selected {
-    -fx-border-width: 0 0 2 0;
-    -fx-border-color: -brand-accent;
-    -fx-background-color: -brand-bg;
+    -fx-background-color: -brand-accent, -brand-bg;
+    -fx-background-insets: 0, 0 0 2 0;
 }
+.ops-page .tab .tab-label { -fx-text-fill: -brand-fg-dim; }
 .ops-page .tab:selected .tab-label { -fx-text-fill: -brand-accent; -fx-font-weight: bold; }
-.ops-page .split-pane { -fx-padding: 0; -fx-background-color: -brand-bg; }
-.ops-page .split-pane-divider { -fx-background-color: -brand-border; -fx-padding: 0 2 0 1; }
-.ops-page .split-pane:vertical > .split-pane-divider { -fx-padding: 1 0 2 0; }
 .ops-page .scroll-pane, .ops-page .scroll-pane > .viewport { -fx-background-color: -brand-bg; }
 .ops-page .text-area .scroll-pane > .viewport { -fx-background-color: -code-bg; }
 .ops-page .ops-warning { -fx-padding: 6 9; -fx-background-radius: 5; }
+
+/* Shared HTTP target row and the offline byte comparison. */
+.ops-page .api-top { -fx-padding: 12 16 10 16; -fx-spacing: 10; }
+.ops-page .api-top:compact { -fx-padding: 6 10; -fx-spacing: 5; }
+.api-top:compact .check-verdict { -fx-padding: 4 8; -fx-spacing: 1; }
+.api-top:compact .ops-title { -fx-font-size: 13px; }
+.ops-page .workspace-page-title { -fx-font-size: 16px; }
+.api-address-bar .button, .api-address-bar .combo-box, .api-address-bar .text-field {
+    -fx-min-height: 36;
+    -fx-font-size: 14px;
+}
+.ops-page .text-field.api-address { -fx-font-family: "Consolas"; -fx-font-size: 15px; }
+.ops-page .combo-box.api-verb > .list-cell { -fx-font-weight: bold; -fx-text-fill: -workspace-post; }
+.ops-page .combo-box.api-verb:get > .list-cell { -fx-text-fill: -workspace-get; }
+.check-verdict {
+    -fx-padding: 9 12;
+    -fx-background-color: -brand-surface;
+    -fx-background-radius: 6;
+}
+.check-verdict.check-matched { -fx-background-color: -workspace-success; }
+.check-verdict.check-matched .ops-title { -fx-text-fill: -workspace-get; }
+.check-verdict.check-mismatch { -fx-background-color: -warn-bg; }
+.check-verdict.check-mismatch .ops-title { -fx-text-fill: -warn-fg; }
+#check-use-seconds { -fx-text-fill: -brand-accent; -fx-font-weight: bold; }
+#check-actual, #check-expected { -fx-highlight-fill: -brand-accent-solid; -fx-highlight-text-fill: white; }
+.ops-page .text-area.ops-code {
+    -fx-font-family: "Consolas";
+    -fx-font-size: 14px;
+    -fx-background-color: -brand-border;
+    -fx-background-insets: 0;
+    -fx-background-radius: 5;
+    -fx-padding: 1;
+}
+.ops-page .text-area.ops-code:focused { -fx-background-color: -brand-accent; }
+.ops-page .text-area.ops-code .content { -fx-background-insets: 0; -fx-background-radius: 4; -fx-padding: 10; }
+.ops-page .text-area.ops-code .text { -fx-line-spacing: 2; }
+.workspace-welcome .welcome-actions .button.ops-primary { -fx-padding: 9 17; -fx-font-size: 14px; }
