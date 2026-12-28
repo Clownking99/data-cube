@@ -48,6 +48,40 @@ class ApiResponseViewerTest {
         return response(text,State.RESPONSE,text.getBytes(StandardCharsets.UTF_8).length);
     }
 
+    @Test void distinguishesEmptyResponsesFromIncompleteReadsWithoutPuttingHintsInThePayload() throws Exception {
+        var p = call(Panel::new);
+        call(() -> {
+            try {
+                for (var state : new State[]{State.TRANSPORT,State.CANCELLED,State.TIMEOUT,State.HEADERS,
+                        State.METADATA,State.FORMAT,State.LIMIT,State.ENCODING}) {
+                    var result = response("",state,0);
+                    p.viewer.display(result,false);
+                    assertTrue(p.raw.getText().isEmpty());
+                    assertTrue(p.viewer.format().isDisabled());
+                    String prompt = p.raw.getPromptText();
+                    switch (state) {
+                        case FORMAT, METADATA -> assertTrue(prompt.contains("没有正文"),prompt);
+                        case HEADERS -> assertTrue(prompt.contains("未读取"),prompt);
+                        case LIMIT -> assertTrue(prompt.contains("超出"),prompt);
+                        case ENCODING -> assertTrue(prompt.contains("编码"),prompt);
+                        default -> {
+                            assertTrue(prompt.contains("读取中断"),prompt);
+                            assertFalse(result.displaySummary().contains("0 字节"));
+                        }
+                    }
+                }
+                p.viewer.display(json("{\"ok\":true}"),false);
+                assertEquals("",p.raw.getPromptText());
+                p.viewer.display(json("{\"private\":true}"),true);
+                assertTrue(p.raw.getText().isEmpty());
+                assertTrue(p.raw.getPromptText().contains("不再显示"));
+                p.viewer.clear();
+                assertTrue(p.raw.getPromptText().contains("发送后"));
+                return null;
+            } finally { p.finalizeOnFx(); }
+        });
+    }
+
     @Test void searchesNonOverlappingValuesInTheSelectedViewAndResetsWithTheReceipt() throws Exception {
         var p = call(Panel::new);
         try {

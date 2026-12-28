@@ -259,6 +259,47 @@ class ApiQuickRequestTest {
         });
     }
 
+    @Test void optionsWithXmlDisplaysSearchableTextAndKeepsBusinessUnknown() throws Exception {
+        var count = new AtomicInteger();
+        var xml = "<protocol><name>仓库</name></protocol>";
+        var bytes = xml.getBytes(StandardCharsets.UTF_8);
+        var peer = HttpServer.create(new InetSocketAddress("127.0.0.1",0),0);
+        peer.createContext("/",e -> {
+            try (e) {
+                count.incrementAndGet();
+                e.getResponseHeaders().set("Content-Type","application/xml; charset=UTF-8");
+                e.sendResponseHeaders(200,bytes.length);
+                e.getResponseBody().write(bytes);
+            }
+        });
+        peer.start();
+        try {
+            open((title,details) -> true);
+            call(() -> {
+                input("path").setText("http://127.0.0.1:"+peer.getAddress().getPort()+"/help");
+                choose("method","OPTIONS");
+                fire("send");
+                return null;
+            });
+            idle();
+            call(() -> {
+                assertEquals(0,find("results",TabPane.class).getSelectionModel().getSelectedIndex());
+                String status = find("result",Label.class).getText();
+                assertTrue(status.contains("UTF-8 文本") && status.contains("业务结果未知"),status);
+                assertTrue(status.contains(bytes.length+" 字节"));
+                assertEquals(xml,input("response").getText());
+                assertTrue(button("response-format").isDisabled());
+                fire("response-find");
+                input("response-filter").setText("仓库");
+                assertEquals("仓库",input("response").getSelectedText());
+                assertFalse(input("handoff").getText().contains("仓库"));
+                assertTrue(input("handoff").getText().contains("未声明 JSON 或无正文"));
+                return null;
+            });
+            assertEquals(1,count.get());
+        } finally { peer.stop(0); }
+    }
+
     @Test void headerInspectionSelectsHeadersAndDeleteNeverInheritsAQueryPermitOrOldPayload() throws Exception {
         var sent = new java.util.concurrent.CopyOnWriteArrayList<String>();
         var prompts = new AtomicInteger();
@@ -314,6 +355,7 @@ class ApiQuickRequestTest {
                     assertTrue(input("response-headers").getText().contains("GET, PATCH, DELETE"));
                     assertFalse(input("response-headers").getText().contains("PRIVATE"));
                     assertTrue(input("response").getText().isEmpty());
+                    assertTrue(input("response").getPromptText().contains("没有正文"));
                     assertTrue(find("result",Label.class).getText().contains("已收到响应头"));
                     assertFalse(button("send").isDisabled());
                     return null;

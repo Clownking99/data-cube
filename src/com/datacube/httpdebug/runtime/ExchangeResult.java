@@ -141,8 +141,27 @@ public record ExchangeResult(Instant started, long millis, int httpStatus, State
         return summary(httpStatus,state,dispatched,business,millis,released);
     }
 
+    /** Keep local body diagnostics out of the stable handoff vocabulary. */
+    public String displaySummary() {
+        String label = state == State.FORMAT ? (bodyBytes == 0 ? "无响应正文" : "按 UTF-8 文本显示") : state.label;
+        String summary = summary(httpStatus,state,dispatched,business,millis,released,label);
+        if (httpStatus == 0) return summary;
+        return switch (state) {
+            case RESPONSE, METADATA, FORMAT, INVALID_JSON, ENCODING, LIMIT ->
+                    summary + " · " + bodyBytes + " 字节"
+                            + (bodyBytes > JsonMessage.DISPLAY_BYTES && !text.isEmpty() ? " · 正文仅预览前 256 KiB" : "");
+            // A failed read retains no payload. Its byte count is unknown, even after HTTP 200.
+            default -> summary;
+        };
+    }
+
     static String summary(int httpStatus, State state, boolean dispatched,
                           RequestRecipe.Business business, long millis, boolean released) {
+        return summary(httpStatus,state,dispatched,business,millis,released,state.label);
+    }
+
+    private static String summary(int httpStatus, State state, boolean dispatched,
+                                  RequestRecipe.Business business, long millis, boolean released, String label) {
         String status = httpStatus == 0 ? "" : "HTTP " + httpStatus + " · ";
         String detail = !dispatched ? "尚未发送" : switch (business) {
             case ACCEPTED -> "业务通过";
@@ -151,7 +170,7 @@ public record ExchangeResult(Instant started, long millis, int httpStatus, State
                     httpStatus >= 300 && httpStatus < 400 ? "未跟随跳转" :
                     state == State.METADATA ? "未判断业务结果" : "业务结果未知";
         };
-        return status + state.label + " · " + detail + " · " + millis + " ms"
+        return status + label + " · " + detail + " · " + millis + " ms"
                 + (!released ? " · 后台未完全释放" : "");
     }
 

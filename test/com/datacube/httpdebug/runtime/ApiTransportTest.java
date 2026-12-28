@@ -186,6 +186,7 @@ class ApiTransportTest {
         if (path.equals("/stop")) {
             assertEquals(200,result.httpStatus(),result.summary());
             assertTrue(durations.readingNanos() >= 0);
+            assertFalse(result.displaySummary().contains("0 字节"));
         }
         assertEquals(1, hits.get());
         assertTrue(result.unknownEffect());

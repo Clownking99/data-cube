@@ -111,7 +111,11 @@ final class ApiResponseViewer {
 
     void display(ExchangeResult result, boolean stale) {
         clear();
-        if (stale) return;
+        if (stale) {
+            raw.setPromptText("目标或许可已变化，原响应不再显示");
+            return;
+        }
+        raw.setPromptText(result.text().isEmpty() ? emptyBody(result) : "");
         raw.setWrapText(result.text().length() <= 16_384);
         raw.setText(result.text().replace("\r\n","\n").replace('\r','\n'));
         raw.positionCaret(0);
@@ -119,6 +123,17 @@ final class ApiResponseViewer {
                 && result.bodyBytes() <= JsonMessage.DISPLAY_BYTES;
         format.setDisable(!complete);
         format.setTooltip(new Tooltip(complete ? "查看缩进排版，不改变响应原文" : "需完整的 JSON 响应，最多 256 KiB"));
+    }
+
+    private static String emptyBody(ExchangeResult result) {
+        if (!result.dispatched()) return "本次未发送";
+        return switch (result.state()) {
+            case METADATA, FORMAT -> "本次响应没有正文，可查看响应头";
+            case HEADERS -> "响应头超出限额，未读取正文";
+            case LIMIT -> "正文超出读取上限，未保留不完整内容";
+            case ENCODING -> "无法显示此编码或压缩格式，请核对响应头";
+            default -> result.httpStatus() == 0 ? "未收到响应正文" : "正文读取中断，未保留不完整内容";
+        };
     }
 
     void clear() {

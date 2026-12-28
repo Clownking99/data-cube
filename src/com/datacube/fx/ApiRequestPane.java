@@ -674,8 +674,7 @@ final class ApiRequestPane extends OpsPage {
         boolean stale = rev != revision;
         if (!result.released()) { failedRelease(); blocked = true; }
         uncertain = result.unknownEffect() && risk != Risk.QUERY;
-        lastSummary = result.summary()+(result.httpStatus()==0 ? "" : " · "+result.bodyBytes()+" 字节")
-                +(result.bodyBytes() > JsonMessage.DISPLAY_BYTES && !result.text().isEmpty() ? " · 正文仅预览前 256 KiB" : "");
+        lastSummary = result.displaySummary();
         summary.setText(lastSummary+(stale ? " · 旧绑定" : ""));
         summary.getStyleClass().removeAll("api-accepted","api-rejected");
         if (!stale && result.released() && result.business() == RequestRecipe.Business.ACCEPTED) {
@@ -691,7 +690,7 @@ final class ApiRequestPane extends OpsPage {
         resultTabs.getSelectionModel().selectFirst();
         headers.setText(stale ? "" : result.responseHeaders());
         var s = result.sent();
-        if (!stale && s != null && RequestMethod.parse(s.method()).metadata() && !result.responseHeaders().isEmpty()) {
+        if (!stale && result.state() == ExchangeResult.State.METADATA && !result.responseHeaders().isEmpty()) {
             resultTabs.getSelectionModel().select(1);
         }
         observed = null;

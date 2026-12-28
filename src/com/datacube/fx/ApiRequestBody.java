@@ -13,7 +13,7 @@ import java.util.EnumMap;
 
 import static com.datacube.fx.OpsUi.*;
 
-/** Each format owns its draft. Only the visible editor supplies bytes to a POST request. */
+/** Each format owns its draft. A body-capable method sends only the active format. */
 final class ApiRequestBody {
     private final ComboBox<BodyType> type = choice("api-body-type",BodyType.JSON,BodyType.values(),t -> switch (t) {
         case JSON -> "JSON";

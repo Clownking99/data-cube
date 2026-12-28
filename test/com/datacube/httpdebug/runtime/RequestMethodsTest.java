@@ -75,6 +75,8 @@ class RequestMethodsTest {
             assertTrue(result.responseHeaders().contains("GET, HEAD, PUT, PATCH, DELETE, OPTIONS"));
             assertFalse(result.responseHeaders().contains("PRIVATE"));
             assertEquals(metadata ? ExchangeResult.State.METADATA : ExchangeResult.State.FORMAT,result.state());
+            assertTrue(result.displaySummary().contains(metadata ? "已收到响应头" : "无响应正文"));
+            assertTrue(result.displaySummary().endsWith(" · 0 字节"));
             assertEquals(method,result.sent().method());
             String note = result.handoff(Environment.TEST,risk,null);
             assertFalse(note.contains("PRIVATE"));
