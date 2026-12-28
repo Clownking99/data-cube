@@ -90,8 +90,8 @@ final class OpsUtilitiesPane extends OpsPage {
             hideDifferences();
             status("字段比对忽略对象顺序，数组按下标对齐。字节比对保留空格与换行。");
         };
-        before = new ApiMessageEditor(this,"ops-left",changed);
-        after = new ApiMessageEditor(this,"ops-right",changed);
+        before = new ApiMessageEditor(this,"ops-left",changed,"基准");
+        after = new ApiMessageEditor(this,"ops-right",changed,"对照");
         if (initial == 0) before.load(source);
         var check = button("ops-json-check","校验左侧 JSON",() -> attempt(() -> {
             JsonMessage.parse(before.raw());
@@ -129,7 +129,7 @@ final class OpsUtilitiesPane extends OpsPage {
             if (messageRevision != revision) { warning("报文已修改，请重新比对"); return; }
             if (report.total() == 0) { status(report.summary()); return; }
             comparison.getItems().add(differences);
-            comparison.setDividerPositions(.60);
+            comparison.setDividerPositions(.57);
             differences.render(report);
             status("左侧为基准。选择差异可定位原文，新增或移除只定位存在的一侧。数组按下标比对。");
         });

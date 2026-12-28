@@ -4,7 +4,9 @@ import com.datacube.httpdebug.tools.JsonComparison;
 import com.datacube.httpdebug.tools.JsonComparison.Change;
 import com.datacube.httpdebug.tools.JsonComparison.Kind;
 import javafx.geometry.Insets;
+import javafx.geometry.Pos;
 import javafx.scene.control.*;
+import javafx.scene.layout.HBox;
 import javafx.scene.layout.VBox;
 
 import java.util.Locale;
@@ -34,14 +36,7 @@ final class OpsJsonDiffView extends VBox {
         rows.setId("ops-json-rows");
         rows.setMinSize(0,30);
         rows.setPrefHeight(130);
-        rows.setCellFactory(list -> new ListCell<>() {
-            @Override protected void updateItem(Change change, boolean empty) {
-                super.updateItem(change,empty);
-                String text = empty || change == null ? null : change.describe();
-                setText(text);
-                setTooltip(text == null || text.length() < 44 ? null : new Tooltip(text));
-            }
-        });
+        rows.setCellFactory(list -> new ChangeCell());
         rows.getSelectionModel().selectedItemProperty().addListener((o,a,b) -> {
             if (locate != null) locate.accept(b);
         });
@@ -50,6 +45,51 @@ final class OpsJsonDiffView extends VBox {
         var controls = row(kind,fill(filter),count);
         if (close != null) controls.getChildren().add(button("ops-json-hide","收起",close));
         getChildren().addAll(summary,controls,fill(rows));
+    }
+
+    /** A long key can elide in the middle without pushing the compared types off screen. */
+    private static final class ChangeCell extends ListCell<Change> {
+        private final Label operation = new Label();
+        private final Label path = new Label();
+        private final Label types = new Label();
+        private final HBox columns = row(operation,fill(path),types);
+
+        ChangeCell() {
+            operation.setMinWidth(72);
+            operation.getStyleClass().add("ops-change-kind");
+            path.setMaxWidth(Double.MAX_VALUE);
+            path.setMinWidth(0);
+            path.setTextOverrun(OverrunStyle.CENTER_ELLIPSIS);
+            path.setMnemonicParsing(false);
+            path.getStyleClass().add("ops-change-path");
+            types.setMinWidth(135);
+            types.setAlignment(Pos.CENTER_RIGHT);
+            columns.prefWidthProperty().bind(widthProperty().subtract(24));
+            setPrefWidth(0);
+            setContentDisplay(ContentDisplay.GRAPHIC_ONLY);
+        }
+
+        @Override protected void updateItem(Change change, boolean empty) {
+            super.updateItem(change,empty);
+            if (empty || change == null) {
+                operation.setText(null);
+                path.setText(null);
+                types.setText(null);
+                setGraphic(null);
+                setAccessibleText(null);
+                setTooltip(null);
+                return;
+            }
+            operation.setText(change.kind().label);
+            path.setText(change.path());
+            types.setText(change.before()+"  →  "+change.after());
+            setGraphic(columns);
+            setAccessibleText(change.describe());
+            var tip = new Tooltip(change.describe());
+            tip.setMaxWidth(540);
+            tip.setWrapText(true);
+            setTooltip(tip);
+        }
     }
 
     void render(JsonComparison next) {

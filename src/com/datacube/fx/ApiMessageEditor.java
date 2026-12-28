@@ -22,12 +22,19 @@ final class ApiMessageEditor {
     private final PauseTransition debounce = new PauseTransition(Duration.millis(180));
     private final Node node;
     private final javafx.scene.layout.FlowPane actions;
+    private final String caption;
     private String original;
     private boolean loading;
 
     ApiMessageEditor(OpsPage page, String id, Runnable changed) {
+        this(page,id,changed,"");
+    }
+
+    ApiMessageEditor(OpsPage page, String id, Runnable changed, String caption) {
         this.changed = changed;
+        this.caption = caption.isEmpty() ? "" : caption+" · ";
         area = text(id, "输入 JSON，或载入本地 UTF-8 文件", 8);
+        if (!caption.isEmpty()) area.setAccessibleText(caption);
         area.setWrapText(false);
         endings = choice(id+"-eol", "LF", new String[]{"LF","CRLF"}, s -> s);
         var preview = button(id+"-pretty", "排版预览", () -> page.attempt(() -> {
@@ -113,8 +120,8 @@ final class ApiMessageEditor {
     private final Runnable changed;
 
     private void update() {
-        try { facts.setText(JsonMessage.describe(raw())); }
-        catch (IllegalArgumentException e) { facts.setText("正文超出上限或编码无效"); }
+        try { facts.setText(caption+JsonMessage.describe(raw())); }
+        catch (IllegalArgumentException e) { facts.setText(caption+"正文超出上限或编码无效"); }
     }
 
     void dispose() {

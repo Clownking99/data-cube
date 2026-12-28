@@ -91,6 +91,49 @@ class OpsJsonComparisonTest {
         } finally { fx(() -> { page.finalizeOnFx(); return null; }); }
     }
 
+    @Test void longSimilarKeysStayDistinctAndNarrowRowsExposeNoValuesOrHiddenColumns() throws Exception {
+        String prefix = "gateway_response_".repeat(38);
+        String left = "{\""+prefix+"A\":101,\""+prefix+"B\":\"PRIVATE-left\"}";
+        String right = "{\""+prefix+"A\":\"101\",\""+prefix+"B\":\"PRIVATE-right\"}";
+        var page = fx(() -> {
+            var p = new OpsUtilitiesPane(0,left);
+            p.init();
+            new Scene(new StackPane(p),680,520);
+            input(p,"ops-right").setText(right);
+            fire(p,"ops-json-fields");
+            return p;
+        });
+        try {
+            await(page);
+            fx(() -> {
+                var root = page.getScene().getRoot();
+                root.applyCss();
+                root.layout();
+                ListView<?> rows = find(page,"ops-json-rows",ListView.class);
+                assertEquals(2,rows.getItems().size());
+                assertEquals("101",input(page,"ops-left").getSelectedText());
+                rows.getSelectionModel().select(1);
+                assertEquals("\"PRIVATE-left\"",input(page,"ops-left").getSelectedText());
+                assertEquals("\"PRIVATE-right\"",input(page,"ops-right").getSelectedText());
+                var cells = rows.lookupAll(".list-cell").stream().filter(ListCell.class::isInstance)
+                        .map(n -> (ListCell<?>)n).filter(c -> !c.isEmpty()).toList();
+                assertEquals(2,cells.size());
+                for (var cell : cells) {
+                    var info = cell.getAccessibleText();
+                    assertTrue(info.contains("缩略"));
+                    assertFalse(info.contains("PRIVATE"));
+                    assertEquals(info,cell.getTooltip().getText());
+                    var columns = (javafx.scene.layout.HBox)cell.getGraphic();
+                    var types = (Label)columns.getChildren().getLast();
+                    assertTrue(types.getText().contains("→"));
+                    assertTrue(types.getWidth() >= types.prefWidth(-1));
+                    assertTrue(types.getBoundsInParent().getMaxX() <= rows.getWidth());
+                }
+                return null;
+            });
+        } finally { fx(() -> { page.finalizeOnFx(); return null; }); }
+    }
+
     @Test void staleOrClosedLocalComparisonsNeverReappear() throws Exception {
         var page = fx(() -> {
             var p = new OpsUtilitiesPane(0,"[true]");
