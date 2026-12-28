@@ -9,7 +9,7 @@ import java.util.Objects;
 /** Values live in a request tab. They are never part of a portable template or diagnostic message. */
 public record RequestRecipe(String method, String target, String body, List<Header> headers,
                             Auth auth, String authName, SignatureRule signing, ResponseRule response, BodySlots slots,
-                            TargetParameters targetParameters, BodyType bodyType) {
+                            TargetParameters targetParameters, BodyType bodyType, UploadBody upload) {
     public RequestRecipe(String method,String target,String body,List<Header> headers,Auth auth,String authName,
                          SignatureRule signing,ResponseRule response) {
         this(method,target,body,headers,auth,authName,signing,response,BodySlots.NONE);
@@ -22,21 +22,30 @@ public record RequestRecipe(String method, String target, String body, List<Head
                          SignatureRule signing,ResponseRule response,BodySlots slots,TargetParameters parameters) {
         this(method,target,body,headers,auth,authName,signing,response,slots,parameters,BodyType.JSON);
     }
+    public RequestRecipe(String method,String target,String body,List<Header> headers,Auth auth,String authName,
+                         SignatureRule signing,ResponseRule response,BodySlots slots,TargetParameters parameters,BodyType type) {
+        this(method,target,body,headers,auth,authName,signing,response,slots,parameters,type,null);
+    }
     public enum Auth { NONE, BEARER, CUSTOM }
     public enum Business { ACCEPTED, REJECTED, UNKNOWN }
 
     /** One owner for entity metadata, independent of user-supplied business headers. */
     public enum BodyType {
         JSON("application/json"), FORM("application/x-www-form-urlencoded"),
-        TEXT("text/plain; charset=UTF-8"), XML("application/xml; charset=UTF-8");
+        TEXT("text/plain; charset=UTF-8"), XML("application/xml; charset=UTF-8"),
+        MULTIPART("multipart/form-data"), BINARY(UploadBody.OCTET_STREAM);
 
         private final String contentType;
         BodyType(String contentType) { this.contentType = contentType; }
         public String contentType() { return contentType; }
+        public boolean opaque() { return this == MULTIPART || this == BINARY; }
 
         void validate(String body, BodySlots slots) {
             if (this != JSON && slots.active()) throw new IllegalArgumentException("正文动态字段只适用于 JSON，请先清除指针");
             switch (this) {
+                case BINARY, MULTIPART -> {
+                    if (!body.isEmpty()) throw new IllegalArgumentException("上传不能同时附带文本草稿");
+                }
                 case JSON -> { if (!body.isEmpty()) JsonMessage.parse(body); }
                 case FORM -> {
                     if (FormBody.parse(body).isEmpty()) throw new IllegalArgumentException("请至少启用一个表单字段");
@@ -107,6 +116,9 @@ public record RequestRecipe(String method, String target, String body, List<Head
             throw new IllegalArgumentException("HEAD 没有响应正文，不能配置 JSON 成功条件");
         }
         Objects.requireNonNull(bodyType).validate(body,Objects.requireNonNull(slots));
+        if (bodyType.opaque() ? upload == null || upload.type() != bodyType : upload != null) {
+            throw new IllegalArgumentException("正文格式与上传材料不匹配");
+        }
         slots.validate(method,signing);
         checkNames(headers.stream().map(Header::name).toList(), auth, authName, signing);
     }
@@ -129,27 +141,33 @@ public record RequestRecipe(String method, String target, String body, List<Head
     }
 
     public record Frozen(String method, String target, Map<String, String> headers, byte[] body,
-                         SignatureRule.Material material, ResponseRule response, Instant createdAt) {
+                         SignatureRule.Material material, ResponseRule response, Instant createdAt, boolean opaque) {
         public Frozen {
             headers = Map.copyOf(headers);
             body = body.clone();
         }
         @Override public byte[] body() { return body.clone(); }
+        public int bodyLength() { return body.length; }
+        public java.io.InputStream bodyStream() { return new java.io.ByteArrayInputStream(body); }
         public String contentType() { return headers.getOrDefault("Content-Type",""); }
         @Override public String toString() { return method + " · " + body.length + " 字节"; }
     }
 
     byte[] renderedBytes(Instant time, String nonce) {
+        if (upload != null) return upload.assemble();
         return JsonMessage.utf8(slots.render(body,signing,time,nonce),JsonMessage.REQUEST_BYTES);
     }
 
     public Frozen freeze(String pathPrefix, Instant time, String nonce, Authorization authorization) {
         String actual = HttpFields.target(pathPrefix + target);
         var fields = new HttpFields();
-        if (!body.isEmpty()) fields.add("Content-Type",bodyType.contentType());
+        if (upload != null) fields.add("Content-Type",upload.contentType());
+        else if (!body.isEmpty()) fields.add("Content-Type",bodyType.contentType());
         for (Header entry : headers) fields.business(entry.name(), entry.value());
         byte[] bytes = renderedBytes(time,nonce);
-        SignatureRule.Material material = signing.sign(method, actual, fields, bytes, time, nonce, authorization.signingKey());
+        SignatureRule.Material material = upload == null
+                ? signing.sign(method, actual, fields, bytes, time, nonce, authorization.signingKey())
+                : signing.signUpload(method, actual, fields, bytes, time, nonce, authorization.signingKey());
         if (!signing.timestampHeader().isEmpty()) fields.business(signing.timestampHeader(), material.timestamp());
         if (!signing.nonceHeader().isEmpty()) fields.business(signing.nonceHeader(), material.nonce());
         if (!signing.signatureHeader().isEmpty()) fields.business(signing.signatureHeader(), material.signature());
@@ -163,7 +181,7 @@ public record RequestRecipe(String method, String target, String body, List<Head
             if (auth == Auth.BEARER) fields.add("Authorization", "Bearer " + token);
             else fields.add(authName, token);
         }
-        return new Frozen(method, actual, fields.snapshot(), bytes, material, response, time);
+        return new Frozen(method, actual, fields.snapshot(), bytes, material, response, time,upload != null);
     }
 
     @Override public String toString() { return method + " · 请求草稿"; }

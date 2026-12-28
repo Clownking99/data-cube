@@ -47,7 +47,7 @@ public final class LocalPilot implements AutoCloseable {
     private static final String PREVIEW = "/api/v1/preview";
     private static final List<String> METHODS = List.of("GET","POST","PUT","PATCH","DELETE","HEAD","OPTIONS");
     private static final List<String> TYPES = List.of("application/json","application/x-www-form-urlencoded",
-            "text/plain; charset=UTF-8","application/xml; charset=UTF-8");
+            "text/plain; charset=UTF-8","application/xml; charset=UTF-8","application/octet-stream");
     private static final String LOGIN_FORM = "clientId=trial&clientSecret=sample";
     private static final String LOGIN = "{\"clientId\":\"trial\",\"clientSecret\":\"sample\"}";
     private static final String RECEIPT = "{\"receiptNo\":\"DEMO-7\",\"count\":3,\"confirmed\":true}";
@@ -72,6 +72,7 @@ public final class LocalPilot implements AutoCloseable {
         home = Files.createDirectory(folder.resolve("profile"));
         log = Files.createFile(folder.resolve("pilot.log"));
         stageLog = Files.createFile(folder.resolve("stage.log"));
+        Files.write(folder.resolve("upload-demo.bin"),new byte[]{0,1,2,3,10,13,-1,-128});
         Files.createDirectory(folder.resolve("tmp"));
         Files.createDirectory(folder.resolve("local"));
         Files.createDirectory(folder.resolve("roaming"));
@@ -239,10 +240,13 @@ public final class LocalPilot implements AutoCloseable {
         e.getResponseHeaders().set("Cache-Control","no-store");
         e.getResponseHeaders().set("Connection","close");
         byte[] bytes = e.getRequestBody().readNBytes(MAX_BODY+1);
+        var types = e.getRequestHeaders().get("Content-Type");
+        boolean multipart = types!=null && types.size()==1 &&
+                types.getFirst().matches("multipart/form-data; boundary=----DataCube[0-9a-f]{32}");
         boolean valid = METHODS.contains(method) && !e.getRequestHeaders().containsKey("Authorization")
                 && !e.getRequestHeaders().containsKey("X-Access-Token")
                 && (bytes.length==0 || bytes.length<=MAX_BODY && List.of("POST","PUT","PATCH").contains(method)
-                        && TYPES.stream().anyMatch(type -> has(e,"Content-Type",type)));
+                        && (multipart || TYPES.stream().anyMatch(type -> has(e,"Content-Type",type))));
         if (!valid) {
             observe(lab,"preview-rejected");
             e.sendResponseHeaders(400,-1);
@@ -342,6 +346,7 @@ public final class LocalPilot implements AutoCloseable {
             System.out.println("请在新窗口中选择「演练甲」，按 pilot/README.md 练习。关闭新窗口即可停止演练。");
             System.out.println("演练甲日志  "+demo.log);
             System.out.println("演练乙日志  "+demo.stageLog);
+            System.out.println("上传示例文件  "+demo.folder.resolve("upload-demo.bin"));
             System.out.println("演练地址  https://127.0.0.1:"+demo.server.getAddress().getPort()+"/lab");
             var app = demo.desktop().start();
             System.out.println("演练窗口进程  "+app.pid());

@@ -133,7 +133,7 @@ final class ApiRequestPane extends OpsPage {
                 boolean cleared = form.changeOrigin(true);
                 addressVisibility();
                 dirty();
-                if (cleared) warning("服务地址已改变，本页凭据已清除。请重新核对鉴权和签名。");
+                if (cleared) warning("服务地址已改变，本页凭据已清除。文件表单和二进制草稿也已清空，请重新核对。");
             }
         });
         form.target.setAccessibleText("请求 URL 或相对路径");
@@ -153,7 +153,7 @@ final class ApiRequestPane extends OpsPage {
         form.target.textProperty().addListener((o,old,next) -> {
             if (closed() || filling) return;
             if (!RequestAddress.editingOrigin(old).equals(RequestAddress.editingOrigin(next)) && form.changeOrigin(false)) {
-                warning("服务地址已改变，本页凭据已清除。请重新核对鉴权和签名。");
+                warning("服务地址已改变，本页凭据已清除。文件表单和二进制草稿也已清空，请重新核对。");
             }
             addressVisibility();
         });
@@ -169,6 +169,7 @@ final class ApiRequestPane extends OpsPage {
             JsonMessage.utf8(body,JsonMessage.REQUEST_BYTES);
             owner.tools(0,body);
         }));
+        compare.disableProperty().bind(busyProperty().or(form.opaqueBody()));
         var more = SqlActionMenus.menu("更多","api-more",save,compare,
                 button("api-compare-responses","比对已收响应…",() -> attempt(this::compareResponses)),
                 button("api-from-curl","从 cURL 新建请求…",() -> attempt(owner::importCurl)),
@@ -248,7 +249,7 @@ final class ApiRequestPane extends OpsPage {
             }
         });
         busyProperty().addListener((o,was,busy) -> controls());
-        for (var node : List.<Node>of(form.editor,form.method,form.target,review,compare,temporary)) {
+        for (var node : List.<Node>of(form.editor,form.method,form.target,review,temporary)) {
             if (!node.isDisable()) node.disableProperty().bind(busyProperty());
         }
         filling = false;
@@ -280,13 +281,14 @@ final class ApiRequestPane extends OpsPage {
     private void controls() {
         if (closed()) return;
         send.setDisable(!ready || busy() || blocked || uncertain);
-        placement.requireResponse(busy() || blocked || uncertain);
+        placement.requireResponse((busy() && !calculating()) || blocked || uncertain);
         sites.setDisable(busy() || uncertain);
         show(detach,bound != null || lockedOrigin != null);
         detach.setText(lockedOrigin != null ? "换址…" : "解绑");
         temporary.setEditable(lockedOrigin == null && !uncertain);
         detach.setDisable(busy() || uncertain);
-        show(cancel,(operation != null || login != null) && busy());
+        cancel.setText(calculating() ? "取消读取" : "取消等待");
+        show(cancel,(operation != null || login != null || calculating()) && busy());
         show(resolve,uncertain && !busy());
         show(lookup,bound != null && record != null && record.sent() && !busy());
         show(appendQuery,linkedReply && !busy() && !blocked);
@@ -572,14 +574,35 @@ final class ApiRequestPane extends OpsPage {
         return bound.service();
     }
 
-    private RequestRecipe.Frozen preview(RequestRecipe request, String prefix, RequestRecipe.Authorization auth) {
+    private record Review(RequestInspection details, String contentType, int length, String digest) {}
+
+    private static Review review(RequestRecipe request, String prefix, RequestRecipe.Authorization auth) {
         var frozen = request.freeze(prefix, Instant.now(),UUID.randomUUID().toString(),auth);
-        inspection = RequestInspection.create(request,frozen,auth.expiresAt());
-        reveal.setSelected(false);
-        show(reveal,!inspection.signingInput().isEmpty());
-        check.setText("本机计算 · 未发送");
-        local.setText(renderInspection(false));
-        return frozen;
+        return new Review(RequestInspection.create(request,frozen,auth.expiresAt()),
+                frozen.contentType(),frozen.bodyLength(),frozen.material().digest());
+    }
+
+    private void preview(RequestRecipe request, String prefix, RequestRecipe.Authorization auth,
+                         java.util.function.Consumer<Review> accept) {
+        long before = revision;
+        var entry = bound;
+        java.util.function.Consumer<Review> ready = result -> {
+            if (closed() || before != revision || entry != bound) {
+                warning("草稿或现场已变化，未采用旧核对结果");
+                return;
+            }
+            inspection = result.details();
+            reveal.setSelected(false);
+            show(reveal,!inspection.signingInput().isEmpty());
+            check.setText("本机计算 · 未发送");
+            local.setText(renderInspection(false));
+            accept.accept(result);
+        };
+        if (request.upload() == null) ready.accept(review(request,prefix,auth));
+        else {
+            clearInspection();
+            ApiUploadEditor.read(this,"正在核对上传正文 · 未发送",() -> review(request,prefix,auth),ready);
+        }
     }
 
     private String renderInspection(boolean reveal) {
@@ -593,11 +616,12 @@ final class ApiRequestPane extends OpsPage {
         var request = form.read(address);
         boolean offline = bound == null && address.origin().isEmpty() && temporary.getText().isBlank();
         String prefix = offline ? "" : service(address).prefix();
-        preview(request,prefix,form.authorization());
-        if (bound == null && !offline) { lockedOrigin = address.origin(); controls(); }
-        form.editor.getTabs().stream().filter(t -> "api-preview-tab".equals(t.getId())).findFirst()
-                .ifPresent(t -> form.editor.getSelectionModel().select(t));
-        status("本机计算完成，未发送。核对供应商固定材料请用离线签名核对页。");
+        preview(request,prefix,form.authorization(),ignored -> {
+            if (bound == null && !offline) { lockedOrigin = address.origin(); controls(); }
+            form.editor.getTabs().stream().filter(t -> "api-preview-tab".equals(t.getId())).findFirst()
+                    .ifPresent(t -> form.editor.getSelectionModel().select(t));
+            status("本机计算完成，未发送。核对供应商固定材料请用离线签名核对页。");
+        });
     }
 
     private void send() {
@@ -607,7 +631,7 @@ final class ApiRequestPane extends OpsPage {
         var request = form.read(address);
         var creds = form.authorization();
         var service = service(address);
-        var target = service.destination(request);
+        service.destination(request);
         var registration = bound;
         owner.workspace().checkDestination(registration,service,request);
         var risk = form.risk.getValue();
@@ -618,13 +642,23 @@ final class ApiRequestPane extends OpsPage {
             }
             permit = owner.workspace().permit(registration,template);
         }
-        var inspected = preview(request,service.prefix(),creds);
+        var approved = permit;
+        preview(request,service.prefix(),creds,inspected ->
+                confirmSend(address,request,creds,service,registration,risk,approved,inspected));
+    }
+
+    private void confirmSend(RequestAddress address, RequestRecipe request, RequestRecipe.Authorization creds,
+                             ServiceBinding service, Registration registration, Risk risk,
+                             ApiWorkspace.QueryPermit permit, Review inspected) {
+        owner.workspace().checkDestination(registration,service,request);
+        var target = service.destination(request);
         long rev = revision;
         String details = service.caption() + " · " + risk + "\n" + request.method() + " " + target
                 + "\n路由  " + (service.proxy().isEmpty() ? "直连" : service.proxy())
                 + "\n信任  " + (service.caFile().isEmpty() ? "JDK 默认" : "本站 CA · " + service.caSha256().substring(0,12))
-                + "\n正文  " + inspected.body().length + " 字节 · 鉴权 " + request.auth() + " · " + request.signing().algorithm()
+                + "\n正文  " + inspected.length() + " 字节 · 鉴权 " + request.auth() + " · " + request.signing().algorithm()
                 + (inspected.contentType().isEmpty() ? "" : "\nContent-Type  "+inspected.contentType())
+                + (request.upload() == null ? "" : "\n"+request.upload().confirmation()+"\n正文 SHA-256  "+inspected.digest())
                 + form.identitySource()
                 + request.slots().describe(request.signing())
                 + (request.slots().active() ? "\n以上动态字段在派发时重新生成，与对应的请求头取同一个值。" : "")
@@ -644,7 +678,8 @@ final class ApiRequestPane extends OpsPage {
         placement.showResponse();
         ApiWorkspace workspace = owner.workspace();
         var ticket = new ApiTransport.Ticket(service,risk,request,creds,!service.tls(),permit,
-                () -> !closed() && revision == rev && workspace.validDestination(registration,service,request));
+                () -> !closed() && revision == rev && workspace.validDestination(registration,service,request),
+                request.upload()==null ? null : inspected.digest());
         String authorization = request.auth() == RequestRecipe.Auth.NONE ? "无"
                 : (request.auth() == RequestRecipe.Auth.BEARER ? "Authorization · Bearer" : request.authName())
                 +" · "+form.tokenSource()+" · "+(creds.expiresAt() == null ? "有效期未知" : "到期 "+creds.expiresAt());
@@ -663,12 +698,13 @@ final class ApiRequestPane extends OpsPage {
             javafx.application.Platform.runLater(() -> owner.remember(row));
             return result;
         });
+        boolean uploaded = request.upload()!=null;
         track("发送中 · 取消等待不代表远端停止",completion,operation::cancel,
-                result -> display(result,service,risk,rev,saved.get(),authorization,matchesQuery));
+                result -> display(result,service,risk,rev,saved.get(),authorization,matchesQuery,uploaded));
     }
 
     private void display(ExchangeResult result, ServiceBinding service, Risk risk, long rev,
-                         OpsHistoryPane.Row row, String authorization, boolean matchesQuery) {
+                         OpsHistoryPane.Row row, String authorization, boolean matchesQuery, boolean uploaded) {
         operation = null;
         modified = false;
         boolean stale = rev != revision;
@@ -710,6 +746,7 @@ final class ApiRequestPane extends OpsPage {
                     +"\n正文  "+s.bodyBytes()+" 字节\n正文 SHA-256  "+s.digest()
                     +(s.inputDigest().isEmpty() ? "\n签名  未启用" :
                       "\n签名输入  "+s.inputBytes()+" 字节\n签名输入 SHA-256  "+s.inputDigest())
+                    +(uploaded ? "\n上传正文仅保留大小和摘要" : "")
                     +"\n"+s.peer().summary(result.started(),result.millis())+"\n\n";
             String body = s.body().replace("\r\n","\n").replace('\r','\n');
             snapshot.setWrapText(body.length() <= 16_384);
@@ -727,7 +764,13 @@ final class ApiRequestPane extends OpsPage {
                 && queryLink.body().equals(s.digest()) && owner.retained(queryLink.origin());
         row.showIn(handoff);
         if (blocked) warning("后台释放未确认，本页停止发送");
+        else if (uncertain && uploaded) warning("上传处理结果未知，请向服务端核对状态后再操作。请勿直接重发。");
         else if (uncertain) warning("服务端结果未知。可从发送快照正文选单号，点「数据核对」或「更多」查状态。请勿直接重发。");
+        else if (result.state() == ExchangeResult.State.UPLOAD) {
+            modified = true;
+            clearInspection();
+            warning("上传材料已变化或不可用，未发送。请重新选择文件并核对。");
+        }
         else if (stale) warning("现场已变化，不回填旧响应。");
         else status("本次已结束 · 原文仅在本页，脱敏摘要可从「请求记录」查看。");
         controls();

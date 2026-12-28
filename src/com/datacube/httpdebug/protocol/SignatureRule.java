@@ -85,9 +85,9 @@ public record SignatureRule(Algorithm algorithm, List<String> parts, Unit unit, 
     }
 
     public record Material(String timestamp, String nonce, String digest, String input, String signature, int length,
-                           int timestampOffset) {
+                           int timestampOffset, String opaqueDigest) {
         public String inputDigest() {
-            return sha256(input.getBytes(java.nio.charset.StandardCharsets.UTF_8));
+            return opaqueDigest.isEmpty() ? sha256(input.getBytes(java.nio.charset.StandardCharsets.UTF_8)) : opaqueDigest;
         }
 
         /** Only substitute the declared field, never identical digits in a path, business value or body. */
@@ -106,22 +106,27 @@ public record SignatureRule(Algorithm algorithm, List<String> parts, Unit unit, 
     /** The caller passes business headers only. Authorization is injected after signing. */
     public Material sign(String method, String target, HttpFields business, byte[] body,
                          Instant instant, String randomValue, String key) {
-        return assemble(method,target,business,body,instant,randomValue,key,true);
+        return assemble(method,target,business,body,instant,randomValue,key,true,false);
+    }
+
+    Material signUpload(String method, String target, HttpFields business, byte[] body,
+                        Instant instant, String randomValue, String key) {
+        return assemble(method,target,business,body,instant,randomValue,key,true,true);
     }
 
     /** Offline comparison only. This cannot produce a frozen or dispatchable request. */
     public Material inputOnly(RequestRecipe sample, Instant instant, String randomValue) {
-        if (!equals(sample.signing()) || sample.auth() != RequestRecipe.Auth.NONE) {
+        if (sample.upload()!=null || !equals(sample.signing()) || sample.auth() != RequestRecipe.Auth.NONE) {
             throw new IllegalArgumentException("仅限当前规则的无授权对照样例");
         }
         var fields = new HttpFields();
         for (var header : sample.headers()) fields.business(header.name(),header.value());
         return assemble(sample.method(),sample.target(),fields,sample.renderedBytes(instant,randomValue),
-                instant,randomValue,null,false);
+                instant,randomValue,null,false,false);
     }
 
     private Material assemble(String method, String target, HttpFields business, byte[] body,
-                              Instant instant, String randomValue, String key, boolean computeOutput) {
+                              Instant instant, String randomValue, String key, boolean computeOutput, boolean opaque) {
         RequestMethod.parse(method);
         HttpFields.target(target);
         String stamp = timestampHeader.isEmpty() ? "" : unit.value(instant);
@@ -139,25 +144,41 @@ public record SignatureRule(Algorithm algorithm, List<String> parts, Unit unit, 
             case "timestamp" -> stamp;
             case "nonce" -> nonce;
             case "body-sha256" -> digest;
-            case "body" -> JsonMessage.decode(body);
+            case "body" -> opaque ? "" : JsonMessage.decode(body);
             default -> business.require(part.substring(7));
         }).toList();
+        int raw = parts.indexOf("body");
+        if (opaque && raw >= 0) {
+            // Prefix/suffix include the separators on either side, even for an empty file.
+            String start = String.join(separator.value,values.subList(0,raw+1));
+            String end = String.join(separator.value,values.subList(raw,values.size()));
+            byte[] before = JsonMessage.utf8(start,JsonMessage.REQUEST_BYTES);
+            byte[] after = JsonMessage.utf8(end,JsonMessage.REQUEST_BYTES);
+            return new Material(stamp,nonce,digest,"",hmac(key,before,body,after),
+                    before.length+body.length+after.length,-1,hash(before,body,after));
+        }
         String input = String.join(separator.value, values);
         int index = parts.indexOf("timestamp");
         int offset = index < 0 ? -1 : index * separator.value.length()
                 + values.subList(0, index).stream().mapToInt(String::length).sum();
         byte[] bytes = JsonMessage.utf8(input, 2 * JsonMessage.REQUEST_BYTES);
-        String value = !computeOutput || algorithm == Algorithm.NONE ? "" : hmac(bytes, key);
-        return new Material(stamp, nonce, digest, input, value, bytes.length, offset);
+        String value = !computeOutput || algorithm == Algorithm.NONE ? "" : hmac(key,bytes);
+        return new Material(stamp, nonce, digest, input, value, bytes.length, offset,"");
     }
 
     public static String sha256(byte[] body) {
+        return hash(body);
+    }
+
+    private static String hash(byte[]... chunks) {
         try {
-            return HexFormat.of().formatHex(MessageDigest.getInstance("SHA-256").digest(body));
+            var digest = MessageDigest.getInstance("SHA-256");
+            for (var chunk : chunks) digest.update(chunk);
+            return HexFormat.of().formatHex(digest.digest());
         } catch (GeneralSecurityException e) { throw new IllegalStateException("SHA-256 不可用"); }
     }
 
-    private String hmac(byte[] input, String key) {
+    private String hmac(String key,byte[]... chunks) {
         if (key == null || key.isBlank() || key.length() > 8192) throw new IllegalArgumentException("请填写签名密钥");
         byte[] secret;
         try {
@@ -170,7 +191,8 @@ public record SignatureRule(Algorithm algorithm, List<String> parts, Unit unit, 
         try {
             var mac = Mac.getInstance("HmacSHA256");
             mac.init(new SecretKeySpec(secret, "HmacSHA256"));
-            byte[] result = mac.doFinal(input);
+            for (var chunk : chunks) mac.update(chunk);
+            byte[] result = mac.doFinal();
             return switch (output) {
                 case HEX -> HexFormat.of().formatHex(result);
                 case UPPER_HEX -> HexFormat.of().withUpperCase().formatHex(result);

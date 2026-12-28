@@ -1,6 +1,7 @@
 package com.datacube.fx;
 
 import com.datacube.httpdebug.protocol.RequestRecipe.BodyType;
+import com.datacube.httpdebug.protocol.UploadBody;
 import javafx.beans.binding.BooleanBinding;
 import javafx.scene.Node;
 import javafx.scene.control.Button;
@@ -20,8 +21,11 @@ final class ApiRequestBody {
         case FORM -> "URL 表单";
         case TEXT -> "纯文本";
         case XML -> "XML";
+        case MULTIPART -> "文件表单";
+        case BINARY -> "二进制";
     });
     private final EnumMap<BodyType,ApiMessageEditor> messages = new EnumMap<>(BodyType.class);
+    private final EnumMap<BodyType,ApiUploadEditor> uploads = new EnumMap<>(BodyType.class);
     private final OpsPage page;
     private final Runnable changed;
     private final FlowPane tools;
@@ -32,6 +36,16 @@ final class ApiRequestBody {
         this.page = page;
         this.changed = changed;
         type.setAccessibleText("请求正文格式");
+        type.setCellFactory(list -> new javafx.scene.control.ListCell<>() {
+            @Override protected void updateItem(BodyType item, boolean empty) {
+                super.updateItem(item,empty);
+                setText(empty || item == null ? null : type.getConverter().toString(item)+switch (item) {
+                    case MULTIPART -> "  ·  multipart/form-data";
+                    case BINARY -> "  ·  文件 / 十六进制";
+                    default -> "";
+                });
+            }
+        });
         type.setPrefWidth(104);
         type.setMaxWidth(112);
         show(type,!fixed);
@@ -47,10 +61,16 @@ final class ApiRequestBody {
     }
 
     private void display(BodyType current) {
+        uploads.values().forEach(ApiUploadEditor::invalidate);
         tools.getChildren().remove(2,tools.getChildren().size());
         panel.getChildren().remove(1,panel.getChildren().size());
         type.setTooltip(new Tooltip(current.contentType()+"\n只发送当前格式的正文。切换环境会清空各格式草稿。"));
-        if (current == BodyType.FORM) {
+        if (current.opaque()) {
+            var editor = uploads.computeIfAbsent(current,t -> t == BodyType.MULTIPART
+                    ? new ApiMultipartEditor(page,changed) : new ApiBinaryEditor(page,changed));
+            tools.getChildren().addAll(editor.actions());
+            panel.getChildren().addAll(fill(editor),editor.facts);
+        } else if (current == BodyType.FORM) {
             if (form == null) form = new ApiFormBodyEditor(changed);
             tools.getChildren().addAll(form.actions());
             panel.getChildren().addAll(fill(form.editor()),form.facts());
@@ -66,7 +86,18 @@ final class ApiRequestBody {
     Node node() { return panel; }
     BodyType type() { return type.getValue(); }
     BooleanBinding json() { return type.valueProperty().isEqualTo(BodyType.JSON); }
-    String raw() { return type() == BodyType.FORM ? form.raw() : messages.get(type()).raw(); }
+    BooleanBinding opaque() { return type.valueProperty().isEqualTo(BodyType.MULTIPART).or(type.valueProperty().isEqualTo(BodyType.BINARY)); }
+    String raw() {
+        if (type().opaque()) return "";
+        return type() == BodyType.FORM ? form.raw() : messages.get(type()).raw();
+    }
+    UploadBody upload() { return uploads.get(type()).upload(); }
+
+    boolean clearUploads() {
+        boolean data = false;
+        for (var editor : uploads.values()) data |= editor.reset();
+        return data;
+    }
 
     void loadJson(String value) {
         type.setValue(BodyType.JSON);
@@ -75,11 +106,14 @@ final class ApiRequestBody {
 
     void reset() {
         loadJson("");
+        clearUploads();
         if (form != null) form.reset();
         for (var entry : messages.entrySet()) if (entry.getKey() != BodyType.JSON) entry.getValue().load("");
     }
 
     void dispose() {
+        clearUploads();
+        uploads.clear();
         if (form != null) form.dispose();
         messages.values().forEach(ApiMessageEditor::dispose);
     }

@@ -25,22 +25,24 @@ public final class PilotTest {
             }
             var first = Files.readAllLines(pilot.log);
             var second = Files.readAllLines(pilot.stageLog);
-            if (first.size()!=17 || second.size()!=2 || first.stream().anyMatch(l -> !l.contains("site=演练甲"))
+            if (first.size()!=20 || second.size()!=2 || first.stream().anyMatch(l -> !l.contains("site=演练甲"))
                     || second.stream().anyMatch(l -> !l.contains("site=演练乙"))) throw new AssertionError("mixed sites");
             var lines = java.util.stream.Stream.concat(first.stream(),second.stream()).sorted(
                     java.util.Comparator.comparingInt(s -> Integer.parseInt(s.split(" n=")[1]))).toList();
             var events = lines.stream().map(l -> l.split(" event=")[1].split(" ")[0]).toList();
             if (!events.equals(List.of("denied","login-denied","login","stock","outbound-rejected","outbound",
                     "recorded-no-response","status-recorded","denied","status-absent","duplicate","login-form",
-                    "preview-POST","preview-PUT","preview-PATCH","preview-GET","preview-DELETE","preview-HEAD","preview-OPTIONS"))) {
+                    "preview-POST","preview-PUT","preview-PATCH","preview-GET","preview-DELETE","preview-HEAD","preview-OPTIONS",
+                    "preview-POST","preview-PUT","preview-PATCH"))) {
                 throw new AssertionError("missing request, automatic retry, or wrong event: "+events);
             }
             if (lines.stream().anyMatch(line -> line.contains("lab-demo") || line.contains("stage-demo")
                     || line.contains("sample") || line.contains("trial") || line.contains("OUT-0268")
+                    || line.contains("DEMO-UPLOAD") || line.contains("upload-demo.bin")
                     || line.contains("第二行") || line.contains("中心库") || line.contains("East") || line.contains("sha256"))) {
                 throw new AssertionError("request material logged");
             }
         }
-        System.out.println("PASS 19 explicit actions, two sites, one lost receipt, form login, seven methods, no automatic sends and closed listener");
+        System.out.println("PASS 22 explicit actions, two sites, one lost receipt, form login, seven methods, multipart, binary and hex, no automatic sends and closed listener");
     }
 }

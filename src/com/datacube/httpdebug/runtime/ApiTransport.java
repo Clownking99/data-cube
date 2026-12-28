@@ -2,6 +2,7 @@ package com.datacube.httpdebug.runtime;
 
 import com.datacube.httpdebug.protocol.JsonMessage;
 import com.datacube.httpdebug.protocol.RequestRecipe;
+import com.datacube.httpdebug.protocol.UploadFile;
 import com.datacube.httpdebug.workspace.ServiceBinding;
 import com.datacube.httpdebug.workspace.ApiWorkspace;
 import javax.net.ssl.SSLException;
@@ -13,6 +14,7 @@ import org.apache.hc.client5.http.impl.classic.CloseableHttpClient;
 import org.apache.hc.client5.http.protocol.HttpClientContext;
 import org.apache.hc.core5.http.ContentType;
 import org.apache.hc.core5.http.io.entity.ByteArrayEntity;
+import org.apache.hc.core5.http.io.entity.InputStreamEntity;
 import org.apache.hc.core5.io.CloseMode;
 import java.security.GeneralSecurityException;
 import java.time.Duration;
@@ -47,16 +49,26 @@ public final class ApiTransport {
         private final RequestRecipe request;
         private final RequestRecipe.Authorization auth;
         private final BooleanSupplier current;
+        private final String approvedDigest;
         private final AtomicBoolean consumed = new AtomicBoolean();
         private final long created = System.nanoTime();
 
         public Ticket(ServiceBinding service, Risk risk, RequestRecipe request, RequestRecipe.Authorization auth,
                       boolean confirmedSynthetic, ApiWorkspace.QueryPermit permit, BooleanSupplier current) {
+            this(service,risk,request,auth,confirmedSynthetic,permit,current,null);
+        }
+
+        public Ticket(ServiceBinding service, Risk risk, RequestRecipe request, RequestRecipe.Authorization auth,
+                      boolean confirmedSynthetic, ApiWorkspace.QueryPermit permit, BooleanSupplier current, String approvedDigest) {
             this.service = java.util.Objects.requireNonNull(service);
             this.request = java.util.Objects.requireNonNull(request);
             this.auth = java.util.Objects.requireNonNull(auth);
             java.util.Objects.requireNonNull(current);
             this.current = permit == null ? current : () -> current.getAsBoolean() && permit.valid();
+            if (request.upload() != null && (approvedDigest == null || !approvedDigest.matches("[0-9a-f]{64}"))) {
+                throw new IllegalArgumentException("上传前需核对本次正文摘要");
+            }
+            this.approvedDigest = approvedDigest;
             service.destination(request);
             if (request.action().requiresWrite() && risk != Risk.WRITE) {
                 throw new IllegalArgumentException(request.method()+" 必须按可能写入处理");
@@ -146,12 +158,17 @@ public final class ApiTransport {
             if (cancelled) return failure(State.CANCELLED);
             if (remaining() <= 0) return failure(State.TIMEOUT);
             frozen = t.request.freeze(t.service.prefix(), Instant.now(), UUID.randomUUID().toString(), t.auth);
+            if (frozen.opaque() && !frozen.material().digest().equals(t.approvedDigest)) return failure(State.UPLOAD);
+            if (cancelled) return failure(State.CANCELLED);
             var uri = t.service.destination(t.request);
             if (!uri.toASCIIString().equals(t.service.baseUrl() + t.request.target())) return failure(State.INVALID);
             request = new HttpUriRequestBase(frozen.method(),uri);
             frozen.headers().forEach(request::setHeader);
-            byte[] body = frozen.body();
-            if (body.length > 0) request.setEntity(new ByteArrayEntity(body,ContentType.parse(frozen.contentType())));
+            if (frozen.opaque()) {
+                request.setEntity(new InputStreamEntity(frozen.bodyStream(),frozen.bodyLength(),ContentType.parse(frozen.contentType())));
+            } else if (frozen.bodyLength()>0) {
+                request.setEntity(new ByteArrayEntity(frozen.body(),ContentType.parse(frozen.contentType())));
+            }
             if (!frozen.target().equals(request.getPath())) return failure(State.INVALID);
             response = executor.submit(() -> exchange(t));
             return response.get(Math.max(1,remaining()),TimeUnit.NANOSECONDS);
@@ -203,6 +220,8 @@ public final class ApiTransport {
                 result = failure(State.RUNTIME);
             } catch (GeneralSecurityException | IOException e) {
                 result = failure(cancelled ? State.CANCELLED : State.TRUST);
+            } catch (UploadFile.Unavailable e) {
+                result = failure(cancelled ? State.CANCELLED : State.UPLOAD);
             } catch (RuntimeException e) {
                 result = failure(cancelled ? State.CANCELLED : dispatched ? State.TRANSPORT : State.INVALID);
             } finally {

@@ -21,6 +21,7 @@ abstract class OpsPage extends BorderPane {
     private volatile CompletableFuture<?> pending = CompletableFuture.completedFuture(null);
     private volatile Runnable stop = () -> {};
     private volatile boolean closing;
+    private boolean calculating;
     private boolean disposed;
     private volatile boolean releaseFailed;
 
@@ -72,13 +73,32 @@ abstract class OpsPage extends BorderPane {
     }
 
     final <T> void background(String label, Callable<T> job, Consumer<T> accept) {
+        background(label,job,accept,false);
+    }
+
+    /** Pure local calculations can be abandoned even after the worker has queued its FX callback. */
+    final <T> void calculate(String label, Callable<T> job, Consumer<T> accept) {
+        background(label,job,accept,true);
+    }
+
+    final boolean calculating() { return calculating; }
+
+    private <T> void background(String label, Callable<T> job, Consumer<T> accept, boolean discardOnCancel) {
         if (closing || busy()) return;
         var future = new CompletableFuture<T>();
+        var cancelled = new java.util.concurrent.atomic.AtomicBoolean();
         var thread = Thread.ofVirtual().name("datacube-ops").unstarted(() -> {
             try { future.complete(job.call()); }
             catch (Throwable error) { future.completeExceptionally(error); }
         });
-        track(label,future,thread::interrupt,accept);
+        calculating = discardOnCancel;
+        track(label,future,() -> {
+            cancelled.set(true);
+            thread.interrupt();
+        },value -> {
+            if (discardOnCancel && cancelled.get()) status("已取消本地操作");
+            else accept.accept(value);
+        });
         thread.start();
     }
 
@@ -92,6 +112,7 @@ abstract class OpsPage extends BorderPane {
             if (closing) return;
             pending = CompletableFuture.completedFuture(null);
             stop = () -> {};
+            calculating = false;
             busy.set(false);
             if (failure == null) {
                 attempt(() -> accept.accept(value));

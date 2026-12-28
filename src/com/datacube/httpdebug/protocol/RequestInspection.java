@@ -17,8 +17,15 @@ public record RequestInspection(String overview, String signingInput) {
         if (frozen.target().contains("?")) out.append(" · 含 Query，值已隐藏");
         if (recipe.targetParameters() != null) out.append("\n本页路径与 Query 参数  ")
                 .append(recipe.targetParameters().values().size()).append(" 项 · 仅用编码后的目标参与请求");
-        out.append("\n正文  ").append(JsonMessage.describe(JsonMessage.decode(frozen.body())))
-                .append(recipe.slots().describe(rule))
+        out.append("\n正文  ");
+        if (frozen.opaque()) {
+            out.append(frozen.bodyLength()).append(" 字节 · ");
+            if (recipe.bodyType() == RequestRecipe.BodyType.MULTIPART) {
+                out.append(recipe.upload().partCount()).append(" 个字段 · ").append(recipe.upload().fileCount()).append(" 个文件");
+            } else out.append("二进制");
+            out.append(" · 不展示上传原文");
+        } else out.append(JsonMessage.describe(JsonMessage.decode(frozen.body())));
+        out.append(recipe.slots().describe(rule))
                 .append("\nSHA-256  ").append(material.digest())
                 .append("\n\n鉴权  ").append(auth);
         if (recipe.auth() != RequestRecipe.Auth.NONE) {
@@ -43,6 +50,7 @@ public record RequestInspection(String overview, String signingInput) {
                     .append("\n分隔符  ").append(rule.separator()).append(" · 共 ").append(material.length()).append(" 字节")
                     .append("\n签名输入 SHA-256  ").append(material.inputDigest())
                     .append("\n写入  ").append(rule.signatureHeader()).append(" · 签名值已隐藏");
+            if (!material.opaqueDigest().isEmpty()) out.append("\n签名包含上传字节，原文不展开");
         }
         return new RequestInspection(out.toString(),JsonMessage.preview(material.input().replace("\r","␍")));
     }

@@ -308,12 +308,13 @@ final class ApiRequestForm {
 
     boolean changeOrigin(boolean splitAddress) {
         boolean hadSecrets = issued != null || !token.getText().isEmpty() || !secret.getText().isEmpty();
+        boolean hadUploads = message.clearUploads();
         clearSecrets();
         if (splitAddress) {
             forgetTargetValues();
             query.reset();
         }
-        return hadSecrets;
+        return hadSecrets || hadUploads;
     }
 
     void resetPayload() {
@@ -340,6 +341,7 @@ final class ApiRequestForm {
     private RequestMethod action() { return RequestMethod.parse(method.getValue()); }
     String body() { return source == null && !action().allowsBody() ? "" : message.raw(); }
     BodyType bodyType() { return action().allowsBody() ? message.type() : BodyType.JSON; }
+    BooleanBinding opaqueBody() { return message.opaque(); }
     BooleanBinding templateFormat() {
         return method.valueProperty().isEqualTo("GET").or(method.valueProperty().isEqualTo("POST").and(message.json()));
     }
@@ -406,7 +408,7 @@ final class ApiRequestForm {
         var slots = action().allowsBody() ? new BodySlots(timeSlot.getText(),nonceSlot.getText()) : BodySlots.NONE;
         var draft = new RequestRecipe(method.getValue(),parameters==null ? address.target() : parameters.target(),body(),
                 hasIdentity() ? identity.resolve(source,fields) : fields,auth.getValue(),tokenName.getText(),signing.read(),
-                response,slots,parameters,bodyType());
+                response,slots,parameters,bodyType(),bodyType().opaque() ? message.upload() : null);
         if (source != null && !source.matches(draft)) {
             throw new IllegalArgumentException("方法、路径、字段类型或头顺序与模板不一致，请核对或新建临时请求");
         }

@@ -2,6 +2,8 @@ package com.datacube.httpdebug.runtime;
 
 import com.datacube.httpdebug.protocol.PublicSample;
 import com.datacube.httpdebug.protocol.BodySlots;
+import com.datacube.httpdebug.protocol.UploadBody;
+import com.datacube.httpdebug.protocol.UploadFile;
 import com.datacube.httpdebug.protocol.RequestRecipe.BodyType;
 import com.datacube.httpdebug.protocol.RequestRecipe;
 import com.datacube.httpdebug.protocol.SignatureRule;
@@ -26,6 +28,61 @@ import static org.junit.jupiter.api.Assertions.*;
 /** Fresh throwaway TLS peer. No private key, OS trust edits or live credentials in the repository. */
 class ApiHttpsTest {
     @TempDir Path directory;
+
+    @Test void multipartAndBinaryAreSignedOverTheActualBytesSeenByTheTlsPeer() throws Exception {
+        var fixture = ApiTestTlsPeer.create(directory,true);
+        var server = fixture.server();
+        record Observed(byte[] data,List<String> types,String token,String signature,String time,String nonce) {}
+        var observed = new AtomicReference<Observed>();
+        server.createContext("/svc/upload",exchange -> {
+            try (exchange) {
+                var headers = exchange.getRequestHeaders();
+                observed.set(new Observed(exchange.getRequestBody().readAllBytes(),headers.get("Content-Type"),
+                        headers.getFirst("Authorization"),headers.getFirst("X-Signature"),
+                        headers.getFirst("X-Time"),headers.getFirst("X-Nonce")));
+                var reply = "{\"ok\":true}".getBytes(UTF_8);
+                exchange.getResponseHeaders().set("Content-Type","application/json");
+                exchange.sendResponseHeaders(200,reply.length);
+                exchange.getResponseBody().write(reply);
+            }
+        });
+        server.start();
+        try {
+            var site = new ServiceBinding("Demo",ServiceBinding.Environment.TEST,"Files",
+                    "https://127.0.0.1:"+server.getAddress().getPort()+"/svc","",
+                    fixture.cert().toString(),fixture.trust().fingerprint(),"","");
+            var file = UploadFile.select(java.nio.file.Files.write(directory.resolve("private.bin"),new byte[]{0,-1,10,13,-127}));
+            var auth = new RequestRecipe.Authorization("demo-token","example-key",null);
+            var rule = new SignatureRule(SignatureRule.Algorithm.HMAC_SHA256,List.of("timestamp","body","nonce"),
+                    SignatureRule.Unit.SECONDS,SignatureRule.Separator.PIPE,SignatureRule.Output.HEX,
+                    SignatureRule.KeyFormat.UTF8,"X-Time","X-Nonce","X-Signature");
+            for (var upload : List.of(UploadBody.binary(file,UploadBody.OCTET_STREAM),
+                    UploadBody.multipart(List.of(UploadBody.Part.text("test","SECRET"),
+                            UploadBody.Part.file("data",file,"demo.bin","application/x-demo")),UploadBody.newBoundary()))) {
+                var recipe = new RequestRecipe("PUT","/upload","",List.of(),RequestRecipe.Auth.BEARER,"",rule,
+                        new RequestRecipe.ResponseRule("/ok","true"),BodySlots.NONE,null,upload.type(),upload);
+                var reviewed = recipe.freeze(site.prefix(),java.time.Instant.now(),"sample",auth);
+                var ticket = new ApiTransport.Ticket(site,ServiceBinding.Risk.WRITE,recipe,auth,false,null,()->true,
+                        reviewed.material().digest());
+                var result = new ApiTransport().start(ticket).completion().get(12,TimeUnit.SECONDS);
+                assertEquals(RequestRecipe.Business.ACCEPTED,result.business(),result.summary());
+                var wire = observed.getAndSet(null);
+                assertEquals(List.of(upload.contentType()),wire.types());
+                assertArrayEquals(reviewed.body(),wire.data());
+                assertEquals("Bearer demo-token",wire.token());
+                assertEquals(result.sent().timestamp(),wire.time());
+                assertEquals(result.sent().nonce(),wire.nonce());
+                var mac = Mac.getInstance("HmacSHA256");
+                mac.init(new SecretKeySpec(auth.signingKey().getBytes(UTF_8),"HmacSHA256"));
+                mac.update((wire.time()+"|").getBytes(UTF_8));
+                mac.update(wire.data());
+                assertEquals(HexFormat.of().formatHex(mac.doFinal(("|"+wire.nonce()).getBytes(UTF_8))),wire.signature());
+                assertEquals("",result.sent().body());
+                assertEquals(SignatureRule.sha256(wire.data()),result.sent().digest());
+                assertFalse(result.sent().toString().contains("SECRET"));
+            }
+        } finally { server.stop(0); }
+    }
 
     @Test void signedFormTextAndXmlReachTlsPeerWithOneContentTypeAndExactUtf8Bytes() throws Exception {
         var fixture = ApiTestTlsPeer.create(directory,true);

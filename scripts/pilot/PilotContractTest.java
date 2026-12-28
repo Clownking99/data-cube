@@ -78,39 +78,46 @@ public final class PilotContractTest {
     }
 
     private static void act(OpsPage page,String action,Step... expected) throws Exception {
-        fx(() -> {
-            var index = new AtomicInteger();
-            var failure = new AtomicReference<Throwable>();
-            ListChangeListener<Window> listener = change -> {
-                while (change.next()) for (Window w : change.getAddedSubList()) {
-                    if (w.getScene()==null || !(w.getScene().getRoot() instanceof DialogPane dialog)
-                            || !(dialog.lookupButton(ButtonType.CANCEL) instanceof Button cancel)) continue;
-                    Platform.runLater(() -> {
-                        try {
-                            var step = expected[index.getAndIncrement()];
-                            check(dialog.getHeaderText().contains(step.title),"unexpected approval");
-                            step.edit.accept(dialog);
-                            Button yes = ui(dialog,"ops-confirm",Button.class);
-                            check(!yes.isDefaultButton() && !yes.isDisabled(),"wrong confirmation state");
-                            yes.fire();
-                        } catch (Throwable error) {
-                            failure.compareAndSet(null,error);
-                            cancel.fire();
-                        }
-                    });
-                }
-            };
-            Window.getWindows().addListener(listener);
-            try {
+        // File preflight runs off-thread. Leave the observer installed until its modal prompt is resolved.
+        var answered = new CompletableFuture<Void>();
+        var index = new AtomicInteger();
+        var failure = new AtomicReference<Throwable>();
+        ListChangeListener<Window> listener = change -> {
+            while (change.next()) for (Window w : change.getAddedSubList()) {
+                if (w.getScene()==null || !(w.getScene().getRoot() instanceof DialogPane dialog)
+                        || !(dialog.lookupButton(ButtonType.CANCEL) instanceof Button cancel)) continue;
+                Platform.runLater(() -> {
+                    try {
+                        var step = expected[index.getAndIncrement()];
+                        check(dialog.getHeaderText().contains(step.title),"unexpected approval");
+                        step.edit.accept(dialog);
+                        Button yes = ui(dialog,"ops-confirm",Button.class);
+                        check(!yes.isDefaultButton() && !yes.isDisabled(),"wrong confirmation state");
+                        yes.fire();
+                    } catch (Throwable error) {
+                        failure.compareAndSet(null,error);
+                        cancel.fire();
+                    } finally {
+                        if (failure.get()!=null || index.get()>=expected.length) answered.complete(null);
+                    }
+                });
+            }
+        };
+        try {
+            fx(() -> {
+                Window.getWindows().addListener(listener);
                 if (action.startsWith("api-to-")) {
                     ui(page,"api-more",MenuButton.class).getItems().stream()
                             .filter(i -> action.equals(i.getId())).findFirst().orElseThrow().fire();
                 } else ui(page,action,Button.class).fire();
-            } finally { Window.getWindows().removeListener(listener); }
-            if (failure.get()!=null) throw new AssertionError("dialog",failure.get());
-            check(index.get()==expected.length,"approval count for "+action+" "+page.notice.getText());
-            return null;
-        });
+                return null;
+            });
+            if (expected.length>0) answered.get(15,TimeUnit.SECONDS);
+        } finally {
+            fx(() -> { Window.getWindows().removeListener(listener); return null; });
+        }
+        if (failure.get()!=null) throw new AssertionError("dialog",failure.get());
+        check(index.get()==expected.length,"approval count for "+action+" "+fx(() -> page.notice.getText()));
         settle(page);
     }
 
@@ -346,6 +353,70 @@ public final class PilotContractTest {
                 for (String phase : List.of("prepare","wait","read")) {
                     check(ui(draft,"api-timing-"+phase,Label.class).getText().endsWith(" ms"),"timing "+phase);
                 }
+                return null;
+            });
+        }
+        exerciseUploads(draft);
+    }
+
+    private static void exerciseUploads(ApiRequestPane draft) throws Exception {
+        Path file = Path.of(System.getProperty("user.home")).resolveSibling("upload-demo.bin");
+        byte[] data = Files.readAllBytes(file);
+        check(java.util.Arrays.equals(data,new byte[]{0,1,2,3,10,13,-1,-128}),"missing binary fixture");
+        for (String method : List.of("POST","PUT","PATCH")) {
+            boolean multipart = method.equals("POST");
+            fx(() -> {
+                choose(draft,"api-method",method);
+                tab(draft,"api-editor",0);
+                choose(draft,"api-body-type",multipart ? BodyType.MULTIPART : BodyType.BINARY);
+                if (multipart) {
+                    var editor = ui(draft,"api-multipart-editor",ApiMultipartEditor.class);
+                    var row = editor.lookup(".api-part-row");
+                    ((TextField)row.lookup(".api-part-key")).setText("orderNo");
+                    ((TextArea)row.lookup(".api-part-value")).setText("DEMO-UPLOAD");
+                    editor.attach(List.of(file,file));
+                } else if (method.equals("PUT")) {
+                    ui(draft,"api-binary-editor",ApiBinaryEditor.class).attach(List.of(file));
+                } else {
+                    ui(draft,"api-binary-source",ComboBox.class).getSelectionModel().select(1);
+                    input(draft,"api-binary-hex").setText("00 01 02 03 0A 0D FF 80");
+                }
+                return null;
+            });
+            settle(draft);
+            fx(() -> { ui(draft,"api-preflight",Button.class).fire(); return null; });
+            settle(draft);
+            String review = fx(() -> input(draft,"api-material").getText());
+            check(review.contains("SHA-256") && !review.contains("upload-demo.bin")
+                    && !review.contains("DEMO-UPLOAD"),"file preview disclosure");
+            byte[] expected = data;
+            if (multipart) {
+                String boundary = review.lines().filter(s -> s.contains("multipart/form-data; boundary="))
+                        .findFirst().orElseThrow().split("boundary=")[1].split(" ")[0];
+                var wire = new java.io.ByteArrayOutputStream();
+                String start = "--"+boundary+"\r\nContent-Disposition: form-data; name=\"";
+                wire.write((start+"orderNo\"\r\nContent-Type: text/plain; charset=UTF-8\r\n\r\nDEMO-UPLOAD\r\n")
+                        .getBytes(java.nio.charset.StandardCharsets.UTF_8));
+                for (int i=0;i<2;i++) {
+                    wire.write((start+"file\"; filename=\"upload-demo.bin\"\r\nContent-Type: application/octet-stream\r\n\r\n")
+                            .getBytes(java.nio.charset.StandardCharsets.UTF_8));
+                    wire.write(data);
+                    wire.write(new byte[]{13,10});
+                }
+                wire.write(("--"+boundary+"--\r\n").getBytes(java.nio.charset.StandardCharsets.UTF_8));
+                expected = wire.toByteArray();
+            }
+            String digest = HexFormat.of().formatHex(MessageDigest.getInstance("SHA-256").digest(expected));
+            check(review.contains(digest),"review digest");
+            send(draft,"联调","业务通过");
+            String receipt = "{\"code\":0,\"method\":\""+method+"\",\"bytes\":"+expected.length
+                    +",\"sha256\":\""+digest+"\"}";
+            fx(() -> {
+                check(receipt.equals(input(draft,"api-response").getText()),"upload receipt "+method);
+                var sent = input(draft,"api-sent").getText();
+                var all = sent+input(draft,"api-handoff").getText();
+                check(sent.contains(digest) && !all.contains("upload-demo.bin") && !all.contains("DEMO-UPLOAD"),
+                        "upload snapshot disclosure");
                 return null;
             });
         }

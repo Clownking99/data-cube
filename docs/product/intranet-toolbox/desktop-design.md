@@ -16,11 +16,14 @@ DataCube 是一款可在内网和外网使用的 Windows 桌面工具，提供�
 | [Postman 响应查看](https://learning.postman.com/docs/use/send-requests/response-data/responses/)分别呈现正文、头、HTTP 状态、大小和耗时。 | 标出 HTTP、业务结论、耗时和正文读入字节。原文、格式化视图和查找只使用当前响应，另保留发送快照和交接预览。截断、编码异常和未知业务结果不能标成成功。 |
 | [Apifox 快捷键](https://docs.apifox.com/keyboard-shortcuts)覆盖发送和查找。 | 快捷操作只在对应请求内生效。发送与鼠标共用同一次确认，禁止绕过锁定、校验和生产授权。 |
 
-对标按操作逐项验收。团队、项目权限、云端协作和在线文档不在设计范围。本轮覆盖 HTTP 方法、JSON、URL 表单、纯文本、XML、Token 交换和请求分段耗时。Cookie、OAuth、文件上传和其他协议尚未纳入。
+对标按操作逐项验收。团队、项目权限、云端协作和在线文档不在设计范围。本轮覆盖 HTTP 方法、JSON、URL 表单、纯文本、XML、文件表单、二进制、Token 交换和请求分段耗时。Cookie、OAuth、大文件流式传输和其他协议尚未纳入。
 
 ### 从填写到接收
 
 - POST、PUT 或 PATCH 允许选择正文格式。每种格式在当前标签里保留自己的草稿。URL 表单允许重复键，确认框显示实际类型与字节数。编码依据 [WHATWG 表单序列化规则](https://url.spec.whatwg.org/#application/x-www-form-urlencoded)和 [JDK 的 UTF-8 表单编码](https://docs.oracle.com/en/java/javase/25/docs/api/java.base/java/net/URLEncoder.html)。已编码的输入保留用户写法，字段编辑与签名核对共用最终字节。
+- 参考 [Postman 的请求正文选择](https://learning.postman.com/docs/use/send-requests/create-requests/parameters/)，在正文页就地切换文件表单、二进制文件和十六进制输入。保留各自的临时草稿，选文件或本地核对时保持当前展开状态，确认发送后恢复响应区。
+- 文件表单按 [RFC 7578 的多文件字段](https://www.rfc-editor.org/rfc/rfc7578.html#section-4.3)逐项发送同名字段。文本使用 UTF-8，文件名采用 UTF-8 发送名，不附加本机路径。按 [RFC 2046 的分隔规则](https://www.rfc-editor.org/rfc/rfc2046.html#section-5.1.1)生成 CRLF 和结束标记，同一份草稿固定 boundary。检测到分隔符与内容冲突时拒绝派发。
+- 选择文件时后台记录文件元数据和摘要。预览读取并核对后只交给界面类型、大小、摘要和确认清单。确认后重新读取和核对，实际签名与请求实体使用同一份冻结字节。对已发现变化的引用要求重新选择。上限覆盖整段 multipart 正文，上传内容不进入发送快照、交接单或模板。
 - HEAD 选择响应头展示。无正文 OPTIONS 同样显示响应头。无正文不代表业务通过。DELETE 固定为写操作，当前编辑器不发送 DELETE 正文。方法语义见 [RFC 9110 的 HEAD](https://www.rfc-editor.org/rfc/rfc9110.html#section-9.3.2) 和 [DELETE](https://www.rfc-editor.org/rfc/rfc9110.html#section-9.3.5)。
 - 快速草稿的格式范围与模板兼容范围分开。模板、脱敏 cURL 导入和生产许可继续使用 GET、POST 及其原有 JSON 规则。取 Token 单独核准路径、字段与类型。取到 Token 不会自动重放请求。
 - 响应区将耗时单独列为一页。用同一单调时钟标记发起、派发、收到响应头、收完正文或中断四个时点。条长表示本阶段占比。分段不拆猜测的 DNS、TLS 或服务端执行时间，也不写入交接单。

@@ -67,6 +67,7 @@ public record HandoffBrief(String templateCode, Environment environment, Risk ri
             require(millis<=86_400_000 && (sent || http==0 && parts.length==1));
             require(state!=ExchangeResult.State.RESPONSE || http!=0);
             require(state!=ExchangeResult.State.METADATA || sent && http!=0 && RequestMethod.parse(method).metadata());
+            require(state!=ExchangeResult.State.UPLOAD || !sent && code.equals("临时请求") && environment!=Environment.PRODUCTION);
             require(!method.equals("HEAD") || business == Business.UNKNOWN);
             require(business==Business.UNKNOWN || state==ExchangeResult.State.RESPONSE && http>=200 && http<300);
             require(result.equals(ExchangeResult.summary(http,state,sent,business,millis,m.group(5)==null)));

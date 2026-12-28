@@ -37,7 +37,7 @@ public record ExchangeResult(Instant started, long millis, int httpStatus, State
         INVALID("请求校验未通过"), RUNTIME("网络组件不可用，请核对运行包"),
         LIMIT("响应超限，已截断"), ENCODING("不支持的编码或压缩"),
         INVALID_JSON("响应 JSON 无效"), FORMAT("未声明 JSON 或无正文"), HEADERS("响应头超出限额"),
-        METADATA("已收到响应头");
+        METADATA("已收到响应头"), UPLOAD("上传材料已变化或不可用，请重新选择");
         public final String label;
         State(String label) { this.label = label; }
     }
@@ -51,12 +51,11 @@ public record ExchangeResult(Instant started, long millis, int httpStatus, State
         }
         static Snapshot from(RequestRecipe.Frozen value, ReleaseCheck.Peer peer) {
             String path = value.target().split("\\?", 2)[0];
-            byte[] body = value.body();
             var material = value.material();
             return new Snapshot(value.method(), path,
                     String.join(", ", value.headers().keySet().stream().sorted().toList()),
-                    JsonMessage.preview(JsonMessage.decode(body)), value.createdAt(), material.timestamp(),
-                    material.nonce(),material.digest(),body.length,material.length(),
+                    value.opaque() ? "" : JsonMessage.preview(JsonMessage.decode(value.body())), value.createdAt(), material.timestamp(),
+                    material.nonce(),material.digest(),value.bodyLength(),material.length(),
                     material.signature().isEmpty() ? "" : material.inputDigest(),peer,value.contentType());
         }
         @Override public String toString() { return method + " · 发送快照"; }
