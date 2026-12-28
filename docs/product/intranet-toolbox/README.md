@@ -1,12 +1,12 @@
 # DataCube · 数据库管理、API 调试与工具箱
 
-**桌面改版**　[界面设计和操作对照](desktop-design.md)记录本次改版范围。新建请求默认填写完整 URL，已有环境与模板可选。详情见[使用指南](usage.md)。
+**桌面改版**　[界面设计和操作对照](desktop-design.md)记录本次改版范围。新建请求默认填写完整 URL，已有环境与模板可选。详情见[使用指南](usage.md)和[桌面改版验收](verification-desktop-20261228.md)。
 
 **2026-12-28 更新**　[响应差异与日志时间线](verification-compare-20261228.md)包含按唯一字段配对明细、定位原文、比较已收响应及多文件日志演练，附本机预览验证范围。
 
 **方案与交付范围**　这份提案基于 `cc7a5d7e`。下文保留原始试点目标与后续候选项。请先看[离线交付与交班进度](progress-offline-318.md)，区分 `v3.2.17` 已交付功能、本机预览和待现场验证的条件。实际操作见[使用指南](usage.md)，参加试点可复制[试用记录表](pilot.md)。
 
-[上手指南](usage.md)　·　[离线演练包](examples/README.md)　·　[双环境本机演练](../../../scripts/pilot/README.md)　·　[本轮验收](verification-offline-318.md)　·　[上轮验收](verification-20261227.md)　·　[基线验证](verification.md)　·　[早期离线交互原型](index.html)　·　[HTTP 联调详细规格](http-json.md)　·　[公开合成对照样例](example-vector.json)　·　[供应商接入确认单](partner-checklist.md)
+[上手指南](usage.md)　·　[离线演练包](examples/README.md)　·　[双环境本机演练](../../../scripts/pilot/README.md)　·　[3.2.18 本机预览](verification-offline-318.md)　·　[3.2.17 本机预览](verification-20261227.md)　·　[基线验证](verification.md)　·　[早期离线交互原型](index.html)　·　[HTTP 联调详细规格](http-json.md)　·　[公开合成对照样例](example-vector.json)　·　[供应商接入确认单](partner-checklist.md)
 
 **早期原型试用**　将 `index.html` 保存到本地后用现代桌面浏览器打开，无需安装或登录。只使用演示数据。原型展示具体任务页，完整的主窗口导航和后续工具见下文。
 
