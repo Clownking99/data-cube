@@ -120,7 +120,7 @@ public final class TokenExchange {
     public TokenExchange(ApiWorkspace workspace, ApiWorkspace.Registration site, ApiTemplate purpose, Profile profile) {
         if (!workspace.isCurrent(site) || !site.service().tls()
                 || site.service().environment() == ServiceBinding.Environment.PRODUCTION
-                || purpose == null || purpose.auth() == Auth.NONE || !workspace.snapshot().templates().contains(purpose)) {
+                || purpose == null || !purpose.auth().token() || !workspace.snapshot().templates().contains(purpose)) {
             throw new IllegalArgumentException("请在已登记的 HTTPS 联调或预发布服务下打开需要 Token 的本机模板");
         }
         if (purpose.path().equalsIgnoreCase(profile.path())) {

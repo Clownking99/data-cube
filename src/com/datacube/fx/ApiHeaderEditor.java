@@ -68,7 +68,12 @@ final class ApiHeaderEditor {
 
     List<Header> read() {
         if (problem != null) throw new IllegalArgumentException(problem);
-        return ApiMessageEditor.headers(raw.getText());
+        var headers = ApiMessageEditor.headers(raw.getText());
+        // Keep existing versioned protocols readable. New freeform credentials have their own masked slot.
+        if (template == null && headers.stream().anyMatch(h -> h.name().toLowerCase(java.util.Locale.ROOT).contains("api_key"))) {
+            throw new IllegalArgumentException("API Key 请在鉴权区配置，值不会写入业务头草稿");
+        }
+        return headers;
     }
 
     void clear() {

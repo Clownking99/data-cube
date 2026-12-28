@@ -4,6 +4,7 @@ import com.datacube.httpdebug.protocol.*;
 import com.datacube.httpdebug.runtime.TokenExchange;
 import com.datacube.httpdebug.workspace.ApiTemplate;
 import com.datacube.httpdebug.workspace.RequestAddress;
+import com.datacube.httpdebug.workspace.ServiceBinding;
 import com.datacube.httpdebug.workspace.ServiceBinding.Risk;
 import javafx.beans.binding.Bindings;
 import javafx.beans.binding.BooleanBinding;
@@ -23,9 +24,13 @@ final class ApiRequestForm {
     final TextField target = input("api-path","/path?name=value");
     final ComboBox<Risk> risk = choice("api-risk",Risk.UNKNOWN,Risk.values(),Object::toString);
     final TabPane editor;
-    private final ComboBox<Auth> auth = choice("api-auth",Auth.NONE,Auth.values(),a -> switch (a) {
+    private final ComboBox<Auth> auth = choice("api-auth",Auth.NONE,
+            new Auth[]{Auth.NONE,Auth.BEARER,Auth.BASIC,Auth.API_KEY,Auth.CUSTOM},a -> switch (a) {
         case NONE -> "无鉴权"; case BEARER -> "Bearer Token"; case CUSTOM -> "自定义 Token 头";
+        case BASIC -> "Basic Auth"; case API_KEY, API_KEY_QUERY -> "API Key";
     });
+    private final ApiManualAuth manual;
+    final ApiCookieEditor cookies;
     private final TextField tokenName = input("api-token-name","如 X-Access-Token");
     private final PasswordField token = secret("api-token","只填 Token 值");
     private final PasswordField secret = secret("api-secret","仅在本页使用");
@@ -57,10 +62,14 @@ final class ApiRequestForm {
     private long bindingEpoch;
 
     ApiRequestForm(OpsPage page, ApiTemplate source, Runnable changed,
-                   Runnable configure, Runnable fetch, Runnable revoke, Runnable chooseIdentity) {
+                   Runnable configure, Runnable fetch, Runnable revoke, Runnable chooseIdentity,
+                   java.util.function.Supplier<ServiceBinding> destination) {
         this.page = page;
         this.source = source;
         this.changed = changed;
+        manual = new ApiManualAuth(auth,changed);
+        cookies = new ApiCookieEditor(page,changed,destination,() -> parameters != null ? parameters.target()
+                : hasTargetParameters() ? null : RequestAddress.parse(target.getText()).target());
         configureLogin = button("api-login-setup","设置取 Token 规则…",configure);
         getToken = button("api-login-fetch","取 Token…",fetch);
         revokeLogin = button("api-login-revoke","撤销规则",revoke);
@@ -75,6 +84,7 @@ final class ApiRequestForm {
         target.textProperty().addListener((o,a,b) -> {
             applied = null;
             if (source==null) forgetTargetValues();
+            if (cookies.view().isSelected()) cookies.refresh();
         });
         target.setText("/");
         var authPanel = authPanel();
@@ -121,7 +131,7 @@ final class ApiRequestForm {
         signatureTab.setId("api-sign-tab");
         var outcomeTab = tab("业务判断",scroll(outcome));
         outcomeTab.setId("api-outcome-tab");
-        editor = tabs("api-editor",bodyTab,authTab,signatureTab,outcomeTab,query.view(),headers);
+        editor = tabs("api-editor",bodyTab,authTab,signatureTab,outcomeTab,query.view(),headers,cookies.view());
         method.valueProperty().addListener((o,old,next) -> {
             var selected = RequestMethod.parse(next);
             if (!selected.allowsBody() && bodyTab.isSelected()) {
@@ -150,12 +160,13 @@ final class ApiRequestForm {
         if (source == null) {
             target.setTooltip(new Tooltip("Ctrl+L 选中地址。可填写完整 URL 或选择环境后填相对路径。用 {参数名} 占位请点「路径参数」。"));
             tokenName.disableProperty().bind(auth.valueProperty().isNotEqualTo(Auth.CUSTOM));
-            auth.valueProperty().addListener((o,old,v) -> { clearSecrets(); tokenName.clear(); });
-            tokenName.textProperty().addListener((o,old,v) -> clearSecrets());
+            auth.valueProperty().addListener((o,old,v) -> { clearAuthorization(); manual.defaults(); tokenName.setText(""); });
+            tokenName.textProperty().addListener((o,old,v) -> clearAuthorization());
             method.valueProperty().addListener((o,old,v) -> changed.run());
             for (ComboBox<?> pick : List.of(risk,auth)) pick.valueProperty().addListener((o,a,b) -> changed.run());
         }
-        token.disableProperty().bind(auth.valueProperty().isEqualTo(Auth.NONE));
+        token.disableProperty().bind(auth.valueProperty().isNotEqualTo(Auth.BEARER)
+                .and(auth.valueProperty().isNotEqualTo(Auth.CUSTOM)));
         expiration.disableProperty().bind(token.disableProperty());
         for (var input : List.<TextInputControl>of(target,business,tokenName,token,secret,expiration,pointer,expected)) {
             input.textProperty().addListener((o,old,v) -> changed.run());
@@ -177,23 +188,25 @@ final class ApiRequestForm {
             custom.visibleProperty().bind(auth.valueProperty().isEqualTo(Auth.CUSTOM));
             custom.managedProperty().bind(custom.visibleProperty());
             items.addAll(field("鉴权方式",auth),custom);
+            manual.appendTo(panel);
         }
         else {
             var description = title(switch (source.auth()) {
                 case NONE -> "此版本无需 Token";
                 case BEARER -> "授权头  Authorization · 自动添加 Bearer 前缀";
                 case CUSTOM -> "授权头  "+source.authName()+" · 直接写入 Token 值";
+                default -> throw new IllegalArgumentException("模板鉴权类型无效");
             });
             description.setId("api-auth-description");
             items.add(description);
         }
-        boolean usesToken = source == null || source.auth() != Auth.NONE;
+        boolean usesToken = source == null || source.auth().token();
         boolean signed = source == null || source.signing().algorithm() != SignatureRule.Algorithm.NONE;
         var tokenField = field("Token",token);
         var expiresField = field("到期时间",expiration);
         var keyField = field("签名密钥",secret);
         for (var row : List.of(tokenField,expiresField)) {
-            row.visibleProperty().bind(auth.valueProperty().isNotEqualTo(Auth.NONE));
+            row.visibleProperty().bind(auth.valueProperty().isEqualTo(Auth.BEARER).or(auth.valueProperty().isEqualTo(Auth.CUSTOM)));
             row.managedProperty().bind(row.visibleProperty());
         }
         var enabled = signing.enabled();
@@ -207,12 +220,14 @@ final class ApiRequestForm {
             var forget = button("api-forget-auth","清除会话凭据",this::clearSecrets);
             forget.visibleProperty().bind(enabled.or(auth.valueProperty().isNotEqualTo(Auth.NONE)));
             forget.managedProperty().bind(forget.visibleProperty());
-            items.addAll(forget,hint("凭据仅用于本页。签名密钥在启用签名后填写，切换环境或鉴权方式会清空凭据。"));
+            forget.setTooltip(new Tooltip("清除本页鉴权、签名密钥与 Cookie"));
+            items.addAll(forget,hint("切换鉴权方式清空授权值和签名密钥。Cookie 独立管理。切换服务或清除凭据会同时清空 Cookie。"));
         }
         return panel;
     }
 
     void production(boolean production) {
+        cookies.production(production);
         targetEditor.setDisable(production);
         timeSlot.setDisable(production);
         nonceSlot.setDisable(production);
@@ -301,15 +316,25 @@ final class ApiRequestForm {
         }
     }
 
-    void clearSecrets() {
+    private void clearAuthorization() {
         clearToken();
+        manual.clear();
         secret.setText("");
     }
 
+    void clearSecrets() {
+        boolean hadCookies = cookies.hasState();
+        cookies.reset();
+        clearAuthorization();
+        if (hadCookies) changed.run();
+    }
+
     boolean changeOrigin(boolean splitAddress) {
-        boolean hadSecrets = issued != null || !token.getText().isEmpty() || !secret.getText().isEmpty();
+        boolean hadSecrets = issued != null || !token.getText().isEmpty() || !secret.getText().isEmpty()
+                || manual.filled() || cookies.hasState();
         boolean hadUploads = message.clearUploads();
         clearSecrets();
+        manual.defaults();
         if (splitAddress) {
             forgetTargetValues();
             query.reset();
@@ -325,6 +350,7 @@ final class ApiRequestForm {
         applied = null;
         clearSecrets();
         if (source == null) {
+            manual.defaults();
             business.setText("");
             message.reset();
             target.setText("/");
@@ -343,9 +369,10 @@ final class ApiRequestForm {
     BodyType bodyType() { return action().allowsBody() ? message.type() : BodyType.JSON; }
     BooleanBinding opaqueBody() { return message.opaque(); }
     BooleanBinding templateFormat() {
-        return method.valueProperty().isEqualTo("GET").or(method.valueProperty().isEqualTo("POST").and(message.json()));
+        return method.valueProperty().isEqualTo("GET").or(method.valueProperty().isEqualTo("POST").and(message.json()))
+                .and(Bindings.createBooleanBinding(() -> auth.getValue().portable(),auth.valueProperty()));
     }
-    Auth auth() { return auth.getValue(); }
+    Auth auth() { return manual.type(); }
 
     boolean hasTargetParameters() { return parameters!=null || TargetParameters.present(target.getText()); }
 
@@ -407,7 +434,8 @@ final class ApiRequestForm {
         var response = action() == RequestMethod.HEAD ? ResponseRule.NONE : new ResponseRule(pointer.getText(),expected.getText());
         var slots = action().allowsBody() ? new BodySlots(timeSlot.getText(),nonceSlot.getText()) : BodySlots.NONE;
         var draft = new RequestRecipe(method.getValue(),parameters==null ? address.target() : parameters.target(),body(),
-                hasIdentity() ? identity.resolve(source,fields) : fields,auth.getValue(),tokenName.getText(),signing.read(),
+                hasIdentity() ? identity.resolve(source,fields) : fields,auth(),auth() == Auth.CUSTOM ? tokenName.getText() : manual.keyName(),
+                signing.read(),
                 response,slots,parameters,bodyType(),bodyType().opaque() ? message.upload() : null);
         if (source != null && !source.matches(draft)) {
             throw new IllegalArgumentException("方法、路径、字段类型或头顺序与模板不一致，请核对或新建临时请求");
@@ -415,13 +443,15 @@ final class ApiRequestForm {
         return draft;
     }
 
-    Authorization authorization() {
+    Authorization authorization(ServiceBinding service, RequestRecipe request) {
+        var plan = cookies.plan(service,request.target());
+        if (!request.auth().portable()) return manual.read(secret.getText()).withCookies(plan);
         Instant until = expires();
         if (until != null && !Instant.now().isBefore(until)) {
             clearToken();
             throw new IllegalArgumentException("Token 已过期并清除，请手动更新");
         }
-        return new Authorization(issued != null ? issued.value() : token.getText(),secret.getText(),until);
+        return new Authorization(issued != null ? issued.value() : token.getText(),secret.getText(),until).withCookies(plan);
     }
 
     void dispose() {

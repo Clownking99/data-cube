@@ -120,7 +120,8 @@ final class ApiRequestPane extends OpsPage {
     @Override void init() {
         filling = true;
         form = new ApiRequestForm(this,template,this::dirty,() -> attempt(this::configureLogin),
-                () -> attempt(this::fetchToken),() -> attempt(this::revokeLogin),() -> attempt(this::chooseIdentity));
+                () -> attempt(this::fetchToken),() -> attempt(this::revokeLogin),() -> attempt(this::chooseIdentity),
+                () -> service(address()));
         sites.setId("api-site-choice");
         sites.setPromptText("不绑定环境");
         sites.setAccessibleText("当前请求的服务环境");
@@ -173,6 +174,7 @@ final class ApiRequestPane extends OpsPage {
         var review = button("api-preflight","本地核对",() -> attempt(this::inspect));
         var save = button("api-save-template","另存模板…",() -> attempt(this::saveTemplate));
         save.disableProperty().bind(busyProperty().or(form.templateFormat().not()));
+        save.setTooltip(new Tooltip("仅支持 GET 或 POST JSON 模板。本页 Cookie、Basic Auth 和 API Key 不写入模板"));
         var compare = button("api-compare","草稿报文比对",() -> attempt(() -> {
             String body = form.body();
             JsonMessage.utf8(body,JsonMessage.REQUEST_BYTES);
@@ -359,7 +361,7 @@ final class ApiRequestPane extends OpsPage {
         if (!detach) form.validateIdentity(profile);
         String detail = entry.service().caption()+"\n"+entry.service().baseUrl()+"\n"+template.label()+"\n\n"
                 +(detach ? "改为手填业务头。本窗口记住的标识保持不变。" : profile.preview(template))
-                +"\n\n本页 Token、取 Token 规则和签名密钥将清除。不会自动发送。";
+                +"\n\n本页鉴权、Cookie、取 Token 规则和签名密钥将清除。不会自动发送。";
         if (!confirm(this,detach ? "改用手填业务头" : "使用本窗口的现场标识",detail,
                 detach ? "改用手填" : "仅本页启用")) return;
         if (identityLocked() || entry != bound || revision != before || owner.identity(entry) != profile) {
@@ -369,7 +371,7 @@ final class ApiRequestPane extends OpsPage {
     }
 
     private boolean loginAvailable() {
-        return template != null && template.auth() != RequestRecipe.Auth.NONE && bound != null
+        return template != null && template.auth().token() && bound != null
                 && bound.service().tls() && bound.service().environment() != Environment.PRODUCTION;
     }
 
@@ -654,8 +656,9 @@ final class ApiRequestPane extends OpsPage {
         var address = address();
         var request = form.read(address);
         boolean offline = bound == null && address.origin().isEmpty() && temporary.getText().isBlank();
-        String prefix = offline ? "" : service(address).prefix();
-        preview(request,prefix,form.authorization(),ignored -> {
+        var destination = offline ? null : service(address);
+        String prefix = offline ? "" : destination.prefix();
+        preview(request,prefix,form.authorization(destination,request),ignored -> {
             if (bound == null && !offline) { lockedOrigin = address.origin(); controls(); }
             form.editor.getTabs().stream().filter(t -> "api-preview-tab".equals(t.getId())).findFirst()
                     .ifPresent(t -> form.editor.getSelectionModel().select(t));
@@ -668,9 +671,9 @@ final class ApiRequestPane extends OpsPage {
         placement.showRequest();
         var address = address();
         var request = form.read(address);
-        var creds = form.authorization();
         var service = service(address);
         service.destination(request);
+        var creds = form.authorization(service,request);
         var registration = bound;
         owner.workspace().checkDestination(registration,service,request);
         var risk = form.risk.getValue();
@@ -692,10 +695,15 @@ final class ApiRequestPane extends OpsPage {
         owner.workspace().checkDestination(registration,service,request);
         var target = service.destination(request);
         long rev = revision;
+        String cookieDetail = creds.cookies().enabled()
+                ? "\nCookie  本页发送 "+creds.cookies().count()+" 项 · 接收此服务的有效更新" : "";
         String details = service.caption() + " · " + risk + "\n" + request.method() + " " + target
                 + "\n路由  " + (service.proxy().isEmpty() ? "直连" : service.proxy())
                 + "\n信任  " + (service.caFile().isEmpty() ? "JDK 默认" : "本站 CA · " + service.caSha256().substring(0,12))
-                + "\n正文  " + inspected.length() + " 字节 · 鉴权 " + request.auth() + " · " + request.signing().algorithm()
+                + "\n正文  " + inspected.length() + " 字节 · 鉴权 " + request.authDescription() + " · " + request.signing().algorithm()
+                + (request.auth() == RequestRecipe.Auth.API_KEY_QUERY
+                    ? "\n密钥将加入 Query，目标地址在此处省略密钥，服务端或代理可能记录完整 URL。" : "")
+                + cookieDetail
                 + (inspected.contentType().isEmpty() ? "" : "\nContent-Type  "+inspected.contentType())
                 + (request.upload() == null ? "" : "\n"+request.upload().confirmation()+"\n正文 SHA-256  "+inspected.digest())
                 + form.identitySource()
@@ -715,16 +723,22 @@ final class ApiRequestPane extends OpsPage {
             warning("草稿或现场已变化，未发送");
             return;
         }
+        if (!creds.cookies().valid(Instant.now())) {
+            clearInspection();
+            warning("Cookie 已更改或到期，未发送。请重新核对。");
+            return;
+        }
         placement.showResponse();
         ApiWorkspace workspace = owner.workspace();
         var ticket = new ApiTransport.Ticket(service,risk,request,creds,!service.tls(),permit,
                 () -> !closed() && revision == rev && workspace.validDestination(registration,service,request),
                 request.upload()==null ? null : inspected.digest());
-        String authorization = request.auth() == RequestRecipe.Auth.NONE ? "无"
-                : (request.auth() == RequestRecipe.Auth.BEARER ? "Authorization · Bearer" : request.authName())
-                +" · "+form.tokenSource()+" · "+(creds.expiresAt() == null ? "有效期未知" : "到期 "+creds.expiresAt());
+        String authorization = request.authDescription()+(request.auth().token()
+                ? " · "+form.tokenSource()+" · "+(creds.expiresAt() == null ? "有效期未知" : "到期 "+creds.expiresAt()) : "")
+                +(creds.cookies().enabled() ? "\nCookie  "+creds.cookies().count()+" 项 · 本页" : "");
         boolean matchesQuery = queryLink != null && bound == initial && risk == Risk.QUERY && queryLink.matches(request);
-        operation = owner.transport.start(ticket);
+        var call = owner.transport.start(ticket);
+        operation = call;
         linkedReply = false;
         if (registration == null) lockedOrigin = address.origin();
         submitted = rev;
@@ -741,6 +755,8 @@ final class ApiRequestPane extends OpsPage {
         boolean uploaded = request.upload()!=null;
         track("发送中 · 取消等待不代表远端停止",completion,operation::cancel,result -> {
             display(result,service,risk,rev,saved.get(),authorization,matchesQuery,uploaded);
+            var updates = call.takeCookieUpdates();
+            if (rev == revision && registration == bound && form.cookies.receive(updates)) clearInspection();
             if (download) offerDownload(result);
         });
     }
@@ -796,7 +812,7 @@ final class ApiRequestPane extends OpsPage {
                     +(s.timestamp().isEmpty() ? "" : "\n时间戳  "+s.timestamp())
                     +(s.nonce().isEmpty() ? "" : "\n随机串  "+s.nonce())
                     +"\n正文  "+s.bodyBytes()+" 字节\n正文 SHA-256  "+s.digest()
-                    +(s.inputDigest().isEmpty() ? "\n签名  未启用" :
+                    +(s.inputDigest().isEmpty() ? s.inputBytes() > 0 ? "\n签名  已包含 Query 密钥，输入摘要已隐藏" : "\n签名  未启用" :
                       "\n签名输入  "+s.inputBytes()+" 字节\n签名输入 SHA-256  "+s.inputDigest())
                     +(uploaded ? "\n上传正文仅保留大小和摘要" : "")
                     +"\n"+s.peer().summary(result.started(),result.millis())+"\n\n";
@@ -843,7 +859,7 @@ final class ApiRequestPane extends OpsPage {
 
     private void saveTemplate() {
         if (!form.templateFormat().get()) {
-            throw new IllegalArgumentException("模板只保存 GET 或 POST 的 JSON 及无正文请求。");
+            throw new IllegalArgumentException("模板只保存 GET 或 POST 的 JSON 及无正文请求。Basic Auth 和 API Key 仅限本页。");
         }
         if (form.hasTargetParameters()) throw new IllegalArgumentException("带路径或 Query 占位参数的草稿仅限本页，不能另存模板。");
         var group = input("api-new-group","系统或业务模块");

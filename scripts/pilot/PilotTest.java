@@ -25,7 +25,7 @@ public final class PilotTest {
             }
             var first = Files.readAllLines(pilot.log);
             var second = Files.readAllLines(pilot.stageLog);
-            if (first.size()!=21 || second.size()!=2 || first.stream().anyMatch(l -> !l.contains("site=演练甲"))
+            if (first.size()!=27 || second.size()!=2 || first.stream().anyMatch(l -> !l.contains("site=演练甲"))
                     || second.stream().anyMatch(l -> !l.contains("site=演练乙"))) throw new AssertionError("mixed sites");
             var lines = java.util.stream.Stream.concat(first.stream(),second.stream()).sorted(
                     java.util.Comparator.comparingInt(s -> Integer.parseInt(s.split(" n=")[1]))).toList();
@@ -33,17 +33,19 @@ public final class PilotTest {
             if (!events.equals(List.of("denied","login-denied","login","stock","outbound-rejected","outbound",
                     "recorded-no-response","status-recorded","denied","status-absent","duplicate","login-form",
                     "preview-POST","preview-PUT","preview-PATCH","preview-GET","preview-DELETE","preview-HEAD","preview-OPTIONS",
-                    "preview-POST","preview-PUT","preview-PATCH","download-GET"))) {
+                    "preview-POST","preview-PUT","preview-PATCH","download-GET",
+                    "session-basic","session-header","session-query","session-denied","session-cleared","session-denied"))) {
                 throw new AssertionError("missing request, automatic retry, or wrong event: "+events);
             }
             if (lines.stream().anyMatch(line -> line.contains("lab-demo") || line.contains("stage-demo")
                     || line.contains("sample") || line.contains("trial") || line.contains("OUT-0268")
+                    || line.contains("demo_session") || line.contains("dHJpYWw6") || line.contains("api_key")
                     || line.contains("DEMO-UPLOAD") || line.contains("upload-demo.bin")
                     || line.contains("DATACUBE-DEMO") || line.contains("响应样本") || line.contains("report.bin")
                     || line.contains("第二行") || line.contains("中心库") || line.contains("East") || line.contains("sha256"))) {
                 throw new AssertionError("request material logged");
             }
         }
-        System.out.println("PASS 23 explicit actions, two sites, one lost receipt, form login, seven methods, multipart, binary, hex and download, no automatic sends and closed listener");
+        System.out.println("PASS 29 explicit actions, two sites, one lost receipt, form login, seven methods, multipart, binary, hex, download, Basic, API keys and cookies, no automatic sends and closed listener");
     }
 }

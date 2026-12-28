@@ -8,11 +8,7 @@ public record RequestInspection(String overview, String signingInput) {
     public static RequestInspection create(RequestRecipe recipe, RequestRecipe.Frozen frozen, Instant expiresAt) {
         var rule = recipe.signing();
         var material = frozen.material();
-        String auth = switch (recipe.auth()) {
-            case NONE -> "无";
-            case BEARER -> "Authorization · Bearer · 本页 Token";
-            case CUSTOM -> recipe.authName()+" · 自定义 Token";
-        };
+        String auth = recipe.authDescription();
         var out = new StringBuilder("请求  ").append(recipe.method());
         if (frozen.target().contains("?")) out.append(" · 含 Query，值已隐藏");
         if (recipe.targetParameters() != null) out.append("\n本页路径与 Query 参数  ")
@@ -28,9 +24,14 @@ public record RequestInspection(String overview, String signingInput) {
         out.append(recipe.slots().describe(rule))
                 .append("\nSHA-256  ").append(material.digest())
                 .append("\n\n鉴权  ").append(auth);
-        if (recipe.auth() != RequestRecipe.Auth.NONE) {
+        if (recipe.auth() == RequestRecipe.Auth.API_KEY_QUERY) {
+            out.append("\nAPI Key 仅在发送时加入 Query，服务端可能记录完整地址");
+        }
+        if (recipe.auth().token()) {
             out.append("\n有效期  ").append(expiresAt == null ? "未知，未提供到期时间" : expiresAt);
         }
+        String cookie = frozen.headers().get("Cookie");
+        if (cookie != null) out.append("\nCookie  ").append(cookie.split("; ").length).append(" 项 · 值已隐藏");
         if (!frozen.contentType().isEmpty()) out.append("\nContent-Type  ").append(frozen.contentType()).append(" · 自动生成");
         for (var header : recipe.headers()) {
             boolean included = rule.parts().stream().anyMatch(p -> p.equalsIgnoreCase("header:"+header.name()));
@@ -48,7 +49,8 @@ public record RequestInspection(String overview, String signingInput) {
                     .append("\n输入顺序  ").append(rule.parts().stream().map(RequestInspection::describePart)
                             .collect(Collectors.joining(" → ")))
                     .append("\n分隔符  ").append(rule.separator()).append(" · 共 ").append(material.length()).append(" 字节")
-                    .append("\n签名输入 SHA-256  ").append(material.inputDigest())
+                    .append(material.confidential() ? "\n签名包含 Query 密钥，已隐藏输入原文和摘要"
+                            : "\n签名输入 SHA-256  "+material.inputDigest())
                     .append("\n写入  ").append(rule.signatureHeader()).append(" · 签名值已隐藏");
             if (!material.opaqueDigest().isEmpty()) out.append("\n签名包含上传字节，原文不展开");
         }

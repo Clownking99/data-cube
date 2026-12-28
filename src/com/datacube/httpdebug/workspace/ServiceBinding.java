@@ -81,7 +81,10 @@ public record ServiceBinding(String site, Environment environment, String servic
         if (environment == Environment.PRODUCTION && recipe.slots().active()) {
             throw new IllegalArgumentException("本页正文动态字段只可在联调或预发布环境使用");
         }
-        if (!tls() && recipe.requiresTls()) throw new IllegalArgumentException("Token 和签名请求请使用 HTTPS");
+        if (environment == Environment.PRODUCTION && !recipe.auth().portable()) {
+            throw new IllegalArgumentException("生产环境不能使用临时鉴权方式");
+        }
+        if (!tls() && recipe.requiresTls()) throw new IllegalArgumentException("鉴权和签名请求请使用 HTTPS");
         URI uri = URI.create(baseUrl + recipe.target());
         if (!uri.getRawAuthority().equals(URI.create(baseUrl).getRawAuthority())) {
             throw new IllegalArgumentException("目标与现场登记不一致");

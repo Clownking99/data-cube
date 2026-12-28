@@ -265,6 +265,7 @@ final class ApiLibraryPane extends OpsPage {
             case NONE -> "无鉴权";
             case BEARER -> "Bearer Token";
             case CUSTOM -> "自定义鉴权头  "+t.authName();
+            default -> throw new IllegalStateException("模板鉴权类型无效");
         };
         String signing = switch (t.signing().algorithm()) {
             case NONE -> "未签名";

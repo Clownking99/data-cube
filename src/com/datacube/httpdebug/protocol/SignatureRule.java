@@ -85,8 +85,19 @@ public record SignatureRule(Algorithm algorithm, List<String> parts, Unit unit, 
     }
 
     public record Material(String timestamp, String nonce, String digest, String input, String signature, int length,
-                           int timestampOffset, String opaqueDigest) {
+                           int timestampOffset, String opaqueDigest, boolean confidential) {
+        Material(String timestamp, String nonce, String digest, String input, String signature, int length,
+                 int timestampOffset, String opaqueDigest) {
+            this(timestamp,nonce,digest,input,signature,length,timestampOffset,opaqueDigest,false);
+        }
+
+        // A signed query key belongs to the wire only. No revealable input or reusable digest.
+        Material withoutInput() {
+            return new Material(timestamp,nonce,digest,"",signature,length,-1,"",true);
+        }
+
         public String inputDigest() {
+            if (confidential) return "";
             return opaqueDigest.isEmpty() ? sha256(input.getBytes(java.nio.charset.StandardCharsets.UTF_8)) : opaqueDigest;
         }
 
@@ -103,7 +114,7 @@ public record SignatureRule(Algorithm algorithm, List<String> parts, Unit unit, 
         @Override public String toString() { return "签名输入 " + length + " 字节"; }
     }
 
-    /** The caller passes business headers only. Authorization is injected after signing. */
+    /** Only business headers participate. Query credentials, if configured, are part of the final target. */
     public Material sign(String method, String target, HttpFields business, byte[] body,
                          Instant instant, String randomValue, String key) {
         return assemble(method,target,business,body,instant,randomValue,key,true,false);

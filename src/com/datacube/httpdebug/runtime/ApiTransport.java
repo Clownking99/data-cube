@@ -1,5 +1,6 @@
 package com.datacube.httpdebug.runtime;
 
+import com.datacube.httpdebug.protocol.CookieSession;
 import com.datacube.httpdebug.protocol.JsonMessage;
 import com.datacube.httpdebug.protocol.RequestRecipe;
 import com.datacube.httpdebug.protocol.UploadFile;
@@ -70,6 +71,10 @@ public final class ApiTransport {
             }
             this.approvedDigest = approvedDigest;
             service.destination(request);
+            if (auth.cookies().enabled() && (!service.tls() || service.environment() == Environment.PRODUCTION
+                    || !auth.cookies().covers(service.baseUrl(),request.target()))) {
+                throw new IllegalArgumentException("Cookie 仅限本页选定的 HTTPS 联调或预发布服务及匹配路径");
+            }
             if (request.action().requiresWrite() && risk != Risk.WRITE) {
                 throw new IllegalArgumentException(request.method()+" 必须按可能写入处理");
             }
@@ -84,6 +89,7 @@ public final class ApiTransport {
 
         private boolean valid() {
             return current.getAsBoolean() && System.nanoTime() - created < TimeUnit.SECONDS.toNanos(60)
+                    && auth.cookies().valid(Instant.now())
                     && (auth.expiresAt() == null || Instant.now().isBefore(auth.expiresAt()));
         }
     }
@@ -124,6 +130,19 @@ public final class ApiTransport {
         private Future<ExchangeResult> response;
 
         private final TokenExchange.Sink authorization;
+        private volatile CookieSession.Updates cookieUpdates;
+
+        /** Keep response secrets outside ExchangeResult, history and login receipts. Consume at most once. */
+        public synchronized CookieSession.Updates takeCookieUpdates() {
+            ExchangeResult result = done.getNow(null);
+            if (result == null || !result.released() || cancelled) return null;
+            var pending = cookieUpdates;
+            cookieUpdates = null;
+            return switch (result.state()) {
+                case RESPONSE, FORMAT, INVALID_JSON, ENCODING, METADATA -> pending;
+                default -> null;
+            };
+        }
 
         private Call(TokenExchange.Sink authorization) { this.authorization = authorization; }
 
@@ -162,6 +181,13 @@ public final class ApiTransport {
             if (cancelled) return failure(State.CANCELLED);
             var uri = t.service.destination(t.request);
             if (!uri.toASCIIString().equals(t.service.baseUrl() + t.request.target())) return failure(State.INVALID);
+            if (t.request.auth() == RequestRecipe.Auth.API_KEY_QUERY) {
+                // Only the final Query may differ from the reviewed URI. Never resolve a new authority.
+                var wire = java.net.URI.create(uri.getScheme()+"://"+uri.getRawAuthority()+frozen.target());
+                if (!uri.getRawAuthority().equals(wire.getRawAuthority()) || !uri.getRawPath().equals(wire.getRawPath())
+                        || wire.getRawFragment() != null) return failure(State.INVALID);
+                uri = wire;
+            }
             request = new HttpUriRequestBase(frozen.method(),uri);
             frozen.headers().forEach(request::setHeader);
             if (frozen.opaque()) {
@@ -198,7 +224,13 @@ public final class ApiTransport {
                 if (!accepted || body.truncated()) request.cancel();
                 if (authorization != null) return authorization.read(started,time.millis(),status,headers,body);
                 body.checkLength(headers,frozen.method(),status);
-                return ExchangeResult.read(started,time,status,headers,body,frozen,session);
+                var result = ExchangeResult.read(started,time,status,headers,body,frozen,session);
+                if (accepted && !body.truncated() && status >= 200 && status != 206
+                        && headers.firstValue("Content-Range").isEmpty() && !"multipart/byteranges".equals(ResponseContent.mime(headers))
+                        && t.auth.cookies().enabled() && !cancelled && t.current.getAsBoolean()) {
+                    cookieUpdates = t.auth.cookies().received(headers.allValues("Set-Cookie"),Instant.now());
+                }
+                return result;
             }
         }
 

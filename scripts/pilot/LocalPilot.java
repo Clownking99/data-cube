@@ -45,6 +45,7 @@ public final class LocalPilot implements AutoCloseable {
     private static final String WRITE = "/api/v1/receipts";
     private static final String AUTH = "/auth/token";
     private static final String PREVIEW = "/api/v1/preview";
+    private static final String SESSION = "/api/v1/session/";
     private static final String DOWNLOAD = "/api/v1/download";
     private static final List<String> METHODS = List.of("GET","POST","PUT","PATCH","DELETE","HEAD","OPTIONS");
     private static final List<String> TYPES = List.of("application/json","application/x-www-form-urlencoded",
@@ -216,6 +217,10 @@ public final class LocalPilot implements AutoCloseable {
                     preview(lab,e);
                     return;
                 }
+                if (route.startsWith(SESSION)) {
+                    session(lab,e,route);
+                    return;
+                }
                 if (route.equals(DOWNLOAD)) {
                     download(lab,e);
                     return;
@@ -264,6 +269,35 @@ public final class LocalPilot implements AutoCloseable {
         }
         send(e,200,"{\"code\":0,\"method\":\""+method+"\",\"bytes\":"+bytes.length
                 +",\"sha256\":\""+sha(bytes)+"\"}");
+    }
+
+    /** Synthetic credentials only. Validate at the peer without reflecting any inputs into a log or body. */
+    private void session(Lab lab,HttpExchange e,String route) throws IOException {
+        if (!"GET".equals(e.getRequestMethod()) || e.getRequestBody().read()!=-1) {
+            reply(lab,e,400,"session-invalid","{\"code\":400}");
+            return;
+        }
+        String pair = "demo_session="+lab.token+"-session";
+        String attributes = "; Path="+lab.prefix+SESSION+"; Secure; HttpOnly; SameSite=Strict";
+        var fields = e.getRequestHeaders();
+        boolean basic = fields.containsKey("Authorization");
+        boolean key = fields.containsKey("X-API-Key");
+        boolean cookie = fields.containsKey("Cookie");
+        String id = route.substring(SESSION.length());
+        if (id.equals("basic") && !key && !cookie
+                && has(e,"Authorization","Basic "+Base64.getEncoder().encodeToString("trial:sample:42".getBytes(UTF_8)))) {
+            e.getResponseHeaders().add("Set-Cookie",pair+attributes+"; Max-Age=900");
+            reply(lab,e,200,"session-basic","{\"code\":0,\"step\":\"basic\"}");
+        } else if (!basic && has(e,"Cookie",pair) && id.equals("header") && has(e,"X-API-Key","sample+key/42")) {
+            reply(lab,e,200,"session-header","{\"code\":0,\"step\":\"header\"}");
+        } else if (!basic && !key && has(e,"Cookie",pair) && id.equals("query?api_key=sample%2Bkey%2F42")) {
+            reply(lab,e,200,"session-query","{\"code\":0,\"step\":\"query\"}");
+        } else if (!basic && !key && has(e,"Cookie",pair) && id.equals("logout")) {
+            e.getResponseHeaders().add("Set-Cookie","demo_session="+attributes+"; Max-Age=0");
+            reply(lab,e,200,"session-cleared","{\"code\":0,\"step\":\"logout\"}");
+        } else {
+            reply(lab,e,401,"session-denied","{\"code\":401}");
+        }
     }
 
     /** A fixed three-page synthetic file. Neither request data nor local files are reflected. */

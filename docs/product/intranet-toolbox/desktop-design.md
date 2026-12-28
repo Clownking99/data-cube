@@ -12,11 +12,11 @@ DataCube 是一款可在内网和外网使用的 Windows 桌面工具，提供�
 | --- | --- |
 | [Apifox 快捷请求](https://docs.apifox.com/quick-request)能从侧栏或新标签发起请求，结果显示在编辑区下方。 | 新建请求直达 URL 行。保留独立的环境和版本化模板入口，导入 cURL 仍使用脱敏草稿。 |
 | [Postman 参数和正文](https://learning.postman.com/docs/sending-requests/create-requests/parameters/)将 URL 和参数编辑关联。 | 地址与 Query 参数使用同一份目标，保留重复键、顺序和已有百分号编码。路径变量按位置单独编码。排版预览不自动改写签名用的正文。 |
-| [Bruno 鉴权](https://docs.usebruno.com/v2/auth/overview)把鉴权方式作为请求的一项配置。 | 明确区分无鉴权、Bearer、自定义授权头和业务头。Token 与密钥只在当前请求中使用，切换目标要清理，生产规则保持原样。 |
+| [Bruno 鉴权](https://docs.usebruno.com/v2/auth/overview)把鉴权方式作为请求的一项配置。 | 明确区分无鉴权、Bearer、Basic Auth、API Key、自定义授权头和业务头。Token 与密钥只在当前请求中使用，切换目标要清理，生产规则保持原样。 |
 | [Postman 响应查看](https://learning.postman.com/docs/use/send-requests/response-data/responses/)分别呈现正文、头、HTTP 状态、大小和耗时。 | 标出 HTTP、业务结论、耗时和正文读入字节。原文、格式化视图和查找只使用当前响应，另保留发送快照和交接预览。截断、编码异常和未知业务结果不能标成成功。 |
 | [Apifox 快捷键](https://docs.apifox.com/keyboard-shortcuts)覆盖发送和查找。 | 快捷操作只在对应请求内生效。发送与鼠标共用同一次确认，禁止绕过锁定、校验和生产授权。 |
 
-对标按操作逐项验收。团队、项目权限、云端协作和在线文档不在设计范围。本轮覆盖 HTTP 方法、JSON、URL 表单、纯文本、XML、文件表单、二进制、Token 交换、请求分段耗时、响应下载与字节查看。Cookie、OAuth、大文件流式传输和其他协议尚未纳入。
+对标按操作逐项验收。团队、项目权限、云端协作和在线文档不在设计范围。本轮覆盖 HTTP 方法、JSON、URL 表单、纯文本、XML、文件表单、二进制、Token 交换、请求分段耗时、响应下载与字节查看、Basic Auth、两种 API Key 和单标签 Cookie 管理。OAuth、大文件流式传输和其他协议尚未纳入。
 
 ### 从填写到接收
 
@@ -26,6 +26,10 @@ DataCube 是一款可在内网和外网使用的 Windows 桌面工具，提供�
 - 选择文件时后台记录文件元数据和摘要。预览读取并核对后只交给界面类型、大小、摘要和确认清单。确认后重新读取和核对，实际签名与请求实体使用同一份冻结字节。对已发现变化的引用要求重新选择。上限覆盖整段 multipart 正文，上传内容不进入发送快照、交接单或模板。
 - HEAD 选择响应头展示。无正文 OPTIONS 同样显示响应头。无正文不代表业务通过。DELETE 固定为写操作，当前编辑器不发送 DELETE 正文。方法语义见 [RFC 9110 的 HEAD](https://www.rfc-editor.org/rfc/rfc9110.html#section-9.3.2) 和 [DELETE](https://www.rfc-editor.org/rfc/rfc9110.html#section-9.3.5)。
 - 快速草稿的格式范围与模板兼容范围分开。模板、脱敏 cURL 导入和生产许可继续使用 GET、POST 及其原有 JSON 规则。取 Token 单独核准路径、字段与类型。取到 Token 不会自动重放请求。
+- [Postman 的 Basic 与 API Key 设置](https://learning.postman.com/docs/use/send-requests/authorization/authorization-types/)提供两种密钥位置。这里保留 Header 默认值，切换位置清空旧值。Basic 选用 UTF-8，按 [RFC 7617](https://www.rfc-editor.org/rfc/rfc7617.html#section-2) 组装授权头，密码为空需明确勾选。
+- Query 密钥在冻结时加入最终目标。依据 [RFC 9110 的 URI 信息披露说明](https://www.rfc-editor.org/rfc/rfc9110.html#section-17.9)，在位置选择和发送确认处提醒可能被记录。签名用最终目标，若输入含该密钥，则不保留可展开的输入及其指纹。发送快照只展示路径。
+- [Postman Cookie 管理](https://learning.postman.com/docs/use/send-requests/response-data/cookies/)可编辑和停用会话项。DataCube 采用主动启用、单个请求标签、同一 HTTPS 服务的范围。参考 [RFC 6265](https://www.rfc-editor.org/rfc/rfc6265.html#section-5) 处理路径、同名排序、到期和删除。仅接收未指定 Domain 或明确匹配当前主机的条目，不跨端口、服务或标签。SameSite 仅标记，不接受 Partitioned。手动有效期和 Max-Age 上限为 400 天，所有条目都随标签关闭清空。
+- Cookie 随本次批准冻结。发送前重查选项和有效期，响应完整且服务仍有效时才更新原标签。管理器保留元数据，不回显值。登录接口、模板、生产许可、摘要和离线交接流程保持原有边界。
 - 响应区将耗时单独列为一页。用同一单调时钟标记发起、派发、收到响应头、收完正文或中断四个时点。条长表示本阶段占比。分段不拆猜测的 DNS、TLS 或服务端执行时间，也不写入交接单。
 - **发送并下载** 共用一次确认、冻结正文和派发过程。收到完整回执后由操作者选位置。**另存为** 只使用当前回执，不构建新请求。原始字节仅在当前标签内存保留，最多 4 MiB。独立取 Token 仍在专用通道销毁原文。判断分段响应的依据见 [RFC 9110 的部分内容](https://www.rfc-editor.org/rfc/rfc9110.html#section-15.3.7)。
 - **字节视图** 按页排版偏移、十六进制、ASCII，支持输入偏移和跨页搜索。只读取字节，不打开关联程序。下载时保留内容编码，不重新序列化 JSON。正文、文件名、本机路径和响应摘要都不追加到交接单。

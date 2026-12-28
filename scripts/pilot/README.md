@@ -63,6 +63,19 @@
 
 只有第 2 步产生一次 `download-GET`。如果已取消保存，可从当前响应再次另存，不必再发请求。要试覆盖确认时，只选择自己生成的练习副本。
 
+## 8　Basic 登录、Cookie 与两种 API Key
+
+以下均为公开演示值。在同一个新请求标签中选 **演练甲 · 联调**、**GET**，在 **业务判断** 将操作影响设为 **查询**，不填成功条件。每一步都只点一次 **发送** 并确认，按 HTTP 状态核对。服务端不回显凭据。
+
+1. 路径填 `/api/v1/session/basic`。在 **鉴权** 选 **Basic Auth**，用户名填 `trial`，密码填 `sample:42`。到 **Cookie** 勾选 **启用本页 Cookie**。发送后应为 200，收到一项 `demo_session`，仅匹配 `/lab/api/v1/session/` 下的路径，15 分钟内有效。
+2. 路径改为 `/api/v1/session/header`。在 **鉴权** 选 **API Key**，保留 **Header** 和 `X-API-Key`，值填 `sample+key/42`。发送后应为 200。
+3. 路径改为 `/api/v1/session/query`。将 **添加到** 改为 **Query**，保留 `api_key`，重新填 `sample+key/42`。发送后应为 200。地址栏不回填密钥。在真实服务上，Query 可能被网关和服务端记录。
+4. 在 **Cookie** 取消勾选 **启用本页 Cookie**，原样发送，应为 401。重新勾选，确认列表中仍有会话。
+5. 在 **鉴权** 选 **无鉴权**，路径改为 `/api/v1/session/logout`，发送后应为 200。检查 **Cookie** 显示到期删除 1 项。
+6. 再按第 2 步发送，应为 401。重新练习可从第 1 步开始。若会话尚未过期，请先在 **Cookie** 页清空。
+
+演练日志应依次出现 `session-basic`、`session-header`、`session-query`、`session-denied`、`session-cleared`、`session-denied`。暂停、恢复和切换鉴权方式都不会发出请求。
+
 ## 结束与重新开始
 
 关闭本次练习的新窗口，控制台随后退出。每次从启动脚本打开都会重新分配临时目录、端口和证书，初始没有回执。无需导入系统证书。演练配置、公开证书与合成日志保留在控制台显示的 DataCube-pilot- 开头的临时目录中。私钥库在启动服务前移除。直接打开 DataCube.exe 使用日常配置，不会启动演练服务。

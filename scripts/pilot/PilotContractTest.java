@@ -1,6 +1,7 @@
 package com.datacube.fx;
 
 import com.datacube.httpdebug.workspace.ApiWorkspace;
+import com.datacube.httpdebug.protocol.RequestRecipe.Auth;
 import com.datacube.httpdebug.protocol.RequestRecipe.BodyType;
 import com.datacube.httpdebug.workspace.ServiceBinding;
 import javafx.application.Platform;
@@ -358,6 +359,103 @@ public final class PilotContractTest {
         }
         exerciseUploads(draft);
         exerciseDownload();
+        exerciseSession();
+    }
+
+    private static void cookieTab(ApiRequestPane page) {
+        var editor = ui(page,"api-editor",TabPane.class);
+        editor.getSelectionModel().select(editor.getTabs().stream()
+                .filter(t -> "api-cookie-tab".equals(t.getId())).findFirst().orElseThrow());
+    }
+
+    private static void sessionSend(ApiRequestPane draft,String endpoint,int status) throws Exception {
+        fx(() -> {
+            input(draft,"api-path").setText("/api/v1/session/"+endpoint);
+            return null;
+        });
+        act(draft,"api-send",new Step("联调",dialog -> {
+            for (Node node : dialog.lookupAll(".label")) {
+                if (node instanceof Label label) check(!label.getText().contains("sample"),"credential in approval");
+            }
+        }));
+        fx(() -> {
+            check(result(draft).contains("HTTP "+status),"session "+endpoint+" "+result(draft));
+            for (String control : List.of("api-path","api-handoff","api-sent","api-material","api-response-headers")) {
+                String text = input(draft,control).getText();
+                check(!text.contains("sample") && !text.contains("lab-demo") && !text.contains("trial")
+                        && !text.contains("dHJpYWw6c2FtcGxlOjQy"),"private credential in "+control);
+            }
+            return null;
+        });
+    }
+
+    private static void exerciseSession() throws Exception {
+        var draft = fx(() -> {
+            var p = new ApiRequestPane(ops,null,initial.services().getFirst(),null,null);
+            var tab = new Tab("API · 会话",p);
+            tabs.getTabs().add(tab);
+            tabs.getSelectionModel().select(tab);
+            p.attach(tab);
+            p.init();
+            return p;
+        });
+        try {
+            settle(draft);
+            fx(() -> {
+                choose(draft,"api-method","GET");
+                choose(draft,"api-risk",ServiceBinding.Risk.QUERY);
+                input(draft,"api-path").setText("/api/v1/session/basic");
+                tab(draft,"api-editor",1);
+                choose(draft,"api-auth",Auth.BASIC);
+                input(draft,"api-basic-user").setText("trial");
+                input(draft,"api-basic-password").setText("sample:42");
+                cookieTab(draft);
+                var toggle = ui(draft,"api-cookie-enable",CheckBox.class);
+                check(!toggle.isSelected(),"cookies must be off by default");
+                toggle.fire();
+                return null;
+            });
+            sessionSend(draft,"basic",200);
+            fx(() -> {
+                cookieTab(draft);
+                check(ui(draft,"api-cookie-last",Label.class).getText().contains("保存 1 项"),"session creation");
+                tab(draft,"api-editor",1);
+                choose(draft,"api-auth",Auth.API_KEY);
+                check(input(draft,"api-basic-password").getText().isEmpty(),"stale basic password");
+                input(draft,"api-key-value").setText("sample+key/42");
+                return null;
+            });
+            sessionSend(draft,"header",200);
+            fx(() -> {
+                choose(draft,"api-key-place","Query");
+                check(input(draft,"api-key-value").getText().isEmpty(),"key position change");
+                input(draft,"api-key-value").setText("sample+key/42");
+                return null;
+            });
+            sessionSend(draft,"query",200);
+            fx(() -> { cookieTab(draft); ui(draft,"api-cookie-enable",CheckBox.class).fire(); return null; });
+            sessionSend(draft,"query",401);
+            fx(() -> {
+                ui(draft,"api-cookie-enable",CheckBox.class).fire();
+                tab(draft,"api-editor",1);
+                choose(draft,"api-auth",Auth.NONE);
+                return null;
+            });
+            sessionSend(draft,"logout",200);
+            fx(() -> {
+                cookieTab(draft);
+                check(ui(draft,"api-cookie-last",Label.class).getText().contains("到期删除 1 项"),"cookie deletion");
+                check(draft.lookup("#api-cookie-selected-0")==null,"empty cookie list");
+                tab(draft,"api-editor",1);
+                choose(draft,"api-auth",Auth.API_KEY);
+                input(draft,"api-key-value").setText("sample+key/42");
+                return null;
+            });
+            sessionSend(draft,"header",401);
+            System.out.println("PASS Basic, per-tab cookies, header and query keys, paused session, logout and denied reuse");
+        } finally {
+            fx(() -> { tabs.getTabs().removeIf(t -> t.getContent()==draft); draft.finalizeOnFx(); return null; });
+        }
     }
 
     private static void exerciseDownload() throws Exception {

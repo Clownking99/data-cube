@@ -115,6 +115,7 @@ final class ApiCurlPane extends OpsPage {
             case NONE -> "无";
             case BEARER -> "Bearer，Token 留空";
             case CUSTOM -> t.authName()+"，Token 留空";
+            default -> throw new IllegalStateException("不支持此导入鉴权方式");
         };
         var example = t.synthetic();
         return t.method()+"   "+example.target()+"\n\n"

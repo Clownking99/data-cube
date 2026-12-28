@@ -30,6 +30,24 @@ public final class HttpFields {
         return name;
     }
 
+    static String keyHeader(String name) {
+        return "Authorization".equalsIgnoreCase(name) ? "Authorization" : customName(name);
+    }
+
+    static void checkQueryKey(String target, String name) {
+        if (name == null || !name.matches("[a-zA-Z_][a-zA-Z0-9._-]{0,63}")) {
+            throw new IllegalArgumentException("API Key 参数名请用英文、数字、点、短横线或下划线，首字符为英文或下划线");
+        }
+        String query = URI.create(target).getRawQuery();
+        if (query == null) return;
+        for (String pair : query.split("[&;]")) {
+            String rawName = pair.split("=",2)[0];
+            if (java.net.URLDecoder.decode(rawName,StandardCharsets.UTF_8).equalsIgnoreCase(name)) {
+                throw new IllegalArgumentException("Query 已有同名 API Key 参数，请在地址或参数页移除重复项");
+            }
+        }
+    }
+
     public static String businessName(String name) {
         String key = customName(name).toLowerCase(Locale.ROOT);
         if (key.contains("token") || key.contains("secret") || key.contains("password") || key.contains("api-key")

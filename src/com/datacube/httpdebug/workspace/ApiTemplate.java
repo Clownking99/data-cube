@@ -27,6 +27,7 @@ public record ApiTemplate(String group, String name, String version, Risk risk, 
         }
         Objects.requireNonNull(risk);
         Objects.requireNonNull(auth);
+        if (!auth.portable()) throw new IllegalArgumentException("Basic Auth 和 API Key 仅限临时请求，不能保存为模板");
         Objects.requireNonNull(response);
         HttpFields.templateMethod(method);
         HttpFields.target(path);

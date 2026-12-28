@@ -26,7 +26,12 @@ public record RequestRecipe(String method, String target, String body, List<Head
                          SignatureRule signing,ResponseRule response,BodySlots slots,TargetParameters parameters,BodyType type) {
         this(method,target,body,headers,auth,authName,signing,response,slots,parameters,type,null);
     }
-    public enum Auth { NONE, BEARER, CUSTOM }
+    public enum Auth {
+        NONE, BEARER, CUSTOM, BASIC, API_KEY, API_KEY_QUERY;
+
+        public boolean token() { return this == BEARER || this == CUSTOM; }
+        public boolean portable() { return this == NONE || token(); }
+    }
     public enum Business { ACCEPTED, REJECTED, UNKNOWN }
 
     /** One owner for entity metadata, independent of user-supplied business headers. */
@@ -66,8 +71,39 @@ public record RequestRecipe(String method, String target, String body, List<Head
         @Override public String toString() { return name; }
     }
 
-    public record Authorization(String token, String signingKey, Instant expiresAt) {
+    public record Authorization(String token, String signingKey, Instant expiresAt, String username, String password,
+                                String apiKey, CookieSession.Plan cookies) {
         public static final Authorization EMPTY = new Authorization("", "", null);
+
+        public Authorization(String token, String signingKey, Instant expiresAt) {
+            this(token,signingKey,expiresAt,"","","",CookieSession.Plan.OFF);
+        }
+
+        public Authorization { Objects.requireNonNull(cookies); }
+
+        public Authorization withCookies(CookieSession.Plan plan) {
+            return new Authorization(token,signingKey,expiresAt,username,password,apiKey,plan);
+        }
+
+        private String basicHeader() {
+            if (username == null || username.isBlank() || username.contains(":") || password == null
+                    || username.chars().anyMatch(Character::isISOControl)
+                    || password.chars().anyMatch(Character::isISOControl)) {
+                throw new IllegalArgumentException("Basic 用户名不能为空或含冒号，用户名和密码不能含控制字符");
+            }
+            byte[] bytes = JsonMessage.utf8(username+":"+password, 6138);
+            try { return "Basic "+java.util.Base64.getEncoder().encodeToString(bytes); }
+            finally { java.util.Arrays.fill(bytes,(byte)0); }
+        }
+
+        private String checkedKey() {
+            if (apiKey == null || apiKey.isBlank() || apiKey.length()>8192
+                    || !apiKey.equals(apiKey.strip()) || apiKey.chars().anyMatch(Character::isISOControl)) {
+                throw new IllegalArgumentException("请填写 API Key 值，两端不能有空白，不能含控制字符");
+            }
+            return apiKey;
+        }
+
         @Override public String toString() { return "[会话凭据]"; }
     }
 
@@ -107,8 +143,10 @@ public record RequestRecipe(String method, String target, String body, List<Head
         Objects.requireNonNull(auth);
         Objects.requireNonNull(signing);
         Objects.requireNonNull(response);
-        if (auth == Auth.CUSTOM) HttpFields.customName(authName);
-        else if (!"".equals(authName)) throw new IllegalArgumentException("请清空未启用的自定义授权头");
+        if (auth == Auth.API_KEY_QUERY) HttpFields.checkQueryKey(target,authName);
+        else if (auth != Auth.CUSTOM && auth != Auth.API_KEY && !"".equals(authName)) {
+            throw new IllegalArgumentException("请清空未启用的自定义授权头");
+        }
         if (!action.allowsBody() && (!body.isEmpty() || bodyType != BodyType.JSON)) {
             throw new IllegalArgumentException(method+" 仅支持路径和 Query，请清空正文");
         }
@@ -127,14 +165,26 @@ public record RequestRecipe(String method, String target, String body, List<Head
         var all = new HttpFields();
         for (String name : names) all.business(name, "value");
         for (String part : rule.parts()) if (part.startsWith("header:")) all.require(part.substring(7));
-        if (auth == Auth.BEARER) all.add("Authorization", "value");
+        if (auth == Auth.BEARER || auth == Auth.BASIC) all.add("Authorization", "value");
         if (auth == Auth.CUSTOM) all.add(HttpFields.customName(authName), "value");
+        if (auth == Auth.API_KEY) all.add(HttpFields.keyHeader(authName), "value");
         for (String name : List.of(rule.timestampHeader(), rule.nonceHeader(), rule.signatureHeader())) {
             if (!name.isEmpty()) all.business(name, "value");
         }
     }
 
     public RequestMethod action() { return RequestMethod.parse(method); }
+
+    public String authDescription() {
+        return switch (auth) {
+            case NONE -> "无";
+            case BEARER -> "Authorization · Bearer";
+            case CUSTOM -> authName+" · 自定义 Token";
+            case BASIC -> "Authorization · Basic Auth · UTF-8";
+            case API_KEY -> authName+" · API Key 请求头";
+            case API_KEY_QUERY -> authName+" · API Key 查询参数";
+        };
+    }
 
     public boolean requiresTls() {
         return auth != Auth.NONE || signing.algorithm() != SignatureRule.Algorithm.NONE;
@@ -160,6 +210,11 @@ public record RequestRecipe(String method, String target, String body, List<Head
 
     public Frozen freeze(String pathPrefix, Instant time, String nonce, Authorization authorization) {
         String actual = HttpFields.target(pathPrefix + target);
+        if (auth == Auth.API_KEY_QUERY) {
+            String join = !actual.contains("?") ? "?" : actual.indexOf('?') == actual.length()-1 ? "" : "&";
+            actual = HttpFields.target(actual+join+authName+"="+HttpFields.encodeComponent(authorization.checkedKey()));
+        }
+        String cookie = authorization.cookies().header(actual,time);
         var fields = new HttpFields();
         if (upload != null) fields.add("Content-Type",upload.contentType());
         else if (!body.isEmpty()) fields.add("Content-Type",bodyType.contentType());
@@ -171,7 +226,13 @@ public record RequestRecipe(String method, String target, String body, List<Head
         if (!signing.timestampHeader().isEmpty()) fields.business(signing.timestampHeader(), material.timestamp());
         if (!signing.nonceHeader().isEmpty()) fields.business(signing.nonceHeader(), material.nonce());
         if (!signing.signatureHeader().isEmpty()) fields.business(signing.signatureHeader(), material.signature());
-        if (auth != Auth.NONE) {
+        if (auth == Auth.API_KEY_QUERY && (signing.parts().contains("target") || signing.parts().contains("query"))) {
+            material = material.withoutInput();
+        }
+        if (!cookie.isEmpty()) fields.add("Cookie",cookie);
+        if (auth == Auth.BASIC) fields.add("Authorization",authorization.basicHeader());
+        if (auth == Auth.API_KEY) fields.add(HttpFields.keyHeader(authName),authorization.checkedKey());
+        if (auth.token()) {
             String token = authorization.token();
             if (token == null || token.isBlank() || token.chars().anyMatch(c -> c <= 32 || c > 126)
                     || token.equalsIgnoreCase("Bearer")) throw new IllegalArgumentException("请只填写 Token 值，不带前缀或空格");
