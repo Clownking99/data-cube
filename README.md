@@ -4,7 +4,7 @@
 
 打开 `DataCube.exe`，选择 **离线签名核对** 体验秒与毫秒的差异，或选择 **新建请求** 进入联调。原有 SQL、Redis、导出和迁移入口保留。
 
-[现场使用指南](docs/product/intranet-toolbox/usage.md) · [离线演练](docs/product/intranet-toolbox/examples/README.md) · [合作方接入确认单](docs/product/intranet-toolbox/partner-checklist.md) · [方案进度和待办](docs/product/intranet-toolbox/progress-offline-318.md) · [联调实现与验证](docs/product/intranet-toolbox/verification-offline-318.md)
+[现场使用指南](docs/product/intranet-toolbox/usage.md) · [离线演练](docs/product/intranet-toolbox/examples/README.md) · [合作方接入确认单](docs/product/intranet-toolbox/partner-checklist.md) · [方案进度和待办](docs/product/intranet-toolbox/progress-offline-318.md) · [响应与日志验证](docs/product/intranet-toolbox/verification-compare-20261228.md)
 
 发布产物内置运行时（jlink），终端用户无需安装 Java。
 
