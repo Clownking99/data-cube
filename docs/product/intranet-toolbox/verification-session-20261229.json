@@ -1,0 +1,453 @@
+{
+  "schema": "datacube.toolbox.local-verification/3",
+  "date": "2026-12-29",
+  "base": "f30d8ded9b15c81fb54d34a52d70aa8af42b17a2",
+  "platform": "Windows x64",
+  "jdk": "25.0.1",
+  "gradle": "9.2.0",
+  "localPreviewVersion": "3.2.19",
+  "application": {
+    "commit": "1ee15d67aae052f69e189e0c28aef7abfa723588",
+    "exact": 363,
+    "eolOnly": 892,
+    "results": {
+      "extra-12896f3428": {
+        "inputs": 1255,
+        "sha256": "f2defe6ba827ff7235605243d4eceb073f48b75efc7ec15b2cc3d1be930dd724",
+        "command": "--offline --no-daemon --console=plain --max-workers=4 -PappVersion=3.2.19 -I scripts/verification/isolated.gradle test --tests com.datacube.httpdebug.* --tests com.datacube.fx.Api*Test --tests com.datacube.fx.Ops*Test --tests com.datacube.fx.*Workspace*Test --tests com.datacube.fx.*Close*Test --tests com.datacube.fx.*Shutdown*Test --tests com.datacube.fx.AppShell*Test --tests com.datacube.config.AppSettingsTest --tests com.datacube.redis.RedisSessionManagerTest --tests com.datacube.fx.SettingsDialogProxyTest --tests com.datacube.export.SafeResultFilePublisherIdentityTest",
+        "main": {
+          "suites": 76,
+          "passed": 748,
+          "tests": 748,
+          "skips": 0,
+          "failures": 0,
+          "errors": 0,
+          "skipped": []
+        }
+      },
+      "image-16c7027f6f": {
+        "inputs": 1255,
+        "sha256": "f2defe6ba827ff7235605243d4eceb073f48b75efc7ec15b2cc3d1be930dd724",
+        "command": "--offline --no-daemon --console=plain --max-workers=4 -PappVersion=3.2.19 -I scripts/verification/isolated.gradle jpackageImage"
+      },
+      "full-8ca418d3d6": {
+        "inputs": 1255,
+        "sha256": "f2defe6ba827ff7235605243d4eceb073f48b75efc7ec15b2cc3d1be930dd724",
+        "command": "--offline --no-daemon --console=plain --max-workers=4 -PappVersion=3.2.19 -I scripts/verification/isolated.gradle clean :buildSrc:test --rerun test",
+        "main": {
+          "suites": 486,
+          "passed": 6915,
+          "tests": 6918,
+          "skips": 3,
+          "failures": 0,
+          "errors": 0,
+          "skipped": [
+            "com.datacube.redis.RedisLiveIntegrationTest#standaloneRedisSupportsFiveTypesScanTtlAndLifecycle()",
+            "com.datacube.schemadiff.SchemaDiffLiveIntegrationTest#oracleSafeDeploymentConvergesInDisposableSchemas()",
+            "com.datacube.schemadiff.SchemaDiffLiveIntegrationTest#postgresqlSafeDeploymentConvergesInDisposableSchemas()"
+          ]
+        },
+        "buildSrc": {
+          "suites": 1,
+          "passed": 8,
+          "tests": 8,
+          "skips": 0,
+          "failures": 0,
+          "errors": 0,
+          "skipped": []
+        }
+      },
+      "more-b7f170eaac": {
+        "inputs": 1255,
+        "sha256": "f2defe6ba827ff7235605243d4eceb073f48b75efc7ec15b2cc3d1be930dd724",
+        "command": "--offline --no-daemon --console=plain --max-workers=4 -PappVersion=3.2.19 -I scripts/verification/isolated.gradle test --tests com.datacube.httpdebug.protocol.ManualAuthTest --tests com.datacube.httpdebug.protocol.CookieSessionTest --tests com.datacube.httpdebug.protocol.ApiProtocolTest --tests com.datacube.httpdebug.workspace.CurlDraftTest --tests com.datacube.httpdebug.workspace.ApiWorkspaceTest --tests com.datacube.httpdebug.runtime.TokenExchangeTest --tests com.datacube.fx.ApiAuthWorkflowTest --tests com.datacube.httpdebug.runtime.SessionTransportTest --tests com.datacube.fx.ApiQuickRequestTest --tests com.datacube.fx.ApiUploadTest --tests com.datacube.fx.ApiDownloadTest --tests com.datacube.fx.ApiDesktopTest --tests com.datacube.httpdebug.runtime.ApiHttpsTest --tests com.datacube.httpdebug.runtime.ApiTransportTest --tests com.datacube.httpdebug.runtime.HandoffBriefTest --tests com.datacube.httpdebug.runtime.UploadTransportTest --tests com.datacube.httpdebug.runtime.ResponseDownloadTest --tests com.datacube.fx.ApiLibraryFlowTest --tests com.datacube.fx.ApiReconciliationTest --tests com.datacube.httpdebug.workspace.RequestAddressTest --tests com.datacube.httpdebug.workspace.TemplateBundleTest --tests com.datacube.httpdebug.workspace.PublicVectorTest --tests com.datacube.httpdebug.protocol.RequestBodyTest --tests com.datacube.httpdebug.protocol.TargetParametersTest",
+        "main": {
+          "suites": 24,
+          "passed": 316,
+          "tests": 316,
+          "skips": 0,
+          "failures": 0,
+          "errors": 0,
+          "skipped": []
+        }
+      }
+    }
+  },
+  "exercise": {
+    "commit": "1ee15d67aae052f69e189e0c28aef7abfa723588",
+    "reproducibleCompanion": true,
+    "inputs": {
+      "scripts/pilot/build.py": "ab21bf78901919d78cff8b1e893c7443d5e9d4d7901b1ac32e53c16939a0dad0",
+      "scripts/pilot/LocalPilot.java": "cc7ebfc8b0584d0c097e7a16e2b4f2a81be3410c7b688877aca548f8c4150227",
+      "scripts/pilot/PilotWindow.java": "b96966accbf0c6bf1574d047231295976b5a730a39524b31500f6ce153d42a1a",
+      "scripts/pilot/PilotTest.java": "b21ca0e02a30598003632cd31b1eb9aecbb64b30f838d0a9cba88baab05c9151",
+      "scripts/pilot/PilotContractTest.java": "597c759677f55a927fd3da9c712c3dfe66ee903ca847fa56d63347d81f067621",
+      "scripts/pilot/CatalogRoundTrip.java": "afebd33545edd9f8de305bd1e7eaadda5b25543a4fd1c5c2e1c4b3184f716474",
+      "scripts/pilot/CatalogBundleCheck.java": "1417e29a07e45ea90d6ef690006b905e39e0d62513a343d5cac8b39c86de0d18",
+      "scripts/pilot/Start-Local-Pilot.cmd": "683a3f2d999953719af0ebf340c83ddcf68ef31f11dcf85d1dd874a5f541819f",
+      "scripts/pilot/README.md": "454853306d0db7f934e41da9c2d1b9d7867c9565bc54745d60cc02091ab4733f",
+      "scripts/pilot/05-receipt-status.json": "091719ec91dcd76f6894f3026eab94ed68f422166fbdb1588fefe5acf637a60e",
+      "docs/product/intranet-toolbox/examples/01-outbound.json": "a9bc0a7e944f9f9508b68ac421de164a1bc2716e9c11c4367bc335e42a390915",
+      "docs/product/intranet-toolbox/examples/02-stock.json": "51ee7cb66a341bbfd1c8d048e3bb8eb3e102496006d3aff5df8e68297d84c496",
+      "docs/product/intranet-toolbox/examples/03-receipt.json": "c9898e3ee47c5fc145e62fe628812cdbf872609c9694dc455cd2d80c4d4ea8a7"
+    },
+    "pilot": {
+      "pilot.jar": "ff15968a40875a59fef105fce25c913050aec1280b67bf377604e4b870e40c9b",
+      "README.md": "3be6b2b47978269fd1687b022abdefdb14b230a2c453e26fcba7f7fd8ef5d568",
+      "Start-Local-Pilot.cmd": "f4a7cf3bcac56f253d8b46cc169920fa2896ba7f3bc4b92b6c07f4ed1dc4bed2"
+    },
+    "explicitActionsPerRun": 29
+  },
+  "desktop": {
+    "imageAndExtractedCopy": true,
+    "businessRequestsPerRun": 4,
+    "loginsPerRun": 1,
+    "sha256": {
+      "DataCube.exe": "57c6f48d9dfa38eab21aac19f0ca383e06c7c21b9048801be975bc8dd9eb7185",
+      "app/DataCube.cfg": "db89748c33c217f99c7dee4ad27f1beef2b0092a9815f7bcd003590f3f9cfc38",
+      "runtime/lib/modules": "fabbf27ddad8aba6327767abad116a726ea739eff335c1200dca9b3c2ecda6b9",
+      "runtime/bin/java.exe": "4e53d44e2deac30eb505da1d11a1eb3316291d7d20a20313271966de8a961334"
+    }
+  },
+  "catalogRoundTrip": {
+    "previousCommit": "acb97168798ef5730217ef4e0848f990dcfe7f79",
+    "previousImage": {
+      "lib/modules": "31c6aaa498f137acdc6423319a2a4171da1ceb1019cc58cc0d084362123069ac",
+      "bin/java.exe": "4e53d44e2deac30eb505da1d11a1eb3316291d7d20a20313271966de8a961334"
+    },
+    "upgradeAndRollback": true,
+    "revocationRetained": true,
+    "legacyHandoff": true,
+    "templateVersions": 256
+  },
+  "moduleClassAudit": {
+    "applicationClasses": 1606,
+    "matchingCompilerAndJarClassBytes": true,
+    "matchingLinkedClassNames": true,
+    "testOrProbeClassesInApp": 0,
+    "pilotClasses": 3,
+    "moduleSha256": "fabbf27ddad8aba6327767abad116a726ea739eff335c1200dca9b3c2ecda6b9"
+  },
+  "windowsLaunchers": [
+    {
+      "mode": "desktop",
+      "title": "DataCube",
+      "closeRequests": 1,
+      "exit": 0
+    },
+    {
+      "mode": "pilot",
+      "title": "DataCube · 本机演练 · 仅使用合成数据",
+      "closeRequests": 1,
+      "exit": 0
+    }
+  ],
+  "offlineGallery": {
+    "sha256": "3e13b19f29c2bf833f060da1a7c18bcbd6e88599228484b070b72d7cf668cbc5",
+    "checked": 135,
+    "paired": 27,
+    "nativeZoom": true,
+    "mobile": true,
+    "externalRequests": 0,
+    "errors": []
+  },
+  "independentMimeCheck": {
+    "downloads": {
+      "get": [
+        "maximum",
+        "encoded",
+        "long-json",
+        "empty-file",
+        "renamed",
+        "fragment",
+        "overflow",
+        "short",
+        "cut-chunk"
+      ],
+      "exactSaved": {
+        "maximum": 4194304,
+        "encoded": 4413,
+        "long-json": 300015,
+        "empty-file": 0,
+        "renamed": 3
+      },
+      "blocked": [
+        "fragment",
+        "overflow",
+        "short",
+        "cut-chunk"
+      ]
+    },
+    "parser": "Python email.parser.BytesParser",
+    "http": "loopback",
+    "dispatched": 4,
+    "multipartParts": 6,
+    "mutatedAfterHeaders": 2,
+    "staleBlocked": 2,
+    "module": "fabbf27ddad8aba6327767abad116a726ea739eff335c1200dca9b3c2ecda6b9",
+    "harness": [
+      "d3f984039d28ab64c2981ab5e588ba0ed6b93b11533534bf251b47fde4e0d409",
+      "d7def9a37d9365fc7b852c916a75ba6f3c3054a67cebb257c4372d622fe4ae4b"
+    ]
+  },
+  "generatedPayloadsPerImage": {
+    "uploadCases": "PASS raw upload bytes 4096 hex, 256 binary, 256 multipart; 16 MiB exact loopback binary and multipart; +1 refused",
+    "summary": "PASS exact request bytes 5000 forms, 42927 fields, 5000 opaque XML strings, 5000 plain texts, 1 MiB limit",
+    "seed": 392881,
+    "harnessSHA256": "75ec797fe39c139800ff605ef5843c60337f4633b8e0293afe68a8db323dcb4f"
+  },
+  "independentSessionCheck": {
+    "endpoint": "Python ssl and http.server loopback",
+    "statuses": [
+      200,
+      200,
+      200,
+      401,
+      401,
+      200,
+      401
+    ],
+    "exactBasicUtf8": true,
+    "rawKeyHeader": true,
+    "encodedQueryKey": true,
+    "verifiedSignature": "HMAC SHA-256 over final encoded target, LF and seven binary bytes",
+    "cookieChecks": [
+      "path and creation order",
+      "exact domain",
+      "isolated second jar",
+      "paused ignores updates",
+      "logout deletes",
+      "no 401 retry"
+    ],
+    "module": "fabbf27ddad8aba6327767abad116a726ea739eff335c1200dca9b3c2ecda6b9",
+    "harness": [
+      "211ca938d8e46f1971c552f5d79dafebedd1f504efa99a2618db976f822aacd0",
+      "24e072083836a614cdb9c9c6acb1f6b31b0c855fdc1fc80c500eff2c444d0578"
+    ]
+  },
+  "independentSessionCorpus": {
+    "seed": "0x15a7c00c",
+    "generatedWith": [
+      "Python urllib.parse.quote",
+      "Python base64",
+      "stable path length then insertion order, scope, selection and TTL"
+    ],
+    "cases": 5000,
+    "cookieHeaders": 5000,
+    "basicHeaders": 5000,
+    "queryTargets": 5000,
+    "module": "fabbf27ddad8aba6327767abad116a726ea739eff335c1200dca9b3c2ecda6b9",
+    "samples": "df0e834aeb31fcea59f48e25801e4ea94ca94d263609a206ee5ee32103cb6c1f",
+    "harness": [
+      "f98880b16a357911d305f2dad2f5e51626e5dffa62e4d17aebba7b6137fbfa44",
+      "ecedf389fcaff20ca0047390c4e43635ee9ebbde02f29699c31d42ca8e1802e5"
+    ]
+  },
+  "chunkedCutoff": {
+    "endpoint": "Python http.server loopback",
+    "cases": 60,
+    "method": "GET",
+    "payloadLength": 4194305,
+    "chunkSize": [
+      7919,
+      4194305,
+      16384
+    ],
+    "delayedFinalChunkMs": [
+      0,
+      1,
+      15,
+      100
+    ],
+    "module": "fabbf27ddad8aba6327767abad116a726ea739eff335c1200dca9b3c2ecda6b9",
+    "harness": [
+      "3676bc28bfc414c268c1cc30af36205e128b6041e1e9c2827cabd7c2695a40fc",
+      "f53e7b83fd6d79a4dc3ed8beb6605cc5e90b65fdb3c0b815a88f02c6828d94d3"
+    ],
+    "beforeFix": {
+      "commit": "9120889c9c92f787e1b99efabca6e0c39c5243a6",
+      "module": "3fb2b72000c4c43cc340cf02b46f1d8024426585dd28746fd9bd33ec9f248cce",
+      "misreportedTransport": 41,
+      "correctLimit": 19,
+      "saveable": 0,
+      "failedRegression": "more-cf9b1978ea",
+      "test": "discardingChunkedRepliesNeverDrainsTheFinalChunkOrAppliesCookies"
+    },
+    "correctLimit": 60,
+    "saveable": 0
+  },
+  "sessionPersistenceCheck": {
+    "scopes": [
+      {
+        "kind": "shell",
+        "stateFiles": 3,
+        "logs": 1
+      },
+      {
+        "kind": "shell",
+        "stateFiles": 3,
+        "logs": 1
+      },
+      {
+        "kind": "pilot",
+        "stateFiles": 0,
+        "logs": 1
+      },
+      {
+        "kind": "pilot",
+        "stateFiles": 0,
+        "logs": 1
+      },
+      {
+        "kind": "desktop",
+        "stateFiles": 0,
+        "logs": 1
+      },
+      {
+        "kind": "desktop",
+        "stateFiles": 0,
+        "logs": 1
+      },
+      {
+        "kind": "session-oracle",
+        "stateFiles": 0,
+        "logs": 1
+      },
+      {
+        "kind": "corpus",
+        "stateFiles": 0,
+        "logs": 1
+      },
+      {
+        "kind": "launcher",
+        "stateFiles": 1,
+        "logs": 6
+      }
+    ],
+    "files": 21,
+    "markers": 17,
+    "patterns": 123,
+    "matches": 0,
+    "representations": [
+      "literal",
+      "URL percent encoding",
+      "Base64 of UTF-8",
+      "UTF-8 and UTF-16 (both byte orders)"
+    ],
+    "harness": "843306d3f4b2063f160f6347d067092ee4e25953687ba3759c69f496776130e1"
+  },
+  "supplementalUiCheck": {
+    "imageAndExtractedCopy": true,
+    "clientSizes": {
+      "light": [
+        1200,
+        800
+      ],
+      "dark": [
+        1440,
+        880
+      ],
+      "small": [
+        884,
+        560
+      ]
+    },
+    "scenes": [
+      "home",
+      "signature",
+      "match",
+      "request",
+      "body",
+      "query",
+      "editing",
+      "auth",
+      "basic",
+      "key-header",
+      "key-query",
+      "cookies",
+      "cookie-edit",
+      "headers",
+      "header-text",
+      "form",
+      "encoded",
+      "plain",
+      "xml",
+      "multipart",
+      "multi-files",
+      "binary",
+      "hex",
+      "upload-check",
+      "upload-reply",
+      "download",
+      "byte-find",
+      "byte-info",
+      "reply-hex",
+      "first",
+      "patch",
+      "options",
+      "head",
+      "timing",
+      "rules",
+      "reply",
+      "find",
+      "pointer",
+      "expanded",
+      "library",
+      "env",
+      "template",
+      "back",
+      "diff",
+      "sql"
+    ],
+    "wideOnly": [
+      "columns",
+      "reply-columns"
+    ],
+    "perRun": {
+      "count": 139,
+      "explicitMethodsPerWindow": [
+        "POST",
+        "PATCH",
+        "OPTIONS",
+        "HEAD",
+        "POST",
+        "GET"
+      ],
+      "sha256OfTestHarness": "cdc7e5b6bc9f6a248e98dab018d40bdee101953259226e5788ea3002b49df943"
+    }
+  },
+  "manualCapacityCheck": {
+    "heapMiB": 256,
+    "jsonBytesPerSide": 1048576,
+    "reversedItems": 15000,
+    "logFiles": 4,
+    "bytesPerFile": 8388608,
+    "matchedLines": 524288,
+    "retainedDetails": 200,
+    "concurrentChangeRejected": true,
+    "cancelledWithoutReport": true
+  },
+  "portable": {
+    "name": "DataCube-3.2.19-preview-1ee15d67aae0-win64-portable.zip",
+    "bytes": 46399902,
+    "sha256": "bfc259da176f6975d44a6c33887da77e36b5dc390f62ab43fcb070bc68bf397b",
+    "entries": 216
+  },
+  "localDefender": {
+    "engine": "1.1.26110.12",
+    "intelligence": "1.469.4.0",
+    "reportedNoThreats": [
+      "DataCube-3.2.19-preview-1ee15d67aae0-win64-portable.zip",
+      "DataCube.exe",
+      "DataCube"
+    ]
+  },
+  "notRun": [
+    "livePartner",
+    "liveDatabases",
+    "separateOfflineMachine",
+    "remoteCI",
+    "installer",
+    "release"
+  ]
+}
