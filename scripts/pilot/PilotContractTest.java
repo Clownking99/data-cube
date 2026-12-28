@@ -106,8 +106,8 @@ public final class PilotContractTest {
         try {
             fx(() -> {
                 Window.getWindows().addListener(listener);
-                if (action.startsWith("api-to-")) {
-                    ui(page,"api-more",MenuButton.class).getItems().stream()
+                if (action.startsWith("api-to-") || action.equals("api-send-download")) {
+                    ui(page,action.startsWith("api-to-") ? "api-more" : "api-send-options",MenuButton.class).getItems().stream()
                             .filter(i -> action.equals(i.getId())).findFirst().orElseThrow().fire();
                 } else ui(page,action,Button.class).fire();
                 return null;
@@ -357,6 +357,66 @@ public final class PilotContractTest {
             });
         }
         exerciseUploads(draft);
+        exerciseDownload();
+    }
+
+    private static void exerciseDownload() throws Exception {
+        Path folder = Files.createTempDirectory(Path.of(System.getProperty("user.home")).getParent(),"saved-");
+        var decisions = new AtomicInteger();
+        var chooser = new ApiResponseFiles.Dialogs() {
+            @Override public Path chooseFile(String suggestion) {
+                check("响应样本.bin".equals(suggestion),"UTF-8 suggested name");
+                return folder.resolve(decisions.incrementAndGet()+"-"+suggestion);
+            }
+            @Override public boolean replace(Path target) { throw new AssertionError("unexpected existing file"); }
+        };
+        var draft = fx(() -> {
+            var p = new ApiRequestPane(ops,null,initial.services().getFirst(),null,null,chooser);
+            var tab = new Tab("API · 下载",p);
+            tabs.getTabs().add(tab);
+            tabs.getSelectionModel().select(tab);
+            p.attach(tab);
+            p.init();
+            return p;
+        });
+        try {
+            settle(draft);
+            fx(() -> {
+                choose(draft,"api-method","GET");
+                choose(draft,"api-risk",ServiceBinding.Risk.QUERY);
+                input(draft,"api-path").setText("/api/v1/download");
+                return null;
+            });
+            act(draft,"api-send-download",new Step("联调"));
+            check(decisions.get()==1 && fx(() -> result(draft).contains("二进制")),"download approval");
+            fx(() -> {
+                ui(draft,"api-bytes-next",Button.class).fire();
+                check(input(draft,"api-bytes-offset").getText().equals("0x00000100"),"second page");
+                ui(draft,"api-response-find",Button.class).fire();
+                input(draft,"api-response-filter").setText("FE FF 00 01");
+                return null;
+            });
+            act(draft,"api-response-next");
+            fx(() -> {
+                check(input(draft,"api-bytes-offset").getText().equals("0x000000FE"),"cross-page match");
+                check(ui(draft,"api-response-count",Label.class).getText().equals("1 / 2"),"match count");
+                ui(draft,"api-response-close",Button.class).fire();
+                ui(draft,"api-bytes-info",Button.class).fire();
+                check(!input(draft,"api-handoff").getText().contains("响应样本"),"handoff disclosure");
+                return null;
+            });
+            act(draft,"api-response-save");
+            check(decisions.get()==2,"save as");
+            var bytes = Files.readAllBytes(folder.resolve("1-响应样本.bin"));
+            var hash = HexFormat.of().formatHex(MessageDigest.getInstance("SHA-256").digest(bytes));
+            check(bytes.length==768 && hash.equals("f7706d003c9ae55a3ebdb55536bd5839162b0280e1e7b65dd503bb6619852a5e")
+                    && Files.mismatch(folder.resolve("1-响应样本.bin"),folder.resolve("2-响应样本.bin"))==-1,
+                    "saved bytes");
+            check(fx(() -> input(draft,"api-bytes-details").getText().contains(hash)),"preview digest");
+            System.out.println("PASS download and save as, 768 original bytes, two local copies and cross-page match");
+        } finally {
+            fx(() -> { tabs.getTabs().removeIf(t -> t.getContent()==draft); draft.finalizeOnFx(); return null; });
+        }
     }
 
     private static void exerciseUploads(ApiRequestPane draft) throws Exception {

@@ -72,6 +72,22 @@ public final class SafeResultFilePublisher {
                 path -> LOG.warning("Result export CLEANUP: " + path));
     }
 
+    /** The caller reports cleanup without logging paths. Never request replacement for a new file. */
+    public static List<Path> publishPrivateDocument(Target target, byte[] bytes, Runnable current) throws Exception {
+        var publisher = new SafeResultFilePublisher((source, destination) -> {
+            // The caller's last eligibility check can itself involve I/O. Check the target again afterwards.
+            target.verifyCurrent();
+            if (target.existed()) {
+                Files.move(source,destination,StandardCopyOption.ATOMIC_MOVE,StandardCopyOption.REPLACE_EXISTING);
+            } else {
+                // ATOMIC_MOVE can replace an existing name even without REPLACE_EXISTING.
+                try { Files.move(source,destination); }
+                catch (FileAlreadyExistsException appeared) { throw new Failure(Stage.TARGET_CHANGED,null); }
+            }
+        },Files::deleteIfExists,ignored -> {});
+        return publisher.publishDocument(target,bytes,current);
+    }
+
     SafeResultFilePublisher(AtomicMover mover, TempCleaner cleaner, Consumer<Path> diagnostic) {
         this(mover, cleaner, diagnostic,
                 path -> Files.readAttributes(path, BasicFileAttributes.class, LinkOption.NOFOLLOW_LINKS));

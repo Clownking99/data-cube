@@ -45,6 +45,7 @@ public final class LocalPilot implements AutoCloseable {
     private static final String WRITE = "/api/v1/receipts";
     private static final String AUTH = "/auth/token";
     private static final String PREVIEW = "/api/v1/preview";
+    private static final String DOWNLOAD = "/api/v1/download";
     private static final List<String> METHODS = List.of("GET","POST","PUT","PATCH","DELETE","HEAD","OPTIONS");
     private static final List<String> TYPES = List.of("application/json","application/x-www-form-urlencoded",
             "text/plain; charset=UTF-8","application/xml; charset=UTF-8","application/octet-stream");
@@ -215,6 +216,10 @@ public final class LocalPilot implements AutoCloseable {
                     preview(lab,e);
                     return;
                 }
+                if (route.equals(DOWNLOAD)) {
+                    download(lab,e);
+                    return;
+                }
                 if (!List.of(STOCK,STATUS,AUTH,OUTBOUND,WRITE).contains(route)) break;
                 boolean get = route.equals(STOCK) || route.equals(STATUS);
                 if (!(get ? "GET" : "POST").equals(e.getRequestMethod())) break;
@@ -259,6 +264,27 @@ public final class LocalPilot implements AutoCloseable {
         }
         send(e,200,"{\"code\":0,\"method\":\""+method+"\",\"bytes\":"+bytes.length
                 +",\"sha256\":\""+sha(bytes)+"\"}");
+    }
+
+    /** A fixed three-page synthetic file. Neither request data nor local files are reflected. */
+    private void download(Lab lab,HttpExchange e) throws IOException {
+        if (!"GET".equals(e.getRequestMethod()) || e.getRequestHeaders().containsKey("Authorization")
+                || e.getRequestHeaders().containsKey("X-Access-Token") || e.getRequestBody().read()!=-1) {
+            reply(lab,e,400,"download-rejected","{\"code\":400}");
+            return;
+        }
+        byte[] data = new byte[768];
+        for (int i=0;i<data.length;i++) data[i]=(byte)i;
+        var label = "DATACUBE-DEMO-V1".getBytes(UTF_8);
+        System.arraycopy(label,0,data,0,label.length);
+        observe(lab,"download-GET");
+        var headers = e.getResponseHeaders();
+        headers.set("Cache-Control","no-store");
+        headers.set("Connection","close");
+        headers.set("Content-Type","application/octet-stream");
+        headers.set("Content-Disposition","attachment; filename=report.bin; filename*=UTF-8''%E5%93%8D%E5%BA%94%E6%A0%B7%E6%9C%AC.bin");
+        e.sendResponseHeaders(200,data.length);
+        e.getResponseBody().write(data);
     }
 
     private void dispatch(Lab lab,HttpExchange e,String route,byte[] bytes) throws Exception {

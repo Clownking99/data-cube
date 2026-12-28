@@ -2,6 +2,7 @@ package com.datacube.fx;
 
 import com.datacube.httpdebug.protocol.JsonMessage;
 import com.datacube.httpdebug.runtime.ExchangeResult;
+import com.datacube.httpdebug.runtime.ResponseContent;
 import com.datacube.httpdebug.tools.JsonValueLocator;
 import javafx.scene.Node;
 import javafx.scene.control.*;
@@ -27,11 +28,15 @@ final class ApiResponseViewer {
     private final Button next = tool("api-response-next",WorkspaceIcon.DOWN,"下一处  Enter",() -> move(1));
     private final Button close = tool("api-response-close",WorkspaceIcon.CLEAR,"关闭查找  Esc",this::hideSearch);
     private final Button format = button("api-response-format","格式化 JSON",this::toggleFormat);
+    private final Button hex = button("api-response-hex","HEX",this::toggleBytes);
     private final Button search = tool("api-response-find",WorkspaceIcon.SEARCH,"查找  Ctrl+F",this::find);
     private final CheckBox pointer = new CheckBox("JSON 指针");
     private final Button locate = button("api-response-locate","定位",this::locate);
     private final HBox searchBar = row(fill(query),pointer,count,previous,next,locate,close);
     private ApiJsonPreview pretty;
+    private ApiHexPreview bytes;
+    private volatile ResponseContent content;
+    private int lastByte = -1;
     private int index, total, offset;
     private boolean located;
 
@@ -44,6 +49,8 @@ final class ApiResponseViewer {
         body.setMinSize(0,0);
         results.getTabs().getFirst().setContent(body);
         fields = List.of(raw,headers,snapshot,handoff);
+        hex.setTooltip(new Tooltip());
+        hex.setAccessibleText("切换字节与文本视图");
         searchBar.setId("api-response-search");
         count.setId("api-response-count");
         count.setMinWidth(Label.USE_PREF_SIZE);
@@ -61,7 +68,8 @@ final class ApiResponseViewer {
         searchBar.addEventFilter(KeyEvent.KEY_PRESSED,e -> {
             if (e.getCode() == KeyCode.ESCAPE) {
                 hideSearch();
-                if (formatted()) pretty.focus();
+                if (inBytes()) bytes.focus();
+                else if (formatted()) pretty.focus();
                 else if (selected() >= 0) fields.get(selected()).requestFocus();
                 e.consume();
             } else if (e.getCode() == KeyCode.ENTER && e.getTarget() == query) {
@@ -72,14 +80,14 @@ final class ApiResponseViewer {
         });
         results.getSelectionModel().selectedIndexProperty().addListener((o,old,index) -> {
             if (index.intValue() < 0) return;
-            show(format,selected()==0);
-            show(search,selected() >= 0);
+            if (bytes != null) hideSearch();
+            tools();
             if (selected() < 0) { hideSearch(); return; }
             refresh();
         });
         for (TextArea current : fields) {
             current.textProperty().addListener((o,old,value) -> {
-                if (!searchBar.isVisible() || selected() < 0 || current != fields.get(selected())) return;
+                if (!searchBar.isVisible() || selected() < 0 || inBytes() || current != fields.get(selected())) return;
                 refresh();
                 // TextInputControl.setText clears the selection after notifying text listeners.
                 if (total > 0) javafx.application.Platform.runLater(() -> {
@@ -102,12 +110,24 @@ final class ApiResponseViewer {
     HBox searchBar() { return searchBar; }
     boolean inSearch(javafx.event.EventTarget target) {
         for (Node n = target instanceof Node node ? node : null; n != null; n = n.getParent()) {
-            if (n == searchBar) return true;
+            if (n == searchBar || n == bytes) return true;
         }
         return false;
     }
     Button search() { return search; }
     Button format() { return format; }
+    Button hex() { return hex; }
+    ResponseContent content() { return content; }
+
+    private boolean inBytes() { return selected() == 0 && bytes != null; }
+
+    private void tools() {
+        show(format,selected()==0 && bytes == null);
+        show(hex,selected()==0 && content != null && !content.binary());
+        hex.setText(bytes == null ? "HEX" : "文本");
+        hex.getTooltip().setText(bytes == null ? "查看十六进制与 ASCII 字节" : "查看响应文本");
+        show(search,selected() >= 0 && (!inBytes() || content != null && content.length() > 0));
+    }
 
     void display(ExchangeResult result, boolean stale) {
         clear();
@@ -119,10 +139,13 @@ final class ApiResponseViewer {
         raw.setWrapText(result.text().length() <= 16_384);
         raw.setText(result.text().replace("\r\n","\n").replace('\r','\n'));
         raw.positionCaret(0);
+        content = result.content();
         boolean complete = result.state() == ExchangeResult.State.RESPONSE && result.bodyBytes() > 0
-                && result.bodyBytes() <= JsonMessage.DISPLAY_BYTES;
+                && result.bodyBytes() <= JsonMessage.DISPLAY_BYTES && (content == null || !content.partial());
         format.setDisable(!complete);
         format.setTooltip(new Tooltip(complete ? "查看缩进排版，不改变响应原文" : "需完整的 JSON 响应，最多 256 KiB"));
+        if (content != null && content.binary()) toggleBytes();
+        else tools();
     }
 
     private static String emptyBody(ExchangeResult result) {
@@ -138,13 +161,25 @@ final class ApiResponseViewer {
 
     void clear() {
         hideSearch();
+        content = null;
         original();
         raw.clear();
         raw.setPromptText("发送后在这里查看响应正文");
         format.setDisable(true);
+        tools();
+    }
+
+    private void restoreText() {
+        if (bytes == null) return;
+        body.getChildren().remove(bytes);
+        bytes.dispose();
+        bytes = null;
+        show(pretty == null ? raw : pretty.node(),true);
+        tools();
     }
 
     void original() {
+        restoreText();
         if (pretty == null) return;
         body.getChildren().remove(pretty.node());
         pretty.dispose();
@@ -154,8 +189,18 @@ final class ApiResponseViewer {
         refresh();
     }
 
+    private void toggleBytes() {
+        if (content == null || page.closed()) return;
+        hideSearch();
+        if (bytes != null) { restoreText(); return; }
+        bytes = new ApiHexPreview(page,content);
+        show(pretty == null ? raw : pretty.node(),false);
+        body.getChildren().add(bytes);
+        tools();
+    }
+
     private void toggleFormat() {
-        if (format.isDisabled() || page.closed()) return;
+        if (format.isDisabled() || page.closed() || bytes != null) return;
         if (pretty != null) { original(); return; }
         try {
             var formatted = JsonMessage.format(raw.getText(),true);
@@ -173,6 +218,7 @@ final class ApiResponseViewer {
     boolean isBody(Node node) { return node == body; }
 
     String selectedBody() {
+        if (bytes != null) return "";
         if (pretty != null) return pretty.selected();
         if (!raw.getSelectedText().isEmpty() && raw.getText().endsWith(JsonMessage.PREVIEW_SUFFIX)
                 && raw.getSelection().getEnd() > raw.getLength()-JsonMessage.PREVIEW_SUFFIX.length()) {
@@ -185,11 +231,11 @@ final class ApiResponseViewer {
         int index = results.getSelectionModel().getSelectedIndex();
         return index < fields.size() ? index : -1;
     }
-    private boolean formatted() { return selected() == 0 && pretty != null; }
+    private boolean formatted() { return selected() == 0 && bytes == null && pretty != null; }
     private String text() { return formatted() ? pretty.text() : fields.get(selected()).getText(); }
 
     void find() {
-        if (selected() < 0) return;
+        if (selected() < 0 || inBytes() && content.length()==0) return;
         show(searchBar,true);
         query.requestFocus();
         query.selectAll();
@@ -202,11 +248,12 @@ final class ApiResponseViewer {
         located = false;
         query.clear();
         index = total = offset = 0;
+        lastByte = -1;
         count.setText("");
     }
 
     private boolean byPointer() {
-        return selected() == 0 && !format.isDisable() && pointer.isSelected();
+        return selected() == 0 && bytes == null && !format.isDisable() && pointer.isSelected();
     }
 
     private void locate() {
@@ -228,12 +275,19 @@ final class ApiResponseViewer {
     private void refresh() {
         if (!searchBar.isVisible() || selected() < 0) return;
         total = index = offset = 0;
-        show(pointer,selected() == 0 && !format.isDisable());
+        show(pointer,selected() == 0 && bytes == null && !format.isDisable());
         boolean path = byPointer();
         show(locate,path);
         show(previous,!path);
         show(next,!path);
-        query.setPromptText(path ? "/data/items/0/id" : "在当前响应页查找");
+        query.setPromptText(path ? "/data/items/0/id" : inBytes() ? "十六进制字节，如 00 FF 41，回车查找" : "在当前响应页查找");
+        if (inBytes()) {
+            lastByte = -1;
+            count.setText("");
+            next.setDisable(query.getText().isBlank());
+            previous.setDisable(query.getText().isBlank());
+            return;
+        }
         if (path) {
             locate.setDisable(query.getText().isEmpty());
             if (formatted()) pretty.select(0,0);
@@ -260,6 +314,7 @@ final class ApiResponseViewer {
     }
 
     private void move(int delta) {
+        if (inBytes()) { findBytes(delta < 0); return; }
         if (selected() < 0 || total == 0 || query.getText().isEmpty()) return;
         String value = text(), needle = query.getText();
         index = Math.floorMod(index + delta,total);
@@ -271,6 +326,24 @@ final class ApiResponseViewer {
         }
         if (offset < 0) { refresh(); return; }
         select();
+    }
+
+    private void findBytes(boolean backwards) {
+        if (page.closed() || page.busy() || query.getText().isBlank()) return;
+        var view = bytes;
+        var buffer = content.preview();
+        String pattern = query.getText();
+        int start = lastByte;
+        String message = page.notice.getText();
+        boolean warning = page.notice.getStyleClass().contains("ops-warning");
+        page.calculate("正在查找字节…",() -> ApiByteMatch.find(buffer,pattern,start,backwards),match -> {
+            if (warning) page.warning(message);
+            else page.status(message);
+            if (!inBytes() || bytes != view || !searchBar.isVisible() || !pattern.equals(query.getText())) return;
+            lastByte = match.offset();
+            count.setText(lastByte < 0 ? "未找到" : match.ordinal()+" / "+match.total());
+            if (lastByte >= 0) view.reveal(lastByte,match.length());
+        });
     }
 
     private void select() {

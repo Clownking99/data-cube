@@ -347,6 +347,19 @@
     -fx-min-height: 36;
     -fx-font-size: 14px;
 }
+#api-send { -fx-background-radius: 5 0 0 5; -fx-padding: 6 11; }
+#api-send-options {
+    -fx-min-height: 36;
+    -fx-min-width: 26;
+    -fx-padding: 0;
+    -fx-background-radius: 0 5 5 0;
+    -fx-background-insets: 0;
+    -fx-background-color: -workspace-primary;
+}
+#api-send-options:hover, #api-send-options:focused { -fx-background-color: derive(-workspace-primary,-15%); }
+#api-send-options > .label { -fx-padding: 0; }
+#api-send-options > .arrow-button { -fx-padding: 0 9; }
+#api-send-options > .arrow-button > .arrow { -fx-background-color: white; }
 .ops-page .text-field.api-address { -fx-font-family: "Consolas"; -fx-font-size: 15px; }
 .ops-page .combo-box.api-verb > .list-cell { -fx-font-weight: bold; -fx-text-fill: -workspace-post; }
 .ops-page .combo-box.api-verb:get > .list-cell { -fx-text-fill: -workspace-get; }
@@ -391,6 +404,22 @@
 #api-response-status .button, #api-response-search .button { -fx-padding: 4 8; }
 #api-response-status .api-icon-button, #api-response-search .api-icon-button { -fx-padding: 4 6; }
 #api-response-count { -fx-text-fill: -brand-fg-dim; }
+#api-response-hex { -fx-font-family: "Consolas", "Microsoft YaHei"; -fx-font-weight: bold; }
+#api-bytes-toolbar { -fx-spacing: 6; -fx-padding: 4 0 5 2; }
+#api-bytes-name { -fx-text-fill: -brand-fg-dim; }
+#api-bytes-toolbar .button { -fx-padding: 3 7; }
+#api-bytes-offset { -fx-font-family: "Consolas"; -fx-padding: 4 7; }
+.api-byte-code {
+    -fx-font-family: "Consolas";
+    -fx-font-size: 13px;
+    -fx-padding: 6 10;
+    -fx-background-color: -code-bg;
+}
+.api-byte-code .text { -fx-fill: -code-fg; }
+.api-byte-code .text.byte-offset { -fx-fill: -brand-accent; }
+.api-byte-code .text.byte-ascii { -fx-fill: -code-string; }
+.api-byte-code .text.byte-hit { -fx-fill: -warn-fg; -rtfx-background-color: -warn-bg; -fx-font-weight: bold; }
+.api-byte-code .selection { -fx-fill: -workspace-selected; -fx-stroke: -brand-accent; -fx-stroke-width: 1; }
 #api-result { -fx-text-fill: -brand-fg-dim; }
 #api-result.api-accepted { -fx-text-fill: -workspace-get; }
 #api-result.api-rejected { -fx-text-fill: -status-error; }

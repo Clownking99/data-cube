@@ -13,10 +13,17 @@ import java.util.Locale;
 import java.util.Set;
 import java.util.stream.Collectors;
 
-/** Only the current tab owns the response text. Handoffs are rebuilt from closed vocabularies. */
+/** Only the current tab owns the response entity. Handoffs are rebuilt from closed vocabularies. */
 public record ExchangeResult(Instant started, long millis, int httpStatus, State state, boolean dispatched,
                              boolean released, RequestRecipe.Business business, Snapshot sent,
-                             String responseHeaders, String text, int bodyBytes, ExchangeTiming timing) {
+                             String responseHeaders, String text, int bodyBytes, ExchangeTiming timing,
+                             ResponseContent content) {
+    public ExchangeResult(Instant started, long millis, int httpStatus, State state, boolean dispatched,
+                          boolean released, RequestRecipe.Business business, Snapshot sent,
+                          String responseHeaders, String text, int bodyBytes, ExchangeTiming timing) {
+        this(started,millis,httpStatus,state,dispatched,released,business,sent,responseHeaders,text,bodyBytes,timing,null);
+    }
+
     /** Login receipts deliberately retain no per-stage details. */
     public ExchangeResult(Instant started, long millis, int httpStatus, State state, boolean dispatched,
                           boolean released, RequestRecipe.Business business, Snapshot sent,
@@ -25,6 +32,11 @@ public record ExchangeResult(Instant started, long millis, int httpStatus, State
     }
 
     public ExchangeResult {
+        if (content != null && (!released || !dispatched || sent == null || content.length() != bodyBytes
+                || content.binary() != text.isEmpty() || !switch (state) {
+                    case RESPONSE, FORMAT, INVALID_JSON, ENCODING -> true;
+                    default -> false;
+                })) throw new IllegalArgumentException("响应正文与回执不一致");
         if (timing != null && (timing.millis() != millis || timing.dispatched() != dispatched
                 || timing.receivedHeaders() != (httpStatus != 0))) {
             throw new IllegalArgumentException("请求计时与响应状态不一致");
@@ -94,18 +106,23 @@ public record ExchangeResult(Instant started, long millis, int httpStatus, State
         JsonNode tree = null;
         List<String> types = headers.allValues("Content-Type");
         String type = types.size() == 1 ? types.getFirst().toLowerCase(Locale.ROOT) : "";
-        String mime = type.split(";", 2)[0].strip();
+        String mime = ResponseContent.mime(headers);
         boolean json = "application/json".equals(mime) || mime.endsWith("+json");
         boolean encoding = headers.allValues("Content-Encoding").stream().allMatch("identity"::equalsIgnoreCase)
                 && java.util.Arrays.stream(type.split(";")).map(String::strip).filter(t -> t.startsWith("charset"))
                 .allMatch(t -> t.matches("charset\\s*=\\s*(?:utf-8|\"utf-8\")"));
         boolean allowedHeaders = headersWithinBudget(headers);
         if (!allowedHeaders) state = State.HEADERS;
-        else if (!encoding) state = State.ENCODING;
         else if (body.truncated()) state = State.LIMIT;
+        else if (!encoding) state = State.ENCODING;
+        else if (ResponseContent.binaryType(mime)) state = State.FORMAT;
         else {
             try { text = JsonMessage.decode(body.value()); }
             catch (IllegalArgumentException e) { state = State.ENCODING; }
+            if (text.chars().anyMatch(c -> (c < 32 || !json && Character.isISOControl(c))
+                    && c != '\r' && c != '\n' && c != '\t')) {
+                return new Payload(json ? State.INVALID_JSON : State.FORMAT,"",null);
+            }
             if (state == State.RESPONSE) {
                 if (json && !text.isEmpty()) {
                     try {
@@ -125,11 +142,12 @@ public record ExchangeResult(Instant started, long millis, int httpStatus, State
                 && !body.truncated() && headersWithinBudget(headers);
         var payload = metadata ? new Payload(State.METADATA,"",null) : decode(headers,body);
         boolean allowedHeaders = payload.state != State.HEADERS;
-        var business = status >= 200 && status < 300 && payload.state == State.RESPONSE
+        var content = ResponseContent.capture(status,headers,body,payload);
+        var business = content != null && !content.partial() && status < 300 && payload.state == State.RESPONSE
                 ? frozen.response().assess(payload.json) : RequestRecipe.Business.UNKNOWN;
         return new ExchangeResult(start, timing.millis(), status, payload.state, true, true, business,
                 Snapshot.from(frozen, allowedHeaders ? ReleaseCheck.observe(session,headers) : ReleaseCheck.Peer.UNKNOWN),
-                allowedHeaders ? displayHeaders(headers) : "", JsonMessage.preview(payload.text), body.value().length,timing);
+                allowedHeaders ? displayHeaders(headers) : "", JsonMessage.preview(payload.text), body.value().length,timing,content);
     }
 
     public boolean unknownEffect() {
@@ -143,6 +161,12 @@ public record ExchangeResult(Instant started, long millis, int httpStatus, State
     /** Keep local body diagnostics out of the stable handoff vocabulary. */
     public String displaySummary() {
         String label = state == State.FORMAT ? (bodyBytes == 0 ? "无响应正文" : "按 UTF-8 文本显示") : state.label;
+        if (content != null) {
+            if (content.partial()) label = "分段响应，仅供预览";
+            else if (content.encoded()) label = "原始字节，未解压";
+            else if (content.binary()) label = bodyBytes == 0 ? "空文件" :
+                    state == State.ENCODING ? "编码不支持，显示字节" : "二进制正文";
+        }
         String summary = summary(httpStatus,state,dispatched,business,millis,released,label);
         if (httpStatus == 0) return summary;
         return switch (state) {

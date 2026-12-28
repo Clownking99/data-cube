@@ -107,6 +107,7 @@ class TokenExchangeTest {
     }
 
     private static void assertRedacted(ExchangeResult receipt) {
+        assertNull(receipt.content(),"login and token receipts must not expose downloadable bytes");
         assertNull(receipt.sent());
         assertNull(receipt.timing());
         assertTrue(receipt.text().isEmpty());

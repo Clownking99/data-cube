@@ -197,6 +197,7 @@ public final class ApiTransport {
                 var time = timing();
                 if (!accepted || body.truncated()) request.cancel();
                 if (authorization != null) return authorization.read(started,time.millis(),status,headers,body);
+                body.checkLength(headers,frozen.method(),status);
                 return ExchangeResult.read(started,time,status,headers,body,frozen,session);
             }
         }

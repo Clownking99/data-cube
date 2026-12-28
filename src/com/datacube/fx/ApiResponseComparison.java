@@ -41,6 +41,7 @@ final class ApiResponseComparison {
     static ApiResponseComparison capture(ApiTemplate template, ApiWorkspace.Registration registration, ExchangeResult result) {
         if (template == null || template.risk() != ServiceBinding.Risk.QUERY || !result.released()
                 || result.state() != ExchangeResult.State.RESPONSE || !result.dispatched() || result.sent() == null
+                || result.content() != null && result.content().partial()
                 || result.bodyBytes() <= 0 || result.bodyBytes() > JsonMessage.DISPLAY_BYTES) return null;
         var service = registration.service();
         return new ApiResponseComparison(new Source(service.site(),service.caption(),template,result.started(),

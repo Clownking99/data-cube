@@ -42,6 +42,9 @@ final class ApiRequestPane extends OpsPage {
     private final TextArea handoff = view("api-handoff","收到结果后可预览交接记录",5);
     private TabPane resultTabs;
     private ApiResponseViewer viewer;
+    private final ApiResponseFiles files;
+    private final Button saveResponse = WorkspaceIcon.IMPORT.on(
+            button("api-response-save","另存为…",() -> attempt(this::saveResponse)));
     private final ApiTimingView timings = new ApiTimingView();
     private ApiSplitLayout placement;
     private final Button lookup = button("api-to-data","数据核对…",() -> attempt(this::verifyData));
@@ -55,7 +58,7 @@ final class ApiRequestPane extends OpsPage {
     private final Label check = title("本地核对");
     private final CheckBox reveal = new CheckBox("显示签名原文");
     private RequestInspection inspection;
-    private final Button send = WorkspaceIcon.SEND.on(primary("api-send","发送",() -> attempt(this::send)));
+    private final Button send = WorkspaceIcon.SEND.on(primary("api-send","发送",() -> attempt(() -> send(false))));
     private final Button cancel = button("api-cancel","取消等待",this::cancelOperation);
     private final Button resolve = button("api-resolve","已核对处理状态…",() -> attempt(this::resolve));
     private final Button detach = button("api-detach","解绑",() -> attempt(() -> switchSite(null)));
@@ -97,7 +100,13 @@ final class ApiRequestPane extends OpsPage {
 
     ApiRequestPane(OpsWorkbench owner, ApiTemplate template, Registration initial, BiPredicate<String,String> confirmation,
                    java.util.function.BooleanSupplier switchApproval) {
+        this(owner,template,initial,confirmation,switchApproval,null);
+    }
+
+    ApiRequestPane(OpsWorkbench owner, ApiTemplate template, Registration initial, BiPredicate<String,String> confirmation,
+                   java.util.function.BooleanSupplier switchApproval, ApiResponseFiles.Dialogs dialogs) {
         super("api-request");
+        files = new ApiResponseFiles(this,dialogs);
         this.owner = owner;
         this.template = template;
         this.initial = initial;
@@ -200,12 +209,14 @@ final class ApiRequestPane extends OpsPage {
                 timings.view());
         viewer = new ApiResponseViewer(this,resultTabs,response,headers,snapshot,handoff);
         lookup.setTooltip(new Tooltip("可在返回报文或发送快照的正文中选中单号，带入同一现场的只读核对页"));
-        var status = row(fill(summary),resolve,lookup,viewer.format(),viewer.search());
-        status.setId("api-response-status");
+        resultTabs.getSelectionModel().selectedIndexProperty().addListener((o,a,b) -> fileAction());
+        saveResponse.setAccessibleText("另存本次响应的原始字节");
+        var status = new ApiResponseBar(summary,resolve,lookup,viewer.format(),viewer.hex(),saveResponse,viewer.search());
+        status.widthProperty().addListener((o,a,b) -> saveResponse.setText(b.doubleValue()<600 ? "" : "另存为…"));
         var lower = column(status,viewer.searchBar(),fill(resultTabs));
         lower.getStyleClass().add("api-response-pane");
         placement = new ApiSplitLayout(form.editor,lower);
-        status.getChildren().add(placement.expandResponse());
+        status.add(placement.expandResponse());
         setCenter(placement.pane());
         send.setTooltip(new Tooltip("确认后发送一次  Ctrl+Enter"));
         styleMethod(form.method);
@@ -213,7 +224,16 @@ final class ApiRequestPane extends OpsPage {
         badge.getStyleClass().add("api-fixed-method");
         badge.setMinWidth(Label.USE_PREF_SIZE);
         form.target.getStyleClass().add("api-address");
-        var heading = row(template == null ? form.method : badge,fill(form.target),review,send,cancel);
+        var download = button("api-send-download","发送并下载…",() -> attempt(() -> send(true)));
+        download.disableProperty().bind(send.disabledProperty().or(form.method.valueProperty().isEqualTo("HEAD")));
+        var options = SqlActionMenus.menu("","api-send-options",download);
+        options.setAccessibleText("发送并下载");
+        options.setTooltip(new Tooltip("发送并下载 · 最多 4 MiB，收到完整响应后选择保存位置"));
+        options.disableProperty().bind(download.disabledProperty());
+        var actions = row(send,options);
+        actions.setSpacing(1);
+        actions.setMinWidth(Region.USE_PREF_SIZE);
+        var heading = row(template == null ? form.method : badge,fill(form.target),review,actions,cancel);
         heading.getStyleClass().add("api-address-bar");
         var space = fill(new Region());
         space.maxWidthProperty().bind(javafx.beans.binding.Bindings.when(
@@ -281,6 +301,7 @@ final class ApiRequestPane extends OpsPage {
     private void controls() {
         if (closed()) return;
         send.setDisable(!ready || busy() || blocked || uncertain);
+        fileAction();
         placement.requireResponse((busy() && !calculating()) || blocked || uncertain);
         sites.setDisable(busy() || uncertain);
         show(detach,bound != null || lockedOrigin != null);
@@ -295,6 +316,24 @@ final class ApiRequestPane extends OpsPage {
         form.loginState(loginAvailable(),tokenRule,blocked || uncertain);
         form.identityState(bound != null && bound.service().tls(),blocked || uncertain);
         form.production(bound != null && bound.service().environment() == Environment.PRODUCTION);
+    }
+
+    private void fileAction() {
+        var source = viewer.content();
+        show(saveResponse,source != null && resultTabs.getSelectionModel().getSelectedIndex()==0);
+        saveResponse.setDisable(source == null || source.partial() || busy() || blocked);
+        if (source != null) saveResponse.setTooltip(new Tooltip(source.partial() ? "分段响应仅供预览" :
+                "另存原始响应 · "+source.length()+" 字节 · 不重发请求"));
+        else saveResponse.setTooltip(null);
+    }
+
+    private void saveResponse() {
+        var source = viewer.content();
+        if (source == null || saveResponse.isDisabled() || !saveResponse.isVisible()) return;
+        var entry = bound;
+        var workspace = owner.workspace();
+        files.save(source,() -> !closed() && viewer.content() == source,
+                () -> entry == null || workspace.validOnDisk(entry),uncertain);
     }
 
     boolean usesIdentity(Registration site) {
@@ -499,7 +538,7 @@ final class ApiRequestPane extends OpsPage {
         linkedReply = false;
         show(appendQuery,false);
         sentStart = sentEnd = -1;
-        if (viewer != null) viewer.clear();
+        if (viewer != null) { viewer.clear(); fileAction(); }
         timings.clear();
         headers.setText("");
         snapshot.setText("");
@@ -624,7 +663,7 @@ final class ApiRequestPane extends OpsPage {
         });
     }
 
-    private void send() {
+    private void send(boolean download) {
         if (blocked || uncertain || !ready || busy()) return;
         placement.showRequest();
         var address = address();
@@ -644,12 +683,12 @@ final class ApiRequestPane extends OpsPage {
         }
         var approved = permit;
         preview(request,service.prefix(),creds,inspected ->
-                confirmSend(address,request,creds,service,registration,risk,approved,inspected));
+                confirmSend(address,request,creds,service,registration,risk,approved,inspected,download));
     }
 
     private void confirmSend(RequestAddress address, RequestRecipe request, RequestRecipe.Authorization creds,
                              ServiceBinding service, Registration registration, Risk risk,
-                             ApiWorkspace.QueryPermit permit, Review inspected) {
+                             ApiWorkspace.QueryPermit permit, Review inspected, boolean download) {
         owner.workspace().checkDestination(registration,service,request);
         var target = service.destination(request);
         long rev = revision;
@@ -664,6 +703,7 @@ final class ApiRequestPane extends OpsPage {
                 + (request.slots().active() ? "\n以上动态字段在派发时重新生成，与对应的请求头取同一个值。" : "")
                 + (request.auth() == RequestRecipe.Auth.NONE ? "" : "\n授权来源  "+form.tokenSource())
                 + "\n协议  " + (template == null ? "临时请求" : template.label())
+                + (download ? "\n发送并下载  完整响应上限 4 MiB。收到后再选择保存位置，取消保存不会撤销请求。" : "")
                 + (request.action() == RequestMethod.DELETE ? "\n删除请求，请再次核对目标路径和参数。" : "")
                 + (!service.tls() ? "\n\n明文 HTTP，仅可使用无敏感数据的合成请求。确认表示报文、Query 和请求头均满足此条件。" : "")
                 + (risk == Risk.QUERY ? "" : "\n\n可能产生业务写入。超时或取消后须先核对处理结果。");
@@ -699,8 +739,20 @@ final class ApiRequestPane extends OpsPage {
             return result;
         });
         boolean uploaded = request.upload()!=null;
-        track("发送中 · 取消等待不代表远端停止",completion,operation::cancel,
-                result -> display(result,service,risk,rev,saved.get(),authorization,matchesQuery,uploaded));
+        track("发送中 · 取消等待不代表远端停止",completion,operation::cancel,result -> {
+            display(result,service,risk,rev,saved.get(),authorization,matchesQuery,uploaded);
+            if (download) offerDownload(result);
+        });
+    }
+
+    private void offerDownload(ExchangeResult result) {
+        var source = result.content();
+        if (source == null || viewer.content() != source || source.partial()) return;
+        if (result.httpStatus() >= 300 || result.business() == RequestRecipe.Business.REJECTED) {
+            if (!uncertain) warning("本次响应未通过，未自动下载。核对响应后可手动另存原始字节。");
+        } else if (tab != null && !tab.isSelected()) {
+            if (!uncertain) status("响应已在后台收到，回到本页可点「另存为」。");
+        } else saveResponse();
     }
 
     private void display(ExchangeResult result, ServiceBinding service, Risk risk, long rev,
@@ -754,7 +806,7 @@ final class ApiRequestPane extends OpsPage {
             sentStart = prefix.length();
             sentEnd = selectableEnd(snapshot);
             snapshot.positionCaret(0);
-            if (uncertain && result.text().isEmpty() && !body.isEmpty()) {
+            if (uncertain && result.content() == null && result.text().isEmpty() && !body.isEmpty()) {
                 resultTabs.getSelectionModel().select(2);
                 snapshot.positionCaret(sentStart);
             }
@@ -772,6 +824,11 @@ final class ApiRequestPane extends OpsPage {
             warning("上传材料已变化或不可用，未发送。请重新选择文件并核对。");
         }
         else if (stale) warning("现场已变化，不回填旧响应。");
+        else if (result.state() == ExchangeResult.State.LIMIT) warning("响应超过 4 MiB，未保留或保存不完整内容。");
+        else if (result.content() != null && result.content().partial()) warning("收到分段响应，仅供预览，不能另存为完整文件。");
+        else if (result.content() != null && result.content().binary()) {
+            status("十六进制与 ASCII · 可输入偏移跳转，Ctrl+F 查找字节。另存为不会重发请求。");
+        }
         else status("本次已结束 · 原文仅在本页，脱敏摘要可从「请求记录」查看。");
         controls();
     }
