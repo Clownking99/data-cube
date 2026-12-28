@@ -50,6 +50,57 @@ class ApiLibraryFlowTest {
         assertTrue(updated.entry(c).module().isEmpty());
     }
 
+    @Test void exampleAndExportFollowTheSelectedVersionAndEnvironmentResizesWithoutBinding() throws Exception {
+        Path catalog = dir.resolve("library.json");
+        var book = new ApiWorkspace(catalog);
+        var template = query("演练","2","/orders");
+        book.add(template);
+        var test = book.register(new ServiceBinding("本机",ServiceBinding.Environment.TEST,"服务",
+                "https://lab.example.invalid","","","","",""),null);
+        var production = book.register(new ServiceBinding("本机",ServiceBinding.Environment.PRODUCTION,"服务",
+                "https://production.example.invalid","","","","",""),null);
+        byte[] before = Files.readAllBytes(catalog);
+        try (var ui = fx(() -> new Window(catalog))) {
+            var page = ui.library();
+            fx(() -> {
+                input(page,"api-filter").setText("演练");
+                var details = find(page,"api-template-details",TabPane.class);
+                assertEquals(0,details.getSelectionModel().getSelectedIndex());
+                assertTrue(find(page,"api-template-description",Label.class).getText().startsWith("GET  /orders?receipt="));
+                assertTrue(input(page,"api-template-example").getText().contains("X-Tenant"));
+                assertFalse(input(page,"api-template-example").getText().contains("lab.example"));
+                details.getSelectionModel().select(1);
+                String displayed = input(page,"api-template-preview").getText();
+                assertEquals(TemplateFile.write(template).replace("\r\n","\n"),displayed);
+                assertEquals(template,TemplateFile.read(displayed));
+                input(page,"api-filter").setText("no-match");
+                assertTrue(input(page,"api-template-example").getText().isEmpty());
+                assertTrue(input(page,"api-template-preview").getText().isEmpty());
+                page.select(true);
+                var sites = find(page,"api-saved-sites",ComboBox.class);
+                var permission = find(page,"api-allowed-template",ComboBox.class);
+                assertNull(sites.getValue());
+                assertTrue(find(page,"api-site-open",Button.class).isDisabled());
+                sites.setValue(production);
+                assertFalse(permission.isDisabled());
+                sites.setValue(test);
+                assertTrue(permission.isDisabled());
+                var address = input(page,"api-url");
+                var grid = find(page,"api-service-form",javafx.scene.layout.GridPane.class);
+                Node options = grid.getChildren().getLast();
+                grid.resize(640,700);
+                assertEquals(1,javafx.scene.layout.GridPane.getRowIndex(options));
+                grid.resize(940,700);
+                assertEquals(1,javafx.scene.layout.GridPane.getColumnIndex(options));
+                assertEquals(0,javafx.scene.layout.GridPane.getRowIndex(options));
+                assertEquals(test.service().baseUrl(),address.getText());
+                assertEquals(test,sites.getValue());
+                return null;
+            });
+        }
+        assertArrayEquals(before,Files.readAllBytes(catalog));
+    }
+
     @Test void organizeFavoriteFindAndReopenAfterRestartWithoutServiceOrPermissionTransfer() throws Exception {
         Path catalog = dir.resolve("sites.json");
         var book = new ApiWorkspace(catalog);

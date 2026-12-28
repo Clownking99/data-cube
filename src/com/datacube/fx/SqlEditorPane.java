@@ -196,6 +196,7 @@ public final class SqlEditorPane implements AutoCloseable {
     private Label readOnlyBadge;
     private Label connectionBadge;
     private Label connectionGuidance;
+    private final HBox connectionHelp = new HBox(10);
     private Label transactionStatus;
     private boolean updatingTransactionMode;
 
@@ -492,6 +493,7 @@ public final class SqlEditorPane implements AutoCloseable {
     void installRecoveryConnectionChooser(java.util.function.Supplier<List<ConnConfig>> configs) {
         if (fileConnectionSelection || recoveryIntent == null || recoveryConnectionButton != null) return;
         recoveryConnectionButton = new Button("重新选择草稿连接");
+        recoveryConnectionButton.setMinWidth(Region.USE_PREF_SIZE);
         recoveryConnectionButton.setId("sql-draft-connection");
         recoveryConnectionButton.setOnAction(event -> {
             if (!recoveryPassive() || draftEditingBlocked() || !sessionOperations.snapshot().accepting()) return;
@@ -502,7 +504,7 @@ public final class SqlEditorPane implements AutoCloseable {
                     showAlert("所选连接已不可用，请重新选择。草稿内容未改变。");
             });
         });
-        workspaceContent.getChildren().add(1, recoveryConnectionButton);
+        connectionHelp.getChildren().add(0, recoveryConnectionButton);
         renderConnectionGuidance();
     }
 
@@ -527,6 +529,7 @@ public final class SqlEditorPane implements AutoCloseable {
     void installFileConnectionChooser(java.util.function.Supplier<List<ConnConfig>> configs) {
         if (!fileConnectionSelection || fileConnectionButton != null) return;
         fileConnectionButton = new Button("选择脚本连接");
+        fileConnectionButton.setMinWidth(Region.USE_PREF_SIZE);
         fileConnectionButton.setId("sql-file-connection");
         fileConnectionButton.setOnAction(event -> {
             if (!canChooseFileConnection()) return;
@@ -540,7 +543,7 @@ public final class SqlEditorPane implements AutoCloseable {
                         }
                     });
         });
-        workspaceContent.getChildren().add(1, fileConnectionButton);
+        connectionHelp.getChildren().add(0, fileConnectionButton);
         renderConnectionGuidance();
     }
 
@@ -1045,7 +1048,8 @@ public final class SqlEditorPane implements AutoCloseable {
     }
 
     private void build() {
-        workspaceContent.setPadding(new Insets(10));
+        root.getStyleClass().add("workspace-sql");
+        workspaceContent.setPadding(new Insets(10, 14, 8, 14));
         workspaceContent.setMinWidth(0);
         root.setStyle("-fx-font-family: 'Microsoft YaHei', 'Segoe UI', sans-serif; -fx-font-size: 13px;");
         panelLayout = new SqlPanelLayout(editor(), resultContainer(),
@@ -1102,7 +1106,7 @@ public final class SqlEditorPane implements AutoCloseable {
         executeCurrentBtn.setId("sql-execute-current");
         executeCurrentBtn.textProperty().bind(editorScopeBar.currentLabelProperty());
         executeCurrentBtn.setOnAction(e -> onExecute(true));
-        executeBtn.setStyle("-fx-background-color: #4CAF50; -fx-text-fill: white; -fx-font-weight: bold;");
+        executeBtn.getStyleClass().add("ops-primary");
         executeBtn.setOnAction(e -> onExecute());
 
         explainBtn = new Button("执行计划");
@@ -1147,10 +1151,10 @@ public final class SqlEditorPane implements AutoCloseable {
             findBar.show();
         });
         primary.getChildren().addAll(
-                sqlActionGroup(new Label("Schema:"), schemaField),
-                sqlActionGroup(saveSqlFileBtn, saveAsSqlFileBtn, reloadSqlFileBtn),
+                sqlActionGroup(new Label("Schema"), schemaField),
                 sqlActionGroup(executeBtn, executeCurrentBtn),
                 sqlActionGroup(explainBtn, analyzeCheck),
+                sqlActionGroup(saveSqlFileBtn, saveAsSqlFileBtn, reloadSqlFileBtn),
                 sqlActionGroup(find, formatBtn, clearBtn),
                 sqlActionGroup(panelLayout.menu()),
                 sqlActionGroup(SqlActionMenus.textMenu(shortcuts,
@@ -1192,15 +1196,20 @@ public final class SqlEditorPane implements AutoCloseable {
 
         FlowPane safety = new FlowPane(8, 4,
                 connectionBadge, environmentBadge, readOnlyBadge,
-                sqlActionGroup(new Label("事务:"), transactionModeBox, commitBtn, rollbackBtn),
+                sqlActionGroup(new Label("事务"), transactionModeBox, commitBtn, rollbackBtn),
                 cancelBtn, transactionStatus);
+        safety.setId("sql-session-toolbar");
         safety.setAlignment(Pos.CENTER_LEFT);
-        safety.setPadding(new Insets(2, 0, 0, 0));
+        safety.setPadding(new Insets(5, 8, 5, 8));
         connectionGuidance = new Label();
         connectionGuidance.setId("sql-connection-guidance");
         connectionGuidance.setWrapText(true);
+        connectionGuidance.setMinWidth(0);
+        HBox.setHgrow(connectionGuidance, Priority.ALWAYS);
         connectionGuidance.setMinHeight(javafx.scene.layout.Region.USE_PREF_SIZE);
-        return new VBox(4, primary, safety, connectionGuidance);
+        connectionHelp.setAlignment(Pos.CENTER_LEFT);
+        connectionHelp.getChildren().add(connectionGuidance);
+        return new VBox(6, primary, safety, connectionHelp);
     }
 
     private static HBox sqlActionGroup(Node... actions) {
@@ -1512,6 +1521,7 @@ public final class SqlEditorPane implements AutoCloseable {
         VBox content = new VBox(findBar.getNode(), goToLineBar.getNode(), scroll, editorScopeBar.getNode(), completionNotice);
         VBox.setVgrow(scroll, Priority.ALWAYS);
         TitledPane pane = new TitledPane("SQL 编辑器", content);
+        pane.getStyleClass().add("sql-surface");
         // SplitPane 中不可折叠，改用分隔条调整高度；去除固定 prefHeight 以尊重用户拖拽。
         pane.setCollapsible(false);
         pane.setExpanded(true);
@@ -1572,6 +1582,7 @@ public final class SqlEditorPane implements AutoCloseable {
         planArea.setWrapText(false);
         planArea.setStyle("-fx-font-family: 'Consolas', 'Courier New', monospace; -fx-font-size: 13px;");
         resultPane = new TitledPane("结果", resultTable);
+        resultPane.getStyleClass().add("sql-surface");
         resultPane.setCollapsible(false);
         // 同 editor()：解除 TitledPane 的 prefHeight 上限，使其在 VBox 中随 Vgrow 填满可用
         // 空间（否则结果表只占 TableView 首选高度，下方留大片空白）。

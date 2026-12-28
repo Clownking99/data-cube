@@ -255,7 +255,7 @@
 /* 请求、响应与本机工具 */
 .ops-page { -fx-background-color: -brand-bg; }
 .ops-page .text-input, #ops-sidebar .combo-box, #ops-template-filter { -fx-prompt-text-fill: -brand-fg-dim; }
-#ops-templates .tree-cell { -fx-indent: 12px; }
+#ops-templates .tree-cell { -fx-indent: 8px; -fx-graphic-text-gap: 6; -fx-padding: 5 2 5 0; }
 .ops-page .ops-code {
     -fx-font-family: "Consolas", "Microsoft YaHei", monospace;
     -fx-font-size: 13px;
@@ -388,7 +388,66 @@
 }
 .api-json-code .selection { -fx-fill: -brand-accent-solid; }
 .api-json-code .text:selected { -fx-fill: white; }
-.api-fixed-method { -fx-text-fill: -workspace-post; -fx-padding: 0 6; }
+.api-method-label { -fx-font-weight: bold; -fx-font-size: 12px; }
+.api-method-label.method-post, #api-template-description.method-post { -fx-text-fill: -workspace-post; }
+.api-method-label.method-get, #api-template-description.method-get { -fx-text-fill: -workspace-get; }
+.api-fixed-method { -fx-font-size: 14px; -fx-padding: 0 6; }
+#api-template-description { -fx-font-family: "Consolas"; -fx-padding: 2 2 0 2; }
+#api-templates, #api-templates .list-cell { -fx-background-color: -brand-bg; -fx-text-fill: -brand-fg; }
+#api-templates .list-cell:filled {
+    -fx-padding: 8 10;
+    -fx-graphic-text-gap: 10;
+    -fx-background-radius: 4;
+    -fx-border-radius: 4;
+}
+#api-templates .list-cell:filled:hover { -fx-background-color: -workspace-hover; }
+#api-templates .list-cell:filled:selected {
+    -fx-background-color: -workspace-selected;
+    -fx-text-fill: -brand-accent;
+}
+#api-templates:focused .list-cell:filled:selected { -fx-border-color: -brand-accent; }
+#api-service-form .ops-title { -fx-padding: 5 0 4 0; }
+#api-service-form .ops-hint { -fx-padding: 0 0 5 0; }
+#api-service-form .combo-box > .list-cell { -fx-text-overrun: ellipsis; }
+#api-url, #api-proxy { -fx-font-family: "Consolas"; -fx-font-size: 14px; }
+
+/* SQL controls keep their execution scope, transaction state and safety badges in view. */
+.workspace-sql, #sql-workspace-scroll > .viewport, .workspace-sql .split-pane {
+    -fx-background-color: -brand-bg;
+}
+.workspace-sql .split-pane { -fx-padding: 0; }
+.workspace-sql .split-pane > .split-pane-divider {
+    -fx-background-color: -brand-border;
+    -fx-background-insets: 3 0;
+    -fx-padding: 3 0 4 0;
+}
+.workspace-sql .split-pane > .split-pane-divider:hover { -fx-background-color: -brand-accent; }
+.workspace-sql .sql-surface > .title {
+    -fx-background-color: -brand-border, -workspace-surface;
+    -fx-background-insets: 0, 1;
+    -fx-background-radius: 4 4 0 0, 3 3 0 0;
+    -fx-padding: 6 10;
+    -fx-font-weight: bold;
+}
+.workspace-sql .sql-surface > .content {
+    -fx-border-color: -brand-border;
+    -fx-border-width: 0 1 1 1;
+    -fx-background-color: -brand-bg;
+}
+.workspace-sql .table-view, .workspace-sql .table-view .column-header-background,
+.workspace-sql .table-view .column-header, .workspace-sql .table-view .filler {
+    -fx-background-color: -workspace-surface;
+}
+.workspace-sql .table-view { -fx-background-color: -brand-bg; -fx-padding: 0; }
+.workspace-sql .table-view:focused { -fx-background-color: -brand-accent, -brand-bg; -fx-background-insets: 0,1; }
+.workspace-sql .table-view .column-header { -fx-border-color: -brand-border; -fx-border-width: 0 1 1 0; }
+.workspace-sql .table-view .placeholder .label, #sql-connection-guidance, #sql-draft-privacy {
+    -fx-text-fill: -brand-fg-dim;
+}
+#sql-session-toolbar { -fx-background-color: -workspace-surface; -fx-background-radius: 4; }
+#sql-file-connection, #sql-draft-connection { -fx-text-fill: -brand-accent; }
+#sql-draft-protection { -fx-border-color: -brand-border; -fx-border-width: 1 0 0 0; -fx-padding: 6 0 0 0; }
+#sql-draft-privacy { -fx-font-size: 12px; }
 .ops-page .check-box > .box {
     -fx-background-color: -workspace-line, -brand-bg;
     -fx-background-insets: 0,1;

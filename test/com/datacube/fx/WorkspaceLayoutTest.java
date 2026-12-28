@@ -64,6 +64,9 @@ class WorkspaceLayoutTest {
                 assertTrue(find(root,"ops-json").getPseudoClassStates().contains(PseudoClass.getPseudoClass("current")));
                 ((TabPane)find(root,"ops-util-tabs")).getSelectionModel().select(2);
                 assertTrue(find(root,"ops-logs").getPseudoClassStates().contains(PseudoClass.getPseudoClass("current")));
+                assertEquals("日志与配置",tabs.getSelectionModel().getSelectedItem().getText());
+                ((TabPane)find(root,"ops-util-tabs")).getSelectionModel().select(0);
+                assertEquals("报文比对",tabs.getSelectionModel().getSelectedItem().getText());
                 click(root,"ops-data-tab");
                 assertTrue(find(root,"workspace-sql-library").isVisible());
                 tabs.getSelectionModel().select(signature);

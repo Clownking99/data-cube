@@ -202,7 +202,7 @@ final class ApiRequestPane extends OpsPage {
         setCenter(layout.pane());
         send.setTooltip(new Tooltip("确认后发送一次  Ctrl+Enter"));
         styleMethod(form.method);
-        var badge = title(form.method.getValue());
+        var badge = ApiTemplateBrowser.method(form.method.getValue());
         badge.getStyleClass().add("api-fixed-method");
         badge.setMinWidth(Label.USE_PREF_SIZE);
         form.target.getStyleClass().add("api-address");

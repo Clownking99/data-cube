@@ -55,6 +55,9 @@ final class ApiTemplateBrowser {
             @Override protected void updateItem(Item item,boolean empty) {
                 super.updateItem(item,empty);
                 setText(empty || item == null ? null : item.label());
+                Entry entry = empty || item == null ? null : item.entry();
+                setGraphic(entry == null ? null : method(entry.template().method()));
+                setAccessibleText(entry == null ? getText() : entry.details());
                 setTooltip(empty || item == null ? null : new Tooltip(item.entry() == null ? item.label() : item.entry().details()));
             }
         });
@@ -74,6 +77,13 @@ final class ApiTemplateBrowser {
 
     private void activate(Item item) {
         if (item != null && item.entry() != null) open.accept(item.entry().template());
+    }
+
+    static Label method(String method) {
+        var verb = new Label(method);
+        verb.getStyleClass().addAll("api-method-label","GET".equals(method) ? "method-get" : "method-post");
+        verb.setMinWidth(Label.USE_PREF_SIZE);
+        return verb;
     }
 
     static TextField search(String id) {
@@ -140,7 +150,7 @@ final class ApiTemplateBrowser {
         for (var row : rows) {
             var t = row.template();
             var parent = root;
-            String text = row.mark()+t.method()+"  "+t.name()+"  v"+t.version();
+            String text = row.mark()+t.name()+"  v"+t.version();
             if (mode == Mode.RECENT) {
                 text += "  ·  "+t.group();
             } else {
@@ -152,7 +162,7 @@ final class ApiTemplateBrowser {
                 }
                 if (versions.get(row.family()) > 1) {
                     parent = folder(folders,parent,key+"#"+t.name(),t.name());
-                    text = row.mark()+t.method()+"  v"+t.version();
+                    text = row.mark()+"v"+t.version();
                 }
             }
             var leaf = new TreeItem<>(new Item(text,row));

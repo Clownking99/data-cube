@@ -53,6 +53,7 @@ final class OpsUtilitiesPane extends OpsPage {
     private long logRevision;
     private ApiMessageEditor before,after;
     private OpsJsonDiffView differences;
+    private Tab document;
     private SplitPane comparison;
     private long messageRevision;
     private final TextArea output = view("ops-evidence","选择本机文件后，只显示命中摘要和行号，不显示或上传原文。",10);
@@ -76,10 +77,23 @@ final class OpsUtilitiesPane extends OpsPage {
         return page;
     }
 
+    @Override void attach(Tab tab) { document = tab; }
+
     @Override void init() {
         var pane = tabs("ops-util-tabs",tab("JSON 与报文",messages()),tab("时间戳",time()),tab("日志与配置",logs()));
         source = "";
         pane.getSelectionModel().select(initial);
+        if (document != null) {
+            String original = document.getText();
+            pane.getSelectionModel().selectedIndexProperty().addListener((o,old,index) -> {
+                if (closed() || index.intValue() < 0) return;
+                document.setText(index.intValue() == initial ? original : switch (index.intValue()) {
+                    case 0 -> "报文比对";
+                    case 1 -> "时间戳";
+                    default -> "日志与配置";
+                });
+            });
+        }
         pane.disableProperty().bind(busyProperty());
         setCenter(pane);
         status("仅在本机处理 · 修改工具中的文本不会改变请求标签");
