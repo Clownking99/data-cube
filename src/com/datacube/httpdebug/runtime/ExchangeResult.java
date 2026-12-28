@@ -16,7 +16,21 @@ import java.util.stream.Collectors;
 /** Only the current tab owns the response text. Handoffs are rebuilt from closed vocabularies. */
 public record ExchangeResult(Instant started, long millis, int httpStatus, State state, boolean dispatched,
                              boolean released, RequestRecipe.Business business, Snapshot sent,
-                             String responseHeaders, String text, int bodyBytes) {
+                             String responseHeaders, String text, int bodyBytes, ExchangeTiming timing) {
+    /** Login receipts deliberately retain no per-stage details. */
+    public ExchangeResult(Instant started, long millis, int httpStatus, State state, boolean dispatched,
+                          boolean released, RequestRecipe.Business business, Snapshot sent,
+                          String responseHeaders, String text, int bodyBytes) {
+        this(started,millis,httpStatus,state,dispatched,released,business,sent,responseHeaders,text,bodyBytes,null);
+    }
+
+    public ExchangeResult {
+        if (timing != null && (timing.millis() != millis || timing.dispatched() != dispatched
+                || timing.receivedHeaders() != (httpStatus != 0))) {
+            throw new IllegalArgumentException("请求计时与响应状态不一致");
+        }
+    }
+
     public enum State {
         RESPONSE("已收到响应"), CANCELLED("已取消等待"), TIMEOUT("等待超时"), TRANSPORT("连接失败或中断"),
         TRUST("证书或信任配置检查失败"), CHANGED("目标、策略或时效已变化，请重新核对"),
@@ -104,7 +118,7 @@ public record ExchangeResult(Instant started, long millis, int httpStatus, State
         return new Payload(state,text,tree);
     }
 
-    static ExchangeResult read(Instant start, long elapsed, int status, HttpHeaders headers,
+    static ExchangeResult read(Instant start, ExchangeTiming timing, int status, HttpHeaders headers,
                                ResponseBody body, RequestRecipe.Frozen frozen, java.util.Optional<javax.net.ssl.SSLSession> session) {
         // For HEAD, Content-Type, Content-Length and Content-Encoding describe the resource, not a received body.
         var action = RequestMethod.parse(frozen.method());
@@ -114,9 +128,9 @@ public record ExchangeResult(Instant started, long millis, int httpStatus, State
         boolean allowedHeaders = payload.state != State.HEADERS;
         var business = status >= 200 && status < 300 && payload.state == State.RESPONSE
                 ? frozen.response().assess(payload.json) : RequestRecipe.Business.UNKNOWN;
-        return new ExchangeResult(start, elapsed, status, payload.state, true, true, business,
+        return new ExchangeResult(start, timing.millis(), status, payload.state, true, true, business,
                 Snapshot.from(frozen, allowedHeaders ? ReleaseCheck.observe(session,headers) : ReleaseCheck.Peer.UNKNOWN),
-                allowedHeaders ? displayHeaders(headers) : "", JsonMessage.preview(payload.text), body.value().length);
+                allowedHeaders ? displayHeaders(headers) : "", JsonMessage.preview(payload.text), body.value().length,timing);
     }
 
     public boolean unknownEffect() {

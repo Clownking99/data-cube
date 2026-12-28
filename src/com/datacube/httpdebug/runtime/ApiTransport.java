@@ -103,6 +103,8 @@ public final class ApiTransport {
         private volatile boolean cancelled;
         private volatile int status;
         private volatile boolean dispatched;
+        private long dispatchNanos = ExchangeTiming.NOT_REACHED;
+        private long headersNanos = ExchangeTiming.NOT_REACHED;
         private volatile Thread worker;
         private RequestRecipe.Frozen frozen;
         private CloseableHttpClient client;
@@ -123,11 +125,17 @@ public final class ApiTransport {
         }
 
         private long remaining() { return timeout.toNanos() - (System.nanoTime() - start); }
-        private long elapsed() { return (System.nanoTime() - start) / 1_000_000; }
+        private synchronized ExchangeTiming timing() {
+            return new ExchangeTiming(dispatchNanos,headersNanos,System.nanoTime()-start);
+        }
 
         private ExchangeResult failure(State state) {
-            return new ExchangeResult(started, elapsed(), status, state, dispatched, true, RequestRecipe.Business.UNKNOWN,
-                    authorization != null || !dispatched || frozen == null ? null : ExchangeResult.Snapshot.from(frozen), "", "", 0);
+            var time = timing();
+            var requestAtFailure = frozen;
+            return new ExchangeResult(started,time.millis(),time.receivedHeaders() ? status : 0,state,
+                    time.dispatched(),true,RequestRecipe.Business.UNKNOWN,
+                    authorization != null || !time.dispatched() || requestAtFailure == null ? null
+                            : ExchangeResult.Snapshot.from(requestAtFailure), "", "", 0,authorization == null ? time : null);
         }
 
         private ExchangeResult send(Ticket t, ExecutorService executor)
@@ -157,17 +165,22 @@ public final class ApiTransport {
             synchronized (this) {
                 if (cancelled || worker == null) return failure(State.CANCELLED);
                 if (remaining() <= 0) return failure(State.TIMEOUT);
+                dispatchNanos = System.nanoTime()-start;
                 dispatched = true;
             }
             try (var reply = client.executeOpen(null,request,context)) {
-                status = reply.getCode();
+                synchronized (this) {
+                    status = reply.getCode();
+                    headersNanos = System.nanoTime()-start;
+                }
                 var headers = ResponseBody.headers(reply);
                 var session = Optional.ofNullable(context.getSSLSession());
                 boolean accepted = ExchangeResult.headersWithinBudget(headers);
                 ResponseBody body = accepted ? ResponseBody.read(reply,limit) : new ResponseBody(new byte[0],true);
+                var time = timing();
                 if (!accepted || body.truncated()) request.cancel();
-                if (authorization != null) return authorization.read(started,elapsed(),status,headers,body);
-                return ExchangeResult.read(started,elapsed(),status,headers,body,frozen,session);
+                if (authorization != null) return authorization.read(started,time.millis(),status,headers,body);
+                return ExchangeResult.read(started,time,status,headers,body,frozen,session);
             }
         }
 
@@ -206,7 +219,7 @@ public final class ApiTransport {
             }
             if (!released) result = new ExchangeResult(result.started(), result.millis(), result.httpStatus(),
                     result.state(), result.dispatched(), false, result.business(), result.sent(),
-                    result.responseHeaders(), result.text(), result.bodyBytes());
+                    result.responseHeaders(), result.text(), result.bodyBytes(),result.timing());
             done.complete(result);
         }
 

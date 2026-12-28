@@ -73,6 +73,8 @@ final class ApiResponseViewer {
         results.getSelectionModel().selectedIndexProperty().addListener((o,old,index) -> {
             if (index.intValue() < 0) return;
             show(format,selected()==0);
+            show(search,selected() >= 0);
+            if (selected() < 0) { hideSearch(); return; }
             refresh();
         });
         for (TextArea current : fields) {
@@ -164,11 +166,15 @@ final class ApiResponseViewer {
         return raw.getSelectedText();
     }
 
-    private int selected() { return results.getSelectionModel().getSelectedIndex(); }
+    private int selected() {
+        int index = results.getSelectionModel().getSelectedIndex();
+        return index < fields.size() ? index : -1;
+    }
     private boolean formatted() { return selected() == 0 && pretty != null; }
     private String text() { return formatted() ? pretty.text() : fields.get(selected()).getText(); }
 
     void find() {
+        if (selected() < 0) return;
         show(searchBar,true);
         query.requestFocus();
         query.selectAll();

@@ -108,6 +108,7 @@ class TokenExchangeTest {
 
     private static void assertRedacted(ExchangeResult receipt) {
         assertNull(receipt.sent());
+        assertNull(receipt.timing());
         assertTrue(receipt.text().isEmpty());
         assertTrue(receipt.responseHeaders().isEmpty());
         assertEquals(0,receipt.bodyBytes());

@@ -66,6 +66,9 @@ class ApiTransportTest {
                     return;
                 }
                 exchange.getResponseBody().write(payload);
+                // Flush the status and partial entity before close. Otherwise the buffered response
+                // can be discarded wholesale and exercise the same pre-header failure as /drop.
+                if (path.endsWith("/stop")) exchange.getResponseBody().flush();
             } catch (IOException ignored) { /* cancellation closes the synthetic stream */ }
         });
         peer.start();
@@ -102,6 +105,36 @@ class ApiTransportTest {
         return transport.start(ticket(path)).completion().get(10, TimeUnit.SECONDS);
     }
 
+    private static ExchangeTiming timing(ExchangeResult result) {
+        var timing = result.timing();
+        assertNotNull(timing);
+        assertEquals(result.millis(),timing.millis());
+        assertEquals(result.dispatched(),timing.dispatched());
+        assertEquals(result.httpStatus() != 0,timing.receivedHeaders());
+        assertEquals(timing.elapsedNanos(),timing.preparationNanos()+Math.max(0,timing.waitingNanos())
+                +Math.max(0,timing.readingNanos()));
+        return timing;
+    }
+
+    @Test void timingOnlyUsesOrderedMilestonesAndPreservesSubMillisecondStages() {
+        var beforeSend = new ExchangeTiming(-1,-1,230);
+        assertEquals(230,beforeSend.preparationNanos());
+        assertEquals(ExchangeTiming.NOT_REACHED,beforeSend.waitingNanos());
+        assertEquals(ExchangeTiming.NOT_REACHED,beforeSend.readingNanos());
+        var beforeHeaders = new ExchangeTiming(50,-1,250);
+        assertEquals(200,beforeHeaders.waitingNanos());
+        assertEquals(ExchangeTiming.NOT_REACHED,beforeHeaders.readingNanos());
+        var complete = new ExchangeTiming(0,400,1_800_300);
+        assertEquals(0,complete.preparationNanos());
+        assertEquals(400,complete.waitingNanos());
+        assertEquals(1_799_900,complete.readingNanos());
+        assertEquals(1,complete.millis());
+        assertThrows(IllegalArgumentException.class,() -> new ExchangeTiming(-1,10,11));
+        assertThrows(IllegalArgumentException.class,() -> new ExchangeTiming(8,7,12));
+        assertThrows(IllegalArgumentException.class,() -> new ExchangeTiming(10,12,11));
+        assertThrows(IllegalArgumentException.class,() -> new ExchangeTiming(-2,-1,11));
+    }
+
     @Test void peerGetsExactlyOneFrozenBodyAndPathWithNoRedirectOrSecretSharing() throws Exception {
         var ticket = ticket("/order?tag=%E4%B8%AD&tag=%20");
         var result = transport.start(ticket).completion().get(10, TimeUnit.SECONDS);
@@ -112,6 +145,7 @@ class ApiTransportTest {
         assertEquals("POST /api/order?tag=%E4%B8%AD&tag=%20\n[observed-only]\napplication/json\n" + PublicSample.BODY, observed.get());
         assertEquals(1, hits.get());
         assertEquals(PublicSample.BODY, result.sent().body());
+        assertTrue(timing(result).readingNanos() >= 0);
         assertEquals(JSON, result.text());
         assertFalse(result.responseHeaders().contains("super-secret"));
         for (String sensitive : List.of("PRIVATE_TRACE", "North", "127.0.0.1", "observed-only", "super-secret", "OUT-0268", "/api")) {
@@ -125,6 +159,7 @@ class ApiTransportTest {
         var result = transport.start(stale).completion().get(4, TimeUnit.SECONDS);
         assertEquals(State.CHANGED, result.state());
         assertFalse(result.dispatched());
+        assertEquals(ExchangeTiming.NOT_REACHED,timing(result).waitingNanos());
         assertThrows(IllegalArgumentException.class, () -> new ApiTransport.Ticket(service, Risk.QUERY, draft("/test"), Authorization.EMPTY, false, null, () -> true));
         assertThrows(IllegalArgumentException.class, () -> service.destination(PublicSample.request(SignatureRule.demo())));
         var prod = new ServiceBinding("North", Environment.PRODUCTION, "OPS", "https://example.invalid", "", "", "", "", "");
@@ -146,6 +181,12 @@ class ApiTransportTest {
     @ParameterizedTest @ValueSource(strings = {"/redirect","/auth","/drop","/stop","/invalid","/html","/gzip","/headers"})
     void incompleteRejectedAndAmbiguousOutcomesCannotPassOrReplay(String path) throws Exception {
         var result = run(path);
+        var durations = timing(result);
+        if (path.equals("/drop")) assertEquals(ExchangeTiming.NOT_REACHED,durations.readingNanos());
+        if (path.equals("/stop")) {
+            assertEquals(200,result.httpStatus(),result.summary());
+            assertTrue(durations.readingNanos() >= 0);
+        }
         assertEquals(1, hits.get());
         assertTrue(result.unknownEffect());
         assertTrue(result.handoff(Environment.TEST, Risk.WRITE, null).contains("禁止直接重发"));
@@ -177,6 +218,7 @@ class ApiTransportTest {
         call.cancel();
         var result = call.completion().get(6, TimeUnit.SECONDS);
         assertEquals(State.CANCELLED, result.state());
+        assertTrue(timing(result).waitingNanos() >= 0);
         assertTrue(result.unknownEffect());
         assertTrue(result.released());
         assertEquals(1,hits.get());
@@ -234,6 +276,7 @@ class ApiTransportTest {
         assertTrue(started.await(4, TimeUnit.SECONDS));
         var result = call.completion().get(6, TimeUnit.SECONDS);
         assertEquals(State.TIMEOUT, result.state());
+        assertTrue(timing(result).readingNanos() > 0);
         assertTrue(result.unknownEffect());
         assertEquals(1,hits.get());
     }

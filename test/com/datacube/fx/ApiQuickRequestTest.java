@@ -480,6 +480,23 @@ class ApiQuickRequestTest {
                 pointer.fire();
                 filter.setText("杭州");
                 assertEquals("杭州",input("response").getSelectedText());
+                var results = find("results",TabPane.class);
+                results.getSelectionModel().selectLast();
+                layout();
+                assertEquals("api-timing-tab",results.getSelectionModel().getSelectedItem().getId());
+                assertFalse(find("response-search",Node.class).isManaged());
+                assertFalse(button("response-find").isManaged());
+                shortcut(input("path"),KeyCode.F);
+                assertFalse(find("response-search",Node.class).isManaged());
+                double progress = 0;
+                for (var id : List.of("prepare","wait","read")) {
+                    assertTrue(find("timing-"+id,Label.class).getText().endsWith(" ms"));
+                    progress += find("timing-"+id+"-bar",ProgressBar.class).getProgress();
+                }
+                assertEquals(1.0,progress,0.000001);
+                results.getSelectionModel().selectFirst();
+                assertTrue(button("response-find").isManaged());
+                assertEquals(raw,input("response").getText());
                 input("path").setText("http://other.invalid/demo");
                 assertEquals(base+path,input("path").getText());
                 assertTrue(page.notice.getText().contains("锁定"));
@@ -493,6 +510,8 @@ class ApiQuickRequestTest {
                 fire("detach");
                 assertTrue(input("response").getText().isEmpty());
                 assertTrue(input("sent").getText().isEmpty());
+                assertEquals("—",find("timing-prepare",Label.class).getText());
+                assertEquals(0.0,find("timing-wait-bar",ProgressBar.class).getProgress());
                 assertTrue(input("body").getText().isEmpty());
                 assertTrue(input("path").getText().isEmpty());
                 assertTrue(filter.getText().isEmpty());

@@ -42,6 +42,7 @@ final class ApiRequestPane extends OpsPage {
     private final TextArea handoff = view("api-handoff","收到结果后可预览交接记录",5);
     private TabPane resultTabs;
     private ApiResponseViewer viewer;
+    private final ApiTimingView timings = new ApiTimingView();
     private ApiSplitLayout placement;
     private final Button lookup = button("api-to-data","数据核对…",() -> attempt(this::verifyData));
     private int sentStart = -1, sentEnd = -1;
@@ -194,7 +195,8 @@ final class ApiRequestPane extends OpsPage {
         var copy = button("api-copy-report","复制这份摘要",() -> attempt(this::copy));
         var saveRecord = button("api-save-report","导出…",() -> attempt(this::saveReport));
         resultTabs = tabs("api-results",tab("响应正文",null),tab("响应头",headers),
-                tab("发送快照",snapshot),tab("交接预览",column(fill(handoff),wrap(copy,saveRecord,appendQuery))));
+                tab("发送快照",snapshot),tab("交接预览",column(fill(handoff),wrap(copy,saveRecord,appendQuery))),
+                timings.view());
         viewer = new ApiResponseViewer(this,resultTabs,response,headers,snapshot,handoff);
         lookup.setTooltip(new Tooltip("可在返回报文或发送快照的正文中选中单号，带入同一现场的只读核对页"));
         var status = row(fill(summary),resolve,lookup,viewer.format(),viewer.search());
@@ -496,6 +498,7 @@ final class ApiRequestPane extends OpsPage {
         show(appendQuery,false);
         sentStart = sentEnd = -1;
         if (viewer != null) viewer.clear();
+        timings.clear();
         headers.setText("");
         snapshot.setText("");
         handoff.setText("");
@@ -683,6 +686,8 @@ final class ApiRequestPane extends OpsPage {
         comparison = !stale && bound != null && risk == Risk.QUERY
                 ? ApiResponseComparison.capture(template,bound,result) : null;
         viewer.display(result,stale);
+        if (stale) timings.clear();
+        else timings.display(result);
         resultTabs.getSelectionModel().selectFirst();
         headers.setText(stale ? "" : result.responseHeaders());
         var s = result.sent();
