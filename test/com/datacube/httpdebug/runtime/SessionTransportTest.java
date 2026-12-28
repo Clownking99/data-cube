@@ -38,6 +38,60 @@ class SessionTransportTest {
 
     private ExchangeResult get(String target) throws Exception { return send(target,Auth.NONE,"",Authorization.EMPTY); }
 
+    @Test void discardingChunkedRepliesNeverDrainsTheFinalChunkOrAppliesCookies() throws Exception {
+        var fixture = ApiTestTlsPeer.create(dir,true);
+        var server = fixture.server();
+        var finish = new CountDownLatch(1);
+        var hits = new java.util.concurrent.atomic.AtomicInteger();
+        var workers = Executors.newVirtualThreadPerTaskExecutor();
+        server.setExecutor(workers);
+        server.createContext("/svc/",exchange -> {
+            try (exchange) {
+                hits.incrementAndGet();
+                var h = exchange.getResponseHeaders();
+                h.set("Content-Type","application/octet-stream");
+                h.set("Set-Cookie","sid=mustNotReplace; Secure; Path=/");
+                if (exchange.getRequestURI().getPath().endsWith("/headers")) {
+                    for (int i=0;i<70;i++) h.add("X-Test-"+i,"sample");
+                }
+                exchange.sendResponseHeaders(200,0);
+                exchange.getResponseBody().write(new byte[129]);
+                exchange.getResponseBody().flush();
+                // The response can never end before the client decides it has enough data.
+                finish.await(20,TimeUnit.SECONDS);
+            } catch (InterruptedException stop) { Thread.currentThread().interrupt(); }
+            catch (java.io.IOException closed) { /* The client deliberately discards the unread entity. */ }
+        });
+        server.start();
+        try {
+            service = new ServiceBinding("Demo",ServiceBinding.Environment.TEST,"Svc",
+                    "https://127.0.0.1:"+server.getAddress().getPort()+"/svc","",
+                    fixture.cert().toString(),fixture.trust().fingerprint(),"","");
+            jar.enable(service.baseUrl());
+            jar.put("sid","original","/",null,Instant.now());
+            for (String target : List.of("/excess","/headers")) {
+                var recipe = new RequestRecipe("GET",target,"",List.of(),Auth.NONE,"",SignatureRule.none(),ResponseRule.NONE);
+                var auth = Authorization.EMPTY.withCookies(jar.plan(service.baseUrl(),target,Instant.now()));
+                var ticket = new ApiTransport.Ticket(service,Risk.QUERY,recipe,auth,false,null,current::get);
+                var call = new ApiTransport(java.time.Duration.ofSeconds(8),128).start(ticket);
+                var result = call.completion().get(10,TimeUnit.SECONDS);
+                assertTrue(result.dispatched() && result.released());
+                assertEquals(200,result.httpStatus());
+                assertEquals(target.equals("/headers") ? ExchangeResult.State.HEADERS : ExchangeResult.State.LIMIT,
+                        result.state(),result.summary());
+                assertNull(result.content());
+                assertNull(call.takeCookieUpdates());
+                assertFalse(result.responseHeaders().contains("mustNotReplace"));
+                assertEquals("sid=original",recipe.freeze(service.prefix(),Instant.now(),"",auth).headers().get("Cookie"));
+            }
+            assertEquals(2,hits.get());
+        } finally {
+            finish.countDown();
+            server.stop(0);
+            workers.close();
+        }
+    }
+
     @Test void cookieUpdatesAreOptInOneShotAndNeverForwardedByTheTransport() throws Exception {
         var fixture = ApiTestTlsPeer.create(dir,true);
         var server = fixture.server();

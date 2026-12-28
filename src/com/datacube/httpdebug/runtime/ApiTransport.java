@@ -17,6 +17,7 @@ import org.apache.hc.core5.http.ContentType;
 import org.apache.hc.core5.http.io.entity.ByteArrayEntity;
 import org.apache.hc.core5.http.io.entity.InputStreamEntity;
 import org.apache.hc.core5.io.CloseMode;
+import org.apache.hc.core5.io.ModalCloseable;
 import java.security.GeneralSecurityException;
 import java.time.Duration;
 import java.time.Instant;
@@ -211,7 +212,9 @@ public final class ApiTransport {
                 dispatchNanos = System.nanoTime()-start;
                 dispatched = true;
             }
-            try (var reply = client.executeOpen(null,request,context)) {
+            var reply = client.executeOpen(null,request,context);
+            boolean fullyRead = false;
+            try {
                 synchronized (this) {
                     status = reply.getCode();
                     headersNanos = System.nanoTime()-start;
@@ -221,16 +224,22 @@ public final class ApiTransport {
                 boolean accepted = ExchangeResult.headersWithinBudget(headers);
                 ResponseBody body = accepted ? ResponseBody.read(reply,limit) : new ResponseBody(new byte[0],true);
                 var time = timing();
-                if (!accepted || body.truncated()) request.cancel();
+                fullyRead = accepted && !body.truncated();
+                if (!fullyRead) request.cancel();
                 if (authorization != null) return authorization.read(started,time.millis(),status,headers,body);
                 body.checkLength(headers,frozen.method(),status);
                 var result = ExchangeResult.read(started,time,status,headers,body,frozen,session);
-                if (accepted && !body.truncated() && status >= 200 && status != 206
+                if (fullyRead && status >= 200 && status != 206
                         && headers.firstValue("Content-Range").isEmpty() && !"multipart/byteranges".equals(ResponseContent.mime(headers))
                         && t.auth.cookies().enabled() && !cancelled && t.current.getAsBoolean()) {
                     cookieUpdates = t.auth.cookies().received(headers.allValues("Set-Cookie"),Instant.now());
                 }
                 return result;
+            } finally {
+                // A graceful close drains chunk trailers. After an intentional cutoff this can
+                // read a cancelled socket and replace LIMIT or HEADERS with a transport error.
+                if (!fullyRead && reply instanceof ModalCloseable abort) abort.close(CloseMode.IMMEDIATE);
+                else reply.close();
             }
         }
 
