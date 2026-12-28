@@ -5,6 +5,8 @@ import com.datacube.httpdebug.runtime.TokenExchange;
 import com.datacube.httpdebug.workspace.ApiTemplate;
 import com.datacube.httpdebug.workspace.RequestAddress;
 import com.datacube.httpdebug.workspace.ServiceBinding.Risk;
+import javafx.beans.binding.Bindings;
+import javafx.beans.binding.BooleanBinding;
 import javafx.scene.Node;
 import javafx.scene.control.*;
 import java.time.Instant;
@@ -15,7 +17,9 @@ import static com.datacube.httpdebug.protocol.RequestRecipe.*;
 
 /** A tab-private editor. Only synthetic values are used to seed templates. */
 final class ApiRequestForm {
-    final ComboBox<String> method = choice("api-method","POST",new String[]{"POST","GET"},s -> s);
+    final ComboBox<String> method = choice("api-method","POST",RequestMethod.NAMES.toArray(String[]::new),s -> s);
+    private final BooleanBinding allowsBody = Bindings.createBooleanBinding(() -> action().allowsBody(),method.valueProperty());
+    private Risk priorRisk = Risk.UNKNOWN;
     final TextField target = input("api-path","/path?name=value");
     final ComboBox<Risk> risk = choice("api-risk",Risk.UNKNOWN,Risk.values(),Object::toString);
     final TabPane editor;
@@ -74,9 +78,15 @@ final class ApiRequestForm {
         });
         target.setText("/");
         var authPanel = authPanel();
+        var conditions = new javafx.scene.layout.VBox(8,field("成功指针",pointer),field("成功值",expected),
+                hint("成功指针采用 JSON Pointer，例如 /data/code。成功值按 JSON 类型匹配。缺少判断条件或字段时显示结果未知。"));
+        var noResponseBody = hint("HEAD 只查看 HTTP 状态和响应头，不按正文判断业务结果。");
+        noResponseBody.visibleProperty().bind(method.valueProperty().isEqualTo("HEAD"));
+        noResponseBody.managedProperty().bind(noResponseBody.visibleProperty());
+        conditions.visibleProperty().bind(noResponseBody.visibleProperty().not());
+        conditions.managedProperty().bind(conditions.visibleProperty());
         var outcome = source == null
-                ? column(field("操作影响",risk),field("成功指针",pointer),field("成功值",expected),
-                    hint("成功指针采用 JSON Pointer，例如 /data/code。成功值按 JSON 类型匹配。缺少判断条件或字段时显示结果未知。"))
+                ? column(field("操作影响",risk),conditions,noResponseBody)
                 : column(title("操作影响 · "+source.risk()),source.response().pointer().isEmpty()
                     ? label("此版本未声明业务成功条件，收到响应后仍需人工核实。")
                     : field("成功条件",label(source.response().pointer()+" = "+source.response().expectedJson())),
@@ -87,13 +97,13 @@ final class ApiRequestForm {
         body.setMinSize(0,0);
         var bodyTab = tab(source == null ? "正文" : "JSON 正文",body);
         bodyTab.setId("api-body-tab");
-        if (source == null) bodyTab.setTooltip(new Tooltip("GET 不发送正文。切回 POST 可继续编辑本页正文。"));
+        if (source == null) bodyTab.setTooltip(new Tooltip("POST、PUT 和 PATCH 发送当前正文。其他方法保留草稿，不发送正文。"));
         var slots = column(title("正文复用动态头 · 仅本页"),
-                hint("仅限联调和预发布。在 POST 正文中预留空字符串，时间戳也可预留整数 0。未配置的字段保持原样。"),
+                hint("仅限联调和预发布。在 JSON 正文中预留空字符串，时间戳也可预留整数 0。未配置的字段保持原样。"),
                 field("时间戳指针",timeSlot),field("随机串指针",nonceSlot),
                 hint("先配置对应动态头，再填 JSON 指针。每次发送单独生成，并用于正文、请求头和签名。清空两项可解除。"));
-        slots.visibleProperty().bind(method.valueProperty().isEqualTo("POST").and(message.json())
-                .or(timeSlot.textProperty().isNotEmpty()).or(nonceSlot.textProperty().isNotEmpty()));
+        slots.visibleProperty().bind(allowsBody.and(message.json()
+                .or(timeSlot.textProperty().isNotEmpty()).or(nonceSlot.textProperty().isNotEmpty())));
         slots.managedProperty().bind(slots.visibleProperty());
         Node protocol = source == null ? signing.node() : signing.reference(source.signing());
         var settings = column(protocol,slots);
@@ -113,12 +123,17 @@ final class ApiRequestForm {
         outcomeTab.setId("api-outcome-tab");
         editor = tabs("api-editor",bodyTab,authTab,signatureTab,outcomeTab,query.view(),headers);
         method.valueProperty().addListener((o,old,next) -> {
-            if ("GET".equals(next) && bodyTab.isSelected()) {
+            var selected = RequestMethod.parse(next);
+            if (!selected.allowsBody() && bodyTab.isSelected()) {
                 editor.getSelectionModel().select(query.view());
-            } else if ("POST".equals(next) && query.view().isSelected()) {
+            } else if (selected.allowsBody() && query.view().isSelected()) {
                 editor.getSelectionModel().select(bodyTab);
             }
-            bodyTab.setDisable(source == null && "GET".equals(next));
+            if (source != null) return;
+            bodyTab.setDisable(!selected.allowsBody());
+            if (RequestMethod.parse(old).portable()) priorRisk = risk.getValue();
+            risk.setValue(selected.requiresWrite() ? Risk.WRITE : selected.metadata() ? Risk.QUERY : priorRisk);
+            risk.setDisable(!selected.portable());
         });
         if (source != null) {
             method.setValue(source.method());
@@ -321,10 +336,11 @@ final class ApiRequestForm {
         headerEditor.reset();
     }
 
-    String body() { return source == null && "GET".equals(method.getValue()) ? "" : message.raw(); }
-    BodyType bodyType() { return "GET".equals(method.getValue()) ? BodyType.JSON : message.type(); }
-    javafx.beans.binding.BooleanBinding templateFormat() {
-        return method.valueProperty().isEqualTo("GET").or(message.json());
+    private RequestMethod action() { return RequestMethod.parse(method.getValue()); }
+    String body() { return source == null && !action().allowsBody() ? "" : message.raw(); }
+    BodyType bodyType() { return action().allowsBody() ? message.type() : BodyType.JSON; }
+    BooleanBinding templateFormat() {
+        return method.valueProperty().isEqualTo("GET").or(method.valueProperty().isEqualTo("POST").and(message.json()));
     }
     Auth auth() { return auth.getValue(); }
 
@@ -385,9 +401,11 @@ final class ApiRequestForm {
             throw new IllegalArgumentException("请在非生产临时草稿中点「路径参数」并填写所有占位符");
         }
         var fields = headerEditor.read();
+        var response = action() == RequestMethod.HEAD ? ResponseRule.NONE : new ResponseRule(pointer.getText(),expected.getText());
+        var slots = action().allowsBody() ? new BodySlots(timeSlot.getText(),nonceSlot.getText()) : BodySlots.NONE;
         var draft = new RequestRecipe(method.getValue(),parameters==null ? address.target() : parameters.target(),body(),
                 hasIdentity() ? identity.resolve(source,fields) : fields,auth.getValue(),tokenName.getText(),signing.read(),
-                new ResponseRule(pointer.getText(),expected.getText()),new BodySlots(timeSlot.getText(),nonceSlot.getText()),parameters,bodyType());
+                response,slots,parameters,bodyType());
         if (source != null && !source.matches(draft)) {
             throw new IllegalArgumentException("方法、路径、字段类型或头顺序与模板不一致，请核对或新建临时请求");
         }

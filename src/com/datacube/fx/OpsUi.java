@@ -1,5 +1,6 @@
 package com.datacube.fx;
 
+import com.datacube.httpdebug.protocol.RequestMethod;
 import javafx.geometry.Insets;
 import javafx.geometry.Orientation;
 import javafx.geometry.Pos;
@@ -102,12 +103,18 @@ final class OpsUi {
 
     static void styleMethod(ComboBox<String> method) {
         method.getStyleClass().add("api-verb");
-        method.setPrefWidth(94);
-        method.setMinWidth(86);
-        method.setMaxWidth(104);
+        method.setPrefWidth(128);
+        method.setMinWidth(122);
+        method.setMaxWidth(132);
         var get = javafx.css.PseudoClass.getPseudoClass("get");
-        method.pseudoClassStateChanged(get,"GET".equals(method.getValue()));
-        method.valueProperty().addListener((o,before,value) -> method.pseudoClassStateChanged(get,"GET".equals(value)));
+        var write = javafx.css.PseudoClass.getPseudoClass("write");
+        java.util.function.Consumer<String> style = value -> {
+            var action = RequestMethod.parse(value);
+            method.pseudoClassStateChanged(get,action.metadata() || action == RequestMethod.GET);
+            method.pseudoClassStateChanged(write,action.requiresWrite());
+        };
+        style.accept(method.getValue());
+        method.valueProperty().addListener((o,before,value) -> style.accept(value));
     }
 
     static HBox row(Node... nodes) {

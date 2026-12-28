@@ -75,8 +75,8 @@ public record ServiceBinding(String site, Environment environment, String servic
 
     public URI destination(RequestRecipe recipe) {
         Objects.requireNonNull(recipe);
-        if (environment == Environment.PRODUCTION && recipe.bodyType() != RequestRecipe.BodyType.JSON) {
-            throw new IllegalArgumentException("生产环境仅允许已授权的 JSON 或无正文查询模板");
+        if (environment == Environment.PRODUCTION && (!recipe.action().portable() || recipe.bodyType() != RequestRecipe.BodyType.JSON)) {
+            throw new IllegalArgumentException("生产环境仅允许已授权的 GET 或 POST 查询模板");
         }
         if (environment == Environment.PRODUCTION && recipe.slots().active()) {
             throw new IllegalArgumentException("本页正文动态字段只可在联调或预发布环境使用");

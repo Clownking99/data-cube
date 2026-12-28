@@ -69,6 +69,11 @@ class HandoffBriefTest {
         for (State state : State.values()) {
             if (state==State.RESPONSE) continue;
             var text = result(state,0,Business.UNKNOWN,false,true).handoff(Environment.TEST,Risk.UNKNOWN,null);
+            if (state==State.METADATA) {
+                assertThrows(IllegalArgumentException.class,() -> HandoffBrief.read(text),
+                        "An undispatched request cannot have received headers");
+                continue;
+            }
             var brief = HandoffBrief.read(text);
             assertFalse(brief.dispatched());
             assertEquals("临时请求",brief.templateCode());

@@ -3,6 +3,7 @@ package com.datacube.httpdebug.runtime;
 import com.datacube.httpdebug.protocol.JsonMessage;
 import com.datacube.httpdebug.protocol.PublicSample;
 import com.datacube.httpdebug.protocol.RequestRecipe.Business;
+import com.datacube.httpdebug.protocol.RequestMethod;
 import com.datacube.httpdebug.tools.DataCheck;
 import com.datacube.httpdebug.tools.LogTimeline;
 import com.datacube.httpdebug.workspace.ServiceBinding.Environment;
@@ -46,8 +47,12 @@ public record HandoffBrief(String templateCode, Environment environment, Risk ri
             var risk = label(Risk.values(),target[1]);
             var start = time(field(lines[3],"开始"));
             String method = field(lines[4],"方法");
-            require(Set.of("未派发","GET","POST").contains(method));
             boolean sent = !method.equals("未派发");
+            if (sent) {
+                var action = RequestMethod.parse(method);
+                require(action.portable() || code.equals("临时请求") && environment != Environment.PRODUCTION);
+                require(!action.requiresWrite() || risk == Risk.WRITE);
+            }
             String result = field(lines[5],"结果");
             var m = SUMMARY.matcher(result);
             require(m.matches());
@@ -61,9 +66,11 @@ public record HandoffBrief(String templateCode, Environment environment, Risk ri
             long millis = Long.parseLong(m.group(4));
             require(millis<=86_400_000 && (sent || http==0 && parts.length==1));
             require(state!=ExchangeResult.State.RESPONSE || http!=0);
+            require(state!=ExchangeResult.State.METADATA || sent && http!=0 && RequestMethod.parse(method).metadata());
+            require(!method.equals("HEAD") || business == Business.UNKNOWN);
             require(business==Business.UNKNOWN || state==ExchangeResult.State.RESPONSE && http>=200 && http<300);
             require(result.equals(ExchangeResult.summary(http,state,sent,business,millis,m.group(5)==null)));
-            String next = ExchangeResult.nextStep(sent,business,http,risk);
+            String next = ExchangeResult.nextStep(sent,business,http,risk,state);
             require(next.equals(field(lines[6],"下一步")));
             var notes = new ArrayList<String>();
             for (int i=1;i<parts.length;i++) {

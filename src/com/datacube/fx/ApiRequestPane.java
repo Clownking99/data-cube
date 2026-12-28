@@ -220,7 +220,7 @@ final class ApiRequestPane extends OpsPage {
         quickSave.visibleProperty().bind(temporary.managedProperty().not().and(endpoint.managedProperty().not())
                 .and(widthProperty().greaterThanOrEqualTo(760)));
         quickSave.disableProperty().bind(save.disabledProperty());
-        quickSave.setTooltip(new Tooltip("模板支持 JSON 或无正文。表单、纯文本和 XML 仅在本页使用。"));
+        quickSave.setTooltip(new Tooltip("模板支持 GET 或 POST 的 JSON 及无正文请求。其他格式与方法仅在本页使用。"));
         var siteRow = row(sites,fill(temporary),fill(endpoint),space,detach,service,quickSave,more,placement.expandRequest(),placement.toggle());
         var top = column(heading,siteRow);
         top.getStyleClass().add("api-top");
@@ -627,6 +627,7 @@ final class ApiRequestPane extends OpsPage {
                 + (request.slots().active() ? "\n以上动态字段在派发时重新生成，与对应的请求头取同一个值。" : "")
                 + (request.auth() == RequestRecipe.Auth.NONE ? "" : "\n授权来源  "+form.tokenSource())
                 + "\n协议  " + (template == null ? "临时请求" : template.label())
+                + (request.action() == RequestMethod.DELETE ? "\n删除请求，请再次核对目标路径和参数。" : "")
                 + (!service.tls() ? "\n\n明文 HTTP，仅可使用无敏感数据的合成请求。确认表示报文、Query 和请求头均满足此条件。" : "")
                 + (risk == Risk.QUERY ? "" : "\n\n可能产生业务写入。超时或取消后须先核对处理结果。");
         if (!confirmation.test(service.environment() + " · 确认发送一次", details)) {
@@ -685,6 +686,9 @@ final class ApiRequestPane extends OpsPage {
         resultTabs.getSelectionModel().selectFirst();
         headers.setText(stale ? "" : result.responseHeaders());
         var s = result.sent();
+        if (!stale && s != null && RequestMethod.parse(s.method()).metadata() && !result.responseHeaders().isEmpty()) {
+            resultTabs.getSelectionModel().select(1);
+        }
         observed = null;
         if (s != null && !stale && result.state() != ExchangeResult.State.HEADERS
                 && result.httpStatus() >= 100 && result.httpStatus() <= 599 && bound != null
@@ -734,8 +738,8 @@ final class ApiRequestPane extends OpsPage {
     }
 
     private void saveTemplate() {
-        if (form.bodyType() != RequestRecipe.BodyType.JSON) {
-            throw new IllegalArgumentException("模板只保存 JSON 或无正文请求。当前格式仅在本页调试。");
+        if (!form.templateFormat().get()) {
+            throw new IllegalArgumentException("模板只保存 GET 或 POST 的 JSON 及无正文请求。");
         }
         if (form.hasTargetParameters()) throw new IllegalArgumentException("带路径或 Query 占位参数的草稿仅限本页，不能另存模板。");
         var group = input("api-new-group","系统或业务模块");

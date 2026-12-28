@@ -58,6 +58,9 @@ public final class ApiTransport {
             java.util.Objects.requireNonNull(current);
             this.current = permit == null ? current : () -> current.getAsBoolean() && permit.valid();
             service.destination(request);
+            if (request.action().requiresWrite() && risk != Risk.WRITE) {
+                throw new IllegalArgumentException(request.method()+" 必须按可能写入处理");
+            }
             if (!service.tls() && (!confirmedSynthetic || !auth.equals(RequestRecipe.Authorization.EMPTY))) {
                 throw new IllegalArgumentException("明文 HTTP 仅限已确认的无密合成请求");
             }

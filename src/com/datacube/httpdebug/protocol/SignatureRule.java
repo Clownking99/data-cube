@@ -122,7 +122,7 @@ public record SignatureRule(Algorithm algorithm, List<String> parts, Unit unit, 
 
     private Material assemble(String method, String target, HttpFields business, byte[] body,
                               Instant instant, String randomValue, String key, boolean computeOutput) {
-        HttpFields.method(method);
+        RequestMethod.parse(method);
         HttpFields.target(target);
         String stamp = timestampHeader.isEmpty() ? "" : unit.value(instant);
         String nonce = nonceHeader.isEmpty() ? "" : randomValue;

@@ -259,6 +259,87 @@ class ApiQuickRequestTest {
         });
     }
 
+    @Test void headerInspectionSelectsHeadersAndDeleteNeverInheritsAQueryPermitOrOldPayload() throws Exception {
+        var sent = new java.util.concurrent.CopyOnWriteArrayList<String>();
+        var prompts = new AtomicInteger();
+        var peer = HttpServer.create(new InetSocketAddress("127.0.0.1",0),0);
+        peer.createContext("/",e -> {
+            try (e) {
+                sent.add(e.getRequestMethod()+" "+e.getRequestURI()+" "+e.getRequestBody().readAllBytes().length);
+                e.getResponseHeaders().set("Allow","GET, PATCH, DELETE");
+                e.getResponseHeaders().set("X-Trace-Id","PRIVATE");
+                if (!e.getRequestMethod().equals("DELETE")) e.sendResponseHeaders(200,-1);
+            }
+        });
+        peer.start();
+        try {
+            open((title,details) -> {
+                prompts.incrementAndGet();
+                assertTrue(details.contains("0 字节"));
+                assertFalse(details.contains("Content-Type"));
+                if (details.contains("\nDELETE ")) {
+                    assertTrue(details.contains("删除请求"));
+                    assertTrue(details.contains("可能写入"));
+                } else assertTrue(details.contains("查询"));
+                return true;
+            });
+            call(() -> {
+                input("path").setText("http://127.0.0.1:"+peer.getAddress().getPort()+"/items?id=7");
+                input("body").setText("{\"qty\":1}");
+                choose("risk",ServiceBinding.Risk.QUERY);
+                for (var name : List.of("PUT","PATCH","DELETE")) {
+                    choose("method",name);
+                    assertEquals(ServiceBinding.Risk.WRITE,find("risk",ComboBox.class).getValue());
+                    assertTrue(find("risk",ComboBox.class).isDisabled());
+                    assertTrue(button("quick-save").isDisabled());
+                }
+                choose("method","POST");
+                assertEquals(ServiceBinding.Risk.QUERY,find("risk",ComboBox.class).getValue());
+                assertFalse(find("risk",ComboBox.class).isDisabled());
+                assertEquals("api-body-tab",find("editor",TabPane.class).getSelectionModel().getSelectedItem().getId());
+                assertEquals("{\"qty\":1}",input("body").getText());
+                input("body-time").setText("/qty");
+                return null;
+            });
+            for (var verb : List.of("HEAD","OPTIONS")) {
+                call(() -> {
+                    choose("method",verb);
+                    assertTrue(find("editor",TabPane.class).getTabs().getFirst().isDisabled());
+                    fire("send");
+                    return null;
+                });
+                idle();
+                call(() -> {
+                    assertEquals(1,find("results",TabPane.class).getSelectionModel().getSelectedIndex(),page.notice.getText());
+                    assertTrue(input("response-headers").getText().contains("GET, PATCH, DELETE"));
+                    assertFalse(input("response-headers").getText().contains("PRIVATE"));
+                    assertTrue(input("response").getText().isEmpty());
+                    assertTrue(find("result",Label.class).getText().contains("已收到响应头"));
+                    assertFalse(button("send").isDisabled());
+                    return null;
+                });
+            }
+            call(() -> {
+                choose("method","DELETE");
+                fire("send");
+                return null;
+            });
+            idle();
+            call(() -> {
+                assertTrue(button("send").isDisabled(),page.notice.getText());
+                assertTrue(button("resolve").isVisible());
+                assertTrue(input("sent").getText().contains("DELETE /items"));
+                assertTrue(input("handoff").getText().contains("禁止直接重发"));
+                choose("method","GET");
+                shortcut(input("path"),KeyCode.ENTER);
+                assertTrue(button("send").isDisabled());
+                return null;
+            });
+            assertEquals(3,prompts.get());
+            assertEquals(List.of("HEAD /items?id=7 0","OPTIONS /items?id=7 0","DELETE /items?id=7 0"),sent);
+        } finally { peer.stop(0); }
+    }
+
     @Test void explicitSendPreservesQueryAndBodyAndResponseToolsNeverReissue() throws Exception {
         var hits = new AtomicInteger();
         var prompts = new AtomicInteger();

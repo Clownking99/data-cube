@@ -33,7 +33,7 @@ public record BodySlots(String timestamp, String nonce) {
 
     public void validate(String method, SignatureRule rule) {
         if (!active()) return;
-        if (!"POST".equals(method)) throw new IllegalArgumentException("仅 POST 支持正文动态字段");
+        if (!RequestMethod.parse(method).allowsBody()) throw new IllegalArgumentException("仅 POST、PUT 和 PATCH 支持正文动态字段");
         if (!timestamp.isEmpty() && rule.timestampHeader().isEmpty()) throw new IllegalArgumentException("请先设置时间戳头");
         if (!nonce.isEmpty() && rule.nonceHeader().isEmpty()) throw new IllegalArgumentException("请先设置随机串头");
     }

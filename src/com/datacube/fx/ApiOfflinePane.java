@@ -16,7 +16,7 @@ import static com.datacube.fx.OpsUi.*;
 
 /** An offline-only inspector. It has no transport, site owner or registrations. */
 final class ApiOfflinePane extends OpsPage {
-    private final ComboBox<String> method = choice("check-method","POST",new String[]{"POST","GET"},s->s);
+    private final ComboBox<String> method = choice("check-method","POST",RequestMethod.NAMES.toArray(String[]::new),s->s);
     private final TextField path = input("check-path","相对路径与 Query");
     private final TextArea headers = text("check-headers","X-Tenant-Id: east-01",3);
     private final TextField time = input("check-time","固定时刻，Unix 毫秒");

@@ -88,8 +88,8 @@ public final class HttpFields {
                 .replace("%7E", "~").replace("*", "%2A");
     }
 
-    public static String method(String value) {
-        if (!"GET".equals(value) && !"POST".equals(value)) throw new IllegalArgumentException("请选择 GET 或 POST");
+    public static String templateMethod(String value) {
+        if (!RequestMethod.parse(value).portable()) throw new IllegalArgumentException("当前模板与 cURL 结构只支持 GET 或 POST");
         return value;
     }
 }

@@ -2,6 +2,7 @@ package com.datacube.httpdebug.runtime;
 
 import com.datacube.httpdebug.protocol.JsonMessage;
 import com.datacube.httpdebug.protocol.RequestRecipe;
+import com.datacube.httpdebug.protocol.RequestMethod;
 import com.datacube.httpdebug.tools.ReleaseCheck;
 import com.datacube.httpdebug.workspace.ServiceBinding;
 import tools.jackson.databind.JsonNode;
@@ -21,7 +22,8 @@ public record ExchangeResult(Instant started, long millis, int httpStatus, State
         TRUST("证书或信任配置检查失败"), CHANGED("目标、策略或时效已变化，请重新核对"),
         INVALID("请求校验未通过"), RUNTIME("网络组件不可用，请核对运行包"),
         LIMIT("响应超限，已截断"), ENCODING("不支持的编码或压缩"),
-        INVALID_JSON("响应 JSON 无效"), FORMAT("未声明 JSON 或无正文"), HEADERS("响应头超出限额");
+        INVALID_JSON("响应 JSON 无效"), FORMAT("未声明 JSON 或无正文"), HEADERS("响应头超出限额"),
+        METADATA("已收到响应头");
         public final String label;
         State(String label) { this.label = label; }
     }
@@ -58,8 +60,13 @@ public record ExchangeResult(Instant started, long millis, int httpStatus, State
 
     private static String displayHeaders(HttpHeaders headers) {
         Set<String> visible = Set.of("content-type", "content-length", "content-encoding", "date", "retry-after");
-        return headers.map().entrySet().stream().map(e -> e.getKey() + ": "
-                + (visible.contains(e.getKey().toLowerCase(Locale.ROOT)) ? String.join(", ", e.getValue()) : "••••"))
+        return headers.map().entrySet().stream().map(e -> {
+            String name = e.getKey().toLowerCase(Locale.ROOT);
+            String value = String.join(", ",e.getValue());
+            boolean methods = (name.equals("allow") || name.equals("access-control-allow-methods"))
+                    && java.util.Arrays.stream(value.split(",",-1)).map(String::strip).allMatch(RequestMethod.NAMES::contains);
+            return e.getKey()+": "+(visible.contains(name) || methods ? value : "••••");
+        })
                 .collect(Collectors.joining("\n"));
     }
 
@@ -99,7 +106,11 @@ public record ExchangeResult(Instant started, long millis, int httpStatus, State
 
     static ExchangeResult read(Instant start, long elapsed, int status, HttpHeaders headers,
                                ResponseBody body, RequestRecipe.Frozen frozen, java.util.Optional<javax.net.ssl.SSLSession> session) {
-        var payload = decode(headers,body);
+        // For HEAD, Content-Type, Content-Length and Content-Encoding describe the resource, not a received body.
+        var action = RequestMethod.parse(frozen.method());
+        boolean metadata = (action == RequestMethod.HEAD || action.metadata() && body.value().length == 0)
+                && !body.truncated() && headersWithinBudget(headers);
+        var payload = metadata ? new Payload(State.METADATA,"",null) : decode(headers,body);
         boolean allowedHeaders = payload.state != State.HEADERS;
         var business = status >= 200 && status < 300 && payload.state == State.RESPONSE
                 ? frozen.response().assess(payload.json) : RequestRecipe.Business.UNKNOWN;
@@ -123,7 +134,8 @@ public record ExchangeResult(Instant started, long millis, int httpStatus, State
             case ACCEPTED -> "业务通过";
             case REJECTED -> "业务未通过";
             case UNKNOWN -> httpStatus == 401 || httpStatus == 403 ? "请核对鉴权与权限" :
-                    httpStatus >= 300 && httpStatus < 400 ? "未跟随跳转" : "业务结果未知";
+                    httpStatus >= 300 && httpStatus < 400 ? "未跟随跳转" :
+                    state == State.METADATA ? "未判断业务结果" : "业务结果未知";
         };
         return status + state.label + " · " + detail + " · " + millis + " ms"
                 + (!released ? " · 后台未完全释放" : "");
@@ -131,16 +143,17 @@ public record ExchangeResult(Instant started, long millis, int httpStatus, State
 
     public String handoff(ServiceBinding.Environment environment, ServiceBinding.Risk risk, String templateCode) {
         String code = templateCode != null && templateCode.matches("[a-f0-9]{12}") ? templateCode : "临时请求";
-        String next = nextStep(dispatched,business,httpStatus,risk);
+        String next = nextStep(dispatched,business,httpStatus,risk,state);
         return "DataCube · 联调交接\n协议版本标识  " + code + "\n环境  " + environment + " · " + risk
                 + "\n开始  " + started + "\n方法  " + (sent == null ? "未派发" : sent.method())
                 + "\n结果  " + summary() + "\n下一步  " + next;
     }
 
-    static String nextStep(boolean dispatched,RequestRecipe.Business business,int httpStatus,ServiceBinding.Risk risk) {
+    static String nextStep(boolean dispatched,RequestRecipe.Business business,int httpStatus,ServiceBinding.Risk risk,State state) {
         return !dispatched ? "核对本地配置" :
                 business != RequestRecipe.Business.ACCEPTED && risk != ServiceBinding.Risk.QUERY ? "服务端结果未知，先核对处理状态，禁止直接重发" :
                 httpStatus == 401 || httpStatus == 403 ? "核对授权来源和有效期" :
+                state == State.METADATA ? "核对 HTTP 状态与响应头" :
                 business == RequestRecipe.Business.ACCEPTED ? "按需核对业务结果" : "请用同版本公开样例核对协议";
     }
 

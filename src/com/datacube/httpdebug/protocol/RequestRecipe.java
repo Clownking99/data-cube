@@ -88,7 +88,7 @@ public record RequestRecipe(String method, String target, String body, List<Head
     }
 
     public RequestRecipe {
-        HttpFields.method(method);
+        var action = RequestMethod.parse(method);
         HttpFields.target(target);
         if (targetParameters != null && !target.equals(targetParameters.target())) {
             throw new IllegalArgumentException("路径参数与目标已不一致，请重新填写");
@@ -100,8 +100,11 @@ public record RequestRecipe(String method, String target, String body, List<Head
         Objects.requireNonNull(response);
         if (auth == Auth.CUSTOM) HttpFields.customName(authName);
         else if (!"".equals(authName)) throw new IllegalArgumentException("请清空未启用的自定义授权头");
-        if (method.equals("GET") && (!body.isEmpty() || bodyType != BodyType.JSON)) {
-            throw new IllegalArgumentException("GET 仅支持路径和 Query，请清空正文");
+        if (!action.allowsBody() && (!body.isEmpty() || bodyType != BodyType.JSON)) {
+            throw new IllegalArgumentException(method+" 仅支持路径和 Query，请清空正文");
+        }
+        if (action == RequestMethod.HEAD && !response.equals(ResponseRule.NONE)) {
+            throw new IllegalArgumentException("HEAD 没有响应正文，不能配置 JSON 成功条件");
         }
         Objects.requireNonNull(bodyType).validate(body,Objects.requireNonNull(slots));
         slots.validate(method,signing);
@@ -118,6 +121,8 @@ public record RequestRecipe(String method, String target, String body, List<Head
             if (!name.isEmpty()) all.business(name, "value");
         }
     }
+
+    public RequestMethod action() { return RequestMethod.parse(method); }
 
     public boolean requiresTls() {
         return auth != Auth.NONE || signing.algorithm() != SignatureRule.Algorithm.NONE;

@@ -114,7 +114,7 @@ public record CurlDraft(ApiTemplate structure,List<String> manualHeaders) {
 
         void method(String value) {
             if (method != null) throw new IllegalArgumentException("请只指定一次请求方法");
-            method = HttpFields.method(value);
+            method = HttpFields.templateMethod(value);
         }
 
         void body(String value) {

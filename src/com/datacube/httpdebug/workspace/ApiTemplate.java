@@ -28,7 +28,7 @@ public record ApiTemplate(String group, String name, String version, Risk risk, 
         Objects.requireNonNull(risk);
         Objects.requireNonNull(auth);
         Objects.requireNonNull(response);
-        HttpFields.method(method);
+        HttpFields.templateMethod(method);
         HttpFields.target(path);
         if (path.length() > 1024 || !path.matches("/[a-zA-Z0-9/_~.-]*") || path.matches(".*/[0-9]{5,}(?:/.*)?")) {
             throw new IllegalArgumentException("可分享模板路径请使用固定路由，单号等动态值应放在 Query 或正文");
@@ -55,6 +55,7 @@ public record ApiTemplate(String group, String name, String version, Risk risk, 
     }
 
     private static ApiTemplate protocol(String group, String name, String version, Risk risk, RequestRecipe request) {
+        HttpFields.templateMethod(request.method());
         if (request.bodyType() != BodyType.JSON) throw new IllegalArgumentException("现有模板只支持 JSON 或无正文，其他格式仅限本页调试");
         if (request.targetParameters()!=null) {
             throw new IllegalArgumentException("路径与 Query 占位参数只属于本页。请使用不含实际业务值的固定路由另建模板");
