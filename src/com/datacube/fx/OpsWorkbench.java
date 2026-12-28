@@ -183,6 +183,11 @@ final class OpsWorkbench {
 
     boolean retained(OpsHistoryPane.Row row) { return summaries.contains(row); }
 
+    List<ApiResponseComparison> availableResponses() {
+        return pages.stream().filter(ApiRequestPane.class::isInstance).map(ApiRequestPane.class::cast)
+                .map(ApiRequestPane::availableResponse).filter(java.util.Objects::nonNull).toList();
+    }
+
     void history() {
         for (var page : pages) if (page instanceof OpsHistoryPane && !page.closed() && tabs.selectExistingContent(page)) return;
         open("联调记录",() -> new OpsHistoryPane(summaries,this::receive));

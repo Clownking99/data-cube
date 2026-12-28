@@ -47,6 +47,8 @@ X-Client-Id: example
 
 ## 五、核对升级差异
 
+在 **工具 → JSON 与报文比对** 中，左侧载入 [before.json](before.json)，右侧载入 [after.json](after.json)。点 **按字段比对**，应有新增、移除、值变化各一项。筛选 `timeUnit`，原文会分别选中 `"ms"` 和 `"s"`。再把两侧内容分别改为 `{"total":12.00}` 和 `{"total":12}`，核对数值相同、原文第 12 个字节不同。
+
 在 **工具 → 现场验收** 依次选择 [before.json](before.json) 和 [after.json](after.json)。应看到 3 处变化，移除了 `oldFormat`，修改了 `timeUnit`，新增了 `version`。交付预览仅包含差异数。两个配置文件只用来做比较，不能作为接口模板导入。
 
 若同时拿到安装包及由发布方独立提供的预期 SHA-256，可在同一页选择安装包做对照。故意改动预期值的一位，再次核对时应显示摘要不符。

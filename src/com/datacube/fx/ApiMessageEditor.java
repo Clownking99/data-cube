@@ -1,6 +1,7 @@
 package com.datacube.fx;
 
 import com.datacube.httpdebug.protocol.JsonMessage;
+import com.datacube.httpdebug.tools.JsonComparison;
 import com.datacube.httpdebug.workspace.TemplateFile;
 import javafx.animation.PauseTransition;
 import javafx.scene.Node;
@@ -68,6 +69,24 @@ final class ApiMessageEditor {
 
     String raw() {
         return original == null ? convert(area.getText()) : original;
+    }
+
+    void locate(JsonComparison.Span span) {
+        locate(area,raw(),span);
+    }
+
+    static void locate(TextArea area, String source, JsonComparison.Span span) {
+        if (span == null) { area.deselect(); return; }
+        if (!area.getText().equals(source.replace("\r\n","\n").replace('\r','\n'))) {
+            throw new IllegalArgumentException("显示文字已改变，无法定位原文");
+        }
+        int from = span.start(), to = span.end();
+        // Only CRLF collapses two characters into one in the editor. A bare CR keeps its width.
+        for (int i = source.indexOf("\r\n"); i >= 0 && i < span.end(); i = source.indexOf("\r\n",i+2)) {
+            if (i < span.start()) from--;
+            to--;
+        }
+        area.selectRange(to,from);
     }
 
     Node node() { return node; }

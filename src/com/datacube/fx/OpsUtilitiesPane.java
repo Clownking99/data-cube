@@ -2,6 +2,7 @@ package com.datacube.fx;
 
 import com.datacube.httpdebug.protocol.JsonMessage;
 import com.datacube.httpdebug.protocol.SignatureRule;
+import com.datacube.httpdebug.tools.JsonComparison;
 import com.datacube.httpdebug.tools.LocalEvidence;
 import com.datacube.httpdebug.tools.LogTimeline;
 import javafx.geometry.Orientation;
@@ -27,6 +28,9 @@ final class OpsUtilitiesPane extends OpsPage {
     private final Button contribute = button("ops-log-note","追加到原交接单…",() -> attempt(this::contribute));
     private LogTimeline.Counts counts;
     private ApiMessageEditor before,after;
+    private OpsJsonDiffView differences;
+    private SplitPane comparison;
+    private long messageRevision;
     private final TextArea output = view("ops-evidence","仅显示摘要，不会打开或上传原始日志。",10);
 
     OpsUtilitiesPane(int initial,String source) {
@@ -58,7 +62,11 @@ final class OpsUtilitiesPane extends OpsPage {
     }
 
     private Node messages() {
-        Runnable changed = () -> status("按原始 UTF-8 字节比对，包括空格与换行");
+        Runnable changed = () -> {
+            messageRevision++;
+            hideDifferences();
+            status("字段比对忽略对象顺序，数组按下标对齐。字节比对保留空格与换行。");
+        };
         before = new ApiMessageEditor(this,"ops-left",changed);
         after = new ApiMessageEditor(this,"ops-right",changed);
         if (initial == 0) before.load(source);
@@ -66,12 +74,42 @@ final class OpsUtilitiesPane extends OpsPage {
             JsonMessage.parse(before.raw());
             status("JSON 有效 · " + JsonMessage.describe(before.raw()));
         }));
-        var compact = button("ops-json-compact","压缩到右侧",() -> attempt(() ->
-                after.load(JsonMessage.format(before.raw(),false))));
-        var diff = primary("ops-compare","按字节比对", () -> attempt(() ->
+        var compact = button("ops-json-compact","压缩到右侧",() -> attempt(() -> {
+            String text = JsonMessage.format(before.raw(),false);
+            if (after.raw().isEmpty() || confirm(this,"替换右侧报文","右侧已有内容，替换后将清除原有的比对结果。","替换")) {
+                if (!closed()) after.load(text);
+            }
+        }));
+        var diff = button("ops-compare","按字节比对", () -> attempt(() ->
                 status(JsonMessage.difference(before.raw(),after.raw()).map(JsonMessage.Difference::describe)
                         .orElse("两份原文字节一致"))));
-        return column(wrap(diff,check,compact),fill(split(Orientation.HORIZONTAL,.5,before.node(),after.node())));
+        var fields = primary("ops-json-fields","按字段比对",() -> attempt(this::compareFields));
+        differences = new OpsJsonDiffView(change -> {
+            before.locate(change == null ? null : change.left());
+            after.locate(change == null ? null : change.right());
+        },this::hideDifferences);
+        comparison = new SplitPane(split(Orientation.HORIZONTAL,.5,before.node(),after.node()));
+        comparison.setOrientation(Orientation.VERTICAL);
+        comparison.setMinSize(0,0);
+        return column(wrap(fields,diff,check,compact),fill(comparison));
+    }
+
+    private void hideDifferences() {
+        if (differences != null && comparison.getItems().remove(differences)) differences.clear();
+    }
+
+    private void compareFields() {
+        hideDifferences();
+        long revision = messageRevision;
+        String left = before.raw(), right = after.raw();
+        background("正在比对 JSON 字段…",() -> JsonComparison.compare(left,right), report -> {
+            if (messageRevision != revision) { warning("报文已修改，请重新比对"); return; }
+            if (report.total() == 0) { status(report.summary()); return; }
+            comparison.getItems().add(differences);
+            comparison.setDividerPositions(.60);
+            differences.render(report);
+            status("左侧为基准。选择差异可定位原文，新增或移除只定位存在的一侧。数组按下标比对。");
+        });
     }
 
     private Node time() {
@@ -171,6 +209,8 @@ final class OpsUtilitiesPane extends OpsPage {
 
     @Override void dispose() {
         origin = null;
+        hideDifferences();
+        source = "";
         trace.setText("");
         counts = null;
         if (before != null) before.dispose();

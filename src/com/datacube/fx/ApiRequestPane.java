@@ -4,6 +4,7 @@ import com.datacube.httpdebug.protocol.*;
 import com.datacube.httpdebug.runtime.ApiTransport;
 import com.datacube.httpdebug.runtime.ExchangeResult;
 import com.datacube.httpdebug.runtime.TokenExchange;
+import com.datacube.httpdebug.tools.JsonComparison;
 import com.datacube.httpdebug.tools.ReleaseCheck;
 import com.datacube.httpdebug.workspace.*;
 import javafx.geometry.Orientation;
@@ -70,6 +71,7 @@ final class ApiRequestPane extends OpsPage {
     private boolean modified;
     private String lastSummary = "";
     private ReleaseCheck.Observation observed;
+    private ApiResponseComparison comparison;
 
     ApiRequestPane(OpsWorkbench owner, ApiTemplate template, Registration initial) {
         this(owner,template,initial,null);
@@ -130,6 +132,7 @@ final class ApiRequestPane extends OpsPage {
             owner.tools(0,form.body());
         }));
         var more = SqlActionMenus.menu("更多","api-more",save,compare,
+                button("api-compare-responses","比对已收响应…",() -> attempt(this::compareResponses)),
                 button("api-from-curl","从 cURL 新建请求…",() -> attempt(owner::importCurl)),
                 button("api-to-time","选中值换算时间",() -> attempt(() -> transfer(1))),
                 button("api-to-logs","按本次时间窗查日志…",() -> attempt(() -> transfer(2))),
@@ -419,6 +422,7 @@ final class ApiRequestPane extends OpsPage {
 
     private void forgetResults() {
         handoff.textProperty().unbind();
+        comparison = null;
         record = null;
         queryLink = null;
         linkedReply = false;
@@ -564,7 +568,11 @@ final class ApiRequestPane extends OpsPage {
         uncertain = result.unknownEffect() && risk != Risk.QUERY;
         lastSummary = result.summary();
         summary.setText(lastSummary+(stale ? " · 旧绑定" : ""));
-        response.setText(stale ? "" : result.text());
+        comparison = !stale && bound != null && risk == Risk.QUERY
+                ? ApiResponseComparison.capture(template,bound,result) : null;
+        // JavaFX line wrapping of a single large JSON token can stall the UI during layout.
+        response.setWrapText(result.text().length() <= 16_384);
+        response.setText(stale ? "" : result.text().replace("\r\n","\n").replace('\r','\n'));
         response.positionCaret(0);
         headers.setText(stale ? "" : result.responseHeaders());
         var s = result.sent();
@@ -586,6 +594,7 @@ final class ApiRequestPane extends OpsPage {
                       "\n签名输入  "+s.inputBytes()+" 字节\n签名输入 SHA-256  "+s.inputDigest())
                     +"\n"+s.peer().summary(result.started(),result.millis())+"\n\n";
             String body = s.body().replace("\r\n","\n").replace('\r','\n');
+            snapshot.setWrapText(body.length() <= 16_384);
             snapshot.setText(prefix+body);
             sentStart = prefix.length();
             sentEnd = selectableEnd(snapshot);
@@ -692,6 +701,25 @@ final class ApiRequestPane extends OpsPage {
             show(appendQuery,false);
             status("已追加查询结论。未带出单号或报文，原请求的业务判断和重发限制不变。");
         }
+    }
+
+    ApiResponseComparison availableResponse() {
+        if (closed() || busy() || blocked || comparison == null
+                || !ApiFollowUp.accepts(owner.workspace().snapshot(),bound,template)) return null;
+        return comparison;
+    }
+
+    private void compareResponses() {
+        var current = availableResponse();
+        if (current == null) throw new IllegalArgumentException(
+                "请从已登记现场的查询模板打开。仅支持已收到的完整 JSON（最多 256 KiB），无法比对截断预览。");
+        current.open(this,owner);
+    }
+
+    void locateResponse(JsonComparison.Span span) {
+        comparison.locate(response,span);
+        resultTabs.getSelectionModel().select(0);
+        response.requestFocus();
     }
 
     private void release() {

@@ -338,6 +338,26 @@ public final class ApiDesktopImageProbe {
 
     private static void verifyOfflineWorkflows(Path guide,Path home) throws Exception {
         var examples = guide.resolve("examples");
+        var base = Files.readString(examples.resolve("before.json"));
+        var changed = Files.readString(examples.resolve("after.json"));
+        var messages = fx(() -> {
+            ops.tools(0,base);
+            var tool = (OpsUtilitiesPane)current();
+            input(tool,"ops-right").setText(changed);
+            fire(tool,"ops-json-fields");
+            return tool;
+        });
+        settle(messages);
+        fx(() -> {
+            check(find(messages,"ops-json-rows",ListView.class).getItems().size()==3,"JSON difference count");
+            input(messages,"ops-json-filter").setText("timeUnit");
+            check(input(messages,"ops-left").getSelectedText().equals("\"ms\"")
+                    && input(messages,"ops-right").getSelectedText().equals("\"s\""),"JSON source positions");
+            input(messages,"ops-right").appendText(" ");
+            check(messages.lookup("#ops-json-diff")==null,"stale JSON report");
+            return null;
+        });
+        System.out.println("PASS offline JSON field comparison, path filter, both source positions and invalidation");
         var bundle = examples.resolve("practice-bundle.json");
         var services = ops.workspace().snapshot().services();
         var library = fx(() -> { ops.library(false); return (ApiLibraryPane)current(); });
