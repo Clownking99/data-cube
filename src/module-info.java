@@ -11,6 +11,7 @@
 module com.datacube {
     requires javafx.controls;   // GUI（无 FXML/Preferences，声明最小）
     requires java.sql;          // JDBC / DriverManager
+    requires java.xml;          // Offline WSDL and SOAP parsing
     requires java.logging;      // java.util.logging.Logger
     requires java.management;   // ManagementFactory（DataCube CLI 的 native-access 自检）
     requires java.net.http;     // 自动更新：调用 GitHub Releases API 查最新版

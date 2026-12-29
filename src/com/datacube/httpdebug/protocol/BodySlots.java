@@ -39,7 +39,7 @@ public record BodySlots(String timestamp, String nonce) {
     }
 
     /** The input was already parsed strictly by RequestRecipe. Jackson's character offsets preserve all other bytes. */
-    String render(String raw,SignatureRule rule,Instant time,String random) {
+    public String render(String raw,SignatureRule rule,Instant time,String random) {
         if (!active()) return raw;
         if (!nonce.isEmpty() && (random == null || !random.matches("[a-zA-Z0-9_-]{1,128}"))) {
             throw new IllegalArgumentException("随机串缺失或格式有误");

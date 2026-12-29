@@ -34,6 +34,12 @@ final class ApiRequestPane extends OpsPage {
     private CurlDraft curl;
     private final Registration initial;
     private VariableStore.Scope followVariables;
+    private RequestCollections.Entry savedEntry;
+    private String savedGroup="";
+    private WsdlCatalog.Operation importedOperation;
+    private RequestRecipe.BodyType blankSoap;
+    private boolean retrievingWsdl;
+    ApiRequestPane forWsdl() { retrievingWsdl=true; return this; }
     private final ComboBox<Registration> sites = new ComboBox<>();
     private final TextField temporary = input("api-temporary","服务根地址 · https://host:port[/prefix]");
     private final Label endpoint = hint("");
@@ -94,6 +100,17 @@ final class ApiRequestPane extends OpsPage {
     }
 
     ApiRequestPane withVariables(VariableStore.Scope scope) { followVariables = scope; return this; }
+
+    ApiRequestPane saved(String group,RequestCollections.Entry entry) {
+        savedGroup=group;
+        savedEntry=entry;
+        return this;
+    }
+    ApiRequestPane soap(RequestRecipe.BodyType type,WsdlCatalog.Operation operation) {
+        blankSoap=type;
+        importedOperation=operation;
+        return this;
+    }
 
     ApiRequestPane derive(ApiTemplate from) { derivedFrom = from; return this; }
 
@@ -188,7 +205,14 @@ final class ApiRequestPane extends OpsPage {
             owner.tools(0,body);
         }));
         compare.disableProperty().bind(busyProperty().or(form.opaqueBody()));
-        var more = SqlActionMenus.menu("更多","api-more",save,compare,
+        var collect=button("api-collect","保存到集合…",() -> attempt(this::saveCollection));
+        if (template!=null) collect.setDisable(true);
+        else collect.disableProperty().bind(busyProperty().or(form.opaqueBody()));
+        collect.setTooltip(new Tooltip("保存可编辑请求和断言，凭据、Cookie、上传和运行结果不保存。Ctrl+S"));
+        var more = SqlActionMenus.menu("更多","api-more",collect,
+                button("api-open-collections","请求集合与场景",owner::collections),
+                button("api-open-wsdl","WebService · 导入 WSDL…",() -> owner.wsdl("")),
+                button("api-wsdl-response","从本次响应读取 WSDL…",() -> attempt(this::readWsdl)),save,compare,
                 button("api-compare-responses","比对已收响应…",() -> attempt(this::compareResponses)),
                 button("api-from-curl","从 cURL 新建请求…",() -> attempt(owner::importCurl)),
                 button("api-to-time","选中值换算时间",() -> attempt(() -> transfer(1))),
@@ -252,19 +276,30 @@ final class ApiRequestPane extends OpsPage {
         var space = fill(new Region());
         space.maxWidthProperty().bind(javafx.beans.binding.Bindings.when(
                 temporary.managedProperty().or(endpoint.managedProperty())).then(0.0).otherwise(Double.MAX_VALUE));
-        var quickSave = button("api-quick-save","另存模板…",save::fire);
+        var quickSave=button("api-quick-save","另存模板…",save::fire);
         quickSave.managedProperty().bind(quickSave.visibleProperty());
         quickSave.visibleProperty().bind(temporary.managedProperty().not().and(endpoint.managedProperty().not())
-                .and(widthProperty().greaterThanOrEqualTo(760)));
+                .and(widthProperty().greaterThanOrEqualTo(910)));
         quickSave.disableProperty().bind(save.disabledProperty());
-        quickSave.setTooltip(new Tooltip("模板支持 GET 或 POST 的 JSON 及无正文请求。其他格式与方法仅在本页使用。"));
-        var siteRow = row(sites,fill(temporary),fill(endpoint),space,detach,service,quickSave,more,placement.expandRequest(),placement.toggle());
+        quickSave.setTooltip(save.getTooltip());
+        var quickCollect=button("api-quick-collect","保存到集合…",collect::fire);
+        quickCollect.managedProperty().bind(quickCollect.visibleProperty());
+        quickCollect.visibleProperty().bind(widthProperty().greaterThanOrEqualTo(template==null?730:Double.MAX_VALUE));
+        quickCollect.disableProperty().bind(collect.disabledProperty());
+        quickCollect.setTooltip(collect.getTooltip());
+        var siteRow = row(sites,fill(temporary),fill(endpoint),space,detach,service,quickCollect,quickSave,more,placement.expandRequest(),placement.toggle());
         var top = column(heading,siteRow);
         top.getStyleClass().add("api-top");
         heightProperty().addListener((o,old,height) -> top.pseudoClassStateChanged(
                 javafx.css.PseudoClass.getPseudoClass("compact"), height.doubleValue() < 560));
         setTop(top);
         addEventFilter(KeyEvent.KEY_PRESSED,event -> {
+            if (template==null && event.getCode()==KeyCode.S && event.isShortcutDown() && !event.isAltDown() && !event.isShiftDown()) {
+                event.consume();
+                if (!collect.isDisabled()) collect.fire();
+                else if (form.opaqueBody().get()) warning("文件表单和二进制正文仅限当前请求，不能保存到集合。");
+                return;
+            }
             if (event.getCode() == KeyCode.L && event.isShortcutDown() && !event.isAltDown() && !event.isShiftDown()) {
                 event.consume();
                 placement.showRequest();
@@ -297,6 +332,32 @@ final class ApiRequestPane extends OpsPage {
             bind(bound);
             if (initial != null && bound == null) warning("现场绑定已变化，请重新选择");
             modified = false;
+            if (retrievingWsdl) {
+                form.method.setValue("GET");
+                form.risk.setValue(Risk.QUERY);
+                modified=false;
+                status("输入完整地址（通常以 ?wsdl 结尾），确认 GET。收到响应后点「更多 → 从本次响应读取 WSDL」。");
+                return;
+            }
+            if (savedEntry!=null) {
+                restoreEntry();
+                return;
+            }
+            if (blankSoap!=null) {
+                var op=importedOperation;
+                if (initial!=null && (bound==null || op==null || !ApiWsdlPane.matches(op,bound))) {
+                    warning("所选服务发生变化，未载入 WSDL 请求，请重新核对。");
+                    return;
+                }
+                var target=op==null?"":op.address();
+                if (bound!=null && !target.isEmpty()) target=target.substring(bound.service().baseUrl().length());
+                form.soap(blankSoap,target,op==null ? "" : op.message(),op==null ? "" : op.action());
+                modified=false;
+                status(op==null?"请填服务地址和 Action，点「示例」填入报文或导入 WSDL。未发送。"
+                        :"已按 "+op.name()+" 生成可编辑样例。请核对服务地址、字段和操作影响。未发送。"+op.notice());
+                importedOperation=null;
+                return;
+            }
             if (followVariables != null) {
                 var source = followVariables;
                 followVariables = null;
@@ -482,11 +543,18 @@ final class ApiRequestPane extends OpsPage {
         } finally { filling = false; }
         if ((modified || submitted >= 0) && !switchApproval.getAsBoolean()) return;
         if (closed() || busy() || (next != null && !owner.workspace().isCurrent(next))) return;
+        if (savedEntry!=null && (savedEntry.draft().destination().bound()
+                || next!=null && next.service().environment()==Environment.PRODUCTION)) savedEntry=null;
         bind(next);
+        if (savedEntry!=null) restoreEntry();
     }
 
     private void resetPayload() {
+        var previousType=form.bodyType();
         form.resetPayload();
+        if (previousType.soap() && template==null && curl==null && derivedFrom==null) {
+            form.soap(previousType,"","","");
+        }
         // Re-seed only the immutable protocol shape. No edits, credentials or previous site survive.
         if (curl != null) form.derive(curl.structure());
         else if (derivedFrom != null) form.derive(derivedFrom);
@@ -526,7 +594,7 @@ final class ApiRequestPane extends OpsPage {
 
     private void updateTitle() {
         if (tab == null) return;
-        String name = template != null ? template.name()+" v"+template.version()
+        String name = retrievingWsdl ? "获取 WSDL" : savedEntry!=null ? savedEntry.name() : blankSoap!=null ? "WebService" : template != null ? template.name()+" v"+template.version()
                 : curl != null ? "cURL 草稿" : derivedFrom != null ? derivedFrom.name()+" · 新版草稿" : "新建请求";
         String target = bound == null ? "API" : bound.service().environment()+" · "+bound.service().site();
         tab.setText(target+" · "+name);
@@ -582,6 +650,7 @@ final class ApiRequestPane extends OpsPage {
         snapshot.setText("");
         handoff.setText("");
         summary.setText("尚未发送");
+        summary.setTooltip(null);
         summary.getStyleClass().removeAll("api-accepted","api-rejected");
         submitted = -1;
         lastSummary = "";
@@ -835,11 +904,22 @@ final class ApiRequestPane extends OpsPage {
             var report = call.takeReport();
             if (rev==revision && registration==bound) {
                 flow.display(report,environment==Environment.PRODUCTION ? null : new VariableStore.Scope(service,registration),result);
-                if (plan.active() && report!=null && !blocked && !uncertain) resultTabs.getSelectionModel().select(flow.view());
+                if (report!=null && report.soap()!=null) {
+                    var soap=report.soap();
+                    lastSummary=soap.heading()+" · "+lastSummary;
+                    summary.setText(lastSummary);
+                    summary.setTooltip(new Tooltip(lastSummary));
+                    if (!soap.valid()) {
+                        summary.getStyleClass().add("api-rejected");
+                        if (!uncertain) warning("SOAP 响应未通过核对，已停止提取。请在「断言与提取」查看原因。");
+                    }
+                }
+                if (report!=null && (plan.active() || report.soap()!=null && !report.soap().valid())
+                        && !blocked && !uncertain) resultTabs.getSelectionModel().select(flow.view());
             }
             var updates = call.takeCookieUpdates();
             if (rev == revision && registration == bound && form.cookies.receive(updates)) clearInspection();
-            if (download) offerDownload(result);
+            if (download && (report==null || report.soap()==null || report.soap().valid())) offerDownload(result);
         });
     }
 
@@ -861,6 +941,7 @@ final class ApiRequestPane extends OpsPage {
         if (!result.released()) { failedRelease(); blocked = true; }
         uncertain = result.unknownEffect() && risk != Risk.QUERY;
         lastSummary = result.displaySummary();
+        summary.setTooltip(null);
         summary.setText(lastSummary+(stale ? " · 旧绑定" : ""));
         summary.getStyleClass().removeAll("api-accepted","api-rejected");
         if (!stale && result.released() && result.business() == RequestRecipe.Business.ACCEPTED) {
@@ -940,9 +1021,53 @@ final class ApiRequestPane extends OpsPage {
         }
     }
 
+    private void readWsdl() {
+        var content=viewer.content();
+        if (content==null || content.partial() || content.binary() || content.encoded() || content.length()>WsdlCatalog.LIMIT
+                || submitted!=revision || bound!=null && bound.service().environment()==Environment.PRODUCTION) {
+            throw new IllegalArgumentException("请先获取完整的非生产 WSDL 文本响应（最多 2 MiB），并保持当前草稿不变");
+        }
+        owner.wsdl(JsonMessage.decode(content.fileBytes()));
+    }
+
+    private void restoreEntry() {
+        var draft=savedEntry.draft();
+        var target=draft.destination();
+        if (!target.site().isEmpty() && (bound==null || !bound.service().key().equals(target.site()))) {
+            warning("保存时的服务已移除或变更，未载入请求。请检查环境。");
+            return;
+        }
+        filling=true;
+        try {
+            boolean split=!target.base().isEmpty() && !RequestAddress.temporary(target.base()).prefix().isEmpty();
+            temporary.setText(split ? target.base() : "");
+            form.load(draft,(split ? "" : target.base())+draft.target());
+            addressVisibility();
+        } finally { filling=false; }
+        modified=false;
+        controls();
+        status("已从本机集合载入 "+savedEntry.name()+"，未带入会话、凭据或历史响应。发送前请核对目标和输入。");
+    }
+
+    private void saveCollection() {
+        if (!ready || blocked || uncertain) throw new IllegalArgumentException("请先完成上次请求的状态核对");
+        if (form.target.getText().isBlank()) throw new IllegalArgumentException("请先填入 URL 或相对路径");
+        var address=address();
+        var destination=bound==null ? new RequestDraft.Destination("",address.origin().isEmpty()?temporary.getText():address.origin())
+                : new RequestDraft.Destination(bound.service().key(),"");
+        var draft=form.snapshot(address,destination);
+        long rev=revision;
+        ApiCollectionPane.saveRequest(this,owner,draft,savedGroup,savedEntry,() -> revision==rev && !closed(),(group,entry) -> {
+            savedEntry=entry;
+            savedGroup=group;
+            updateTitle();
+            if (revision==rev) modified=false;
+        });
+    }
+
     private void saveTemplate() {
         if (form.rules.configured() || form.variables.enabled()) {
-            throw new IllegalArgumentException("附加断言、提取规则和变量仅用于当前会话。请移除规则和引用并关闭变量后再保存模板。");
+            throw new IllegalArgumentException("模板不保存附加断言、提取和变量引用。请改用「保存到集合」，变量值仅用于当前会话。");
         }
         if (!form.templateFormat().get()) {
             throw new IllegalArgumentException("模板只保存 GET 或 POST 的 JSON 及无正文请求。Basic Auth 和 API Key 仅限本页。");
@@ -1103,6 +1228,8 @@ final class ApiRequestPane extends OpsPage {
         clearInspection();
         forgetResults();
         queryDraft = null;
+        savedEntry = null;
+        importedOperation = null;
         operation = null;
         tokenRule = null;
         if (login != null) login.cancel();

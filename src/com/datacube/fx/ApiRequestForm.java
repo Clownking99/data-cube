@@ -6,6 +6,7 @@ import com.datacube.httpdebug.runtime.ResponsePlan;
 import com.datacube.httpdebug.workspace.VariableStore;
 import com.datacube.httpdebug.workspace.ApiTemplate;
 import com.datacube.httpdebug.workspace.RequestAddress;
+import com.datacube.httpdebug.workspace.RequestDraft;
 import com.datacube.httpdebug.workspace.ServiceBinding;
 import com.datacube.httpdebug.workspace.ServiceBinding.Risk;
 import javafx.beans.binding.Bindings;
@@ -86,7 +87,7 @@ final class ApiRequestForm {
         signing = new ApiRuleEditor(changed);
         targetEditor = button("api-target-edit","路径参数…",() -> page.attempt(this::editTarget));
         message = new ApiRequestBody(page,() -> { applied = null; changed.run(); },
-                source == null ? targetEditor : button("api-fields","填写参数…",() -> page.attempt(this::form)),source != null);
+                source == null ? targetEditor : button("api-fields","填写参数…",() -> page.attempt(this::form)),source != null,() -> owner.wsdl(""));
         target.textProperty().addListener((o,a,b) -> {
             applied = null;
             if (source==null) forgetTargetValues();
@@ -458,7 +459,50 @@ final class ApiRequestForm {
     }
 
     ResponsePlan plan(VariableStore.Use use) {
-        return source==null ? rules.plan(method.getValue(),use) : ResponsePlan.NONE;
+        var plan=source==null ? rules.plan(method.getValue(),use) : ResponsePlan.NONE;
+        plan.validateType(bodyType());
+        return plan;
+    }
+
+    RequestDraft snapshot(RequestAddress address,RequestDraft.Destination destination) {
+        query.validate();
+        if (source!=null || hasIdentity()) throw new IllegalArgumentException("请先从模板派生可编辑的独立请求");
+        if (!VariableReferences.present(address.target()) && hasTargetParameters()) {
+            throw new IllegalArgumentException("集合不保存手填路径参数，请使用 {{变量名}}");
+        }
+        var primary=action()==RequestMethod.HEAD ? ResponseRule.NONE : new ResponseRule(pointer.getText(),expected.getText());
+        return new RequestDraft(destination,risk.getValue(),method.getValue(),address.target(),headerEditor.read(),bodyType(),body(),
+                bodyType().soap()?message.action():"",auth(),auth()==Auth.CUSTOM ? tokenName.getText() : manual.keyName(),
+                signing.read(),action().allowsBody()?new BodySlots(timeSlot.getText(),nonceSlot.getText()):BodySlots.NONE,
+                rules.snapshot(primary));
+    }
+
+    void load(RequestDraft draft,String address) {
+        method.setValue(draft.method());
+        risk.setValue(draft.risk());
+        target.setText(address);
+        query.reset();
+        business.setText(draft.headers().stream().map(h -> h.name()+": "+h.value()).collect(Collectors.joining("\n")));
+        headerEditor.reset();
+        message.load(draft.type(),draft.body(),draft.action());
+        manual.load(draft.auth(),draft.authName());
+        tokenName.setText(draft.auth()==Auth.CUSTOM ? draft.authName() : "");
+        signing.apply(draft.signing());
+        timeSlot.setText(draft.slots().timestamp());
+        nonceSlot.setText(draft.slots().nonce());
+        pointer.setText(draft.checks().primary().pointer());
+        expected.setText(draft.checks().primary().expectedJson());
+        rules.load(draft.checks());
+        clearSecrets();
+        if (!draft.inputs().isEmpty()) variables.enable();
+    }
+
+    void soap(BodyType version,String address,String body,String action) {
+        method.setValue("POST");
+        risk.setValue(Risk.UNKNOWN);
+        target.setText(address);
+        message.load(version,body,action);
+        editor.getSelectionModel().selectFirst();
     }
 
     RequestRecipe read(RequestAddress address) { return read(address,null); }
@@ -483,7 +527,7 @@ final class ApiRequestForm {
         var draft = new RequestRecipe(method.getValue(),actual,payload,
                 hasIdentity() ? identity.resolve(source,fields) : fields,auth(),auth() == Auth.CUSTOM ? tokenName.getText() : manual.keyName(),
                 signing.read(),
-                response,slots,parameters,bodyType(),bodyType().opaque() ? message.upload() : null);
+                response,slots,parameters,bodyType(),bodyType().opaque() ? message.upload() : null,bodyType().soap() ? message.action() : "");
         if (source != null && !source.matches(draft)) {
             throw new IllegalArgumentException("方法、路径、字段类型或头顺序与模板不一致，请核对或新建临时请求");
         }

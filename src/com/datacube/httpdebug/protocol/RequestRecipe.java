@@ -9,7 +9,12 @@ import java.util.Objects;
 /** Values live in a request tab. They are never part of a portable template or diagnostic message. */
 public record RequestRecipe(String method, String target, String body, List<Header> headers,
                             Auth auth, String authName, SignatureRule signing, ResponseRule response, BodySlots slots,
-                            TargetParameters targetParameters, BodyType bodyType, UploadBody upload) {
+                            TargetParameters targetParameters, BodyType bodyType, UploadBody upload, String soapAction) {
+    public RequestRecipe(String method,String target,String body,List<Header> headers,Auth auth,String authName,
+                         SignatureRule signing,ResponseRule response,BodySlots slots,TargetParameters parameters,
+                         BodyType type,UploadBody upload) {
+        this(method,target,body,headers,auth,authName,signing,response,slots,parameters,type,upload,"");
+    }
     public RequestRecipe(String method,String target,String body,List<Header> headers,Auth auth,String authName,
                          SignatureRule signing,ResponseRule response) {
         this(method,target,body,headers,auth,authName,signing,response,BodySlots.NONE);
@@ -31,6 +36,16 @@ public record RequestRecipe(String method, String target, String body, List<Head
 
         public boolean token() { return this == BEARER || this == CUSTOM; }
         public boolean portable() { return this == NONE || token(); }
+        public String description(String authName) {
+            return switch (this) {
+                case NONE -> "无";
+                case BEARER -> "Authorization · Bearer";
+                case CUSTOM -> authName+" · 自定义 Token";
+                case BASIC -> "Authorization · Basic Auth · UTF-8";
+                case API_KEY -> authName+" · API Key 请求头";
+                case API_KEY_QUERY -> authName+" · API Key 查询参数";
+            };
+        }
     }
     public enum Business { ACCEPTED, REJECTED, UNKNOWN }
 
@@ -38,12 +53,26 @@ public record RequestRecipe(String method, String target, String body, List<Head
     public enum BodyType {
         JSON("application/json"), FORM("application/x-www-form-urlencoded"),
         TEXT("text/plain; charset=UTF-8"), XML("application/xml; charset=UTF-8"),
-        MULTIPART("multipart/form-data"), BINARY(UploadBody.OCTET_STREAM);
+        MULTIPART("multipart/form-data"), BINARY(UploadBody.OCTET_STREAM),
+        SOAP11("text/xml; charset=UTF-8"), SOAP12("application/soap+xml; charset=UTF-8");
 
         private final String contentType;
         BodyType(String contentType) { this.contentType = contentType; }
         public String contentType() { return contentType; }
+        public boolean soap() { return this == SOAP11 || this == SOAP12; }
         public boolean opaque() { return this == MULTIPART || this == BINARY; }
+        public String label() {
+            return switch (this) {
+                case JSON -> "JSON";
+                case FORM -> "URL 表单";
+                case TEXT -> "纯文本";
+                case XML -> "XML";
+                case SOAP11 -> "SOAP 1.1";
+                case SOAP12 -> "SOAP 1.2";
+                case MULTIPART -> "文件表单";
+                case BINARY -> "二进制";
+            };
+        }
 
         void validate(String body, BodySlots slots) {
             if (this != JSON && slots.active()) throw new IllegalArgumentException("正文动态字段只适用于 JSON，请先清除指针");
@@ -55,6 +84,7 @@ public record RequestRecipe(String method, String target, String body, List<Head
                 case FORM -> {
                     if (FormBody.parse(body).isEmpty()) throw new IllegalArgumentException("请至少启用一个表单字段");
                 }
+                case SOAP11, SOAP12 -> SoapMessage.request(this,body);
                 case TEXT, XML -> {
                     // XML is opaque text. Never load a parser, schema, DTD or external entity here.
                     JsonMessage.utf8(body,JsonMessage.REQUEST_BYTES);
@@ -157,6 +187,17 @@ public record RequestRecipe(String method, String target, String body, List<Head
         if (bodyType.opaque() ? upload == null || upload.type() != bodyType : upload != null) {
             throw new IllegalArgumentException("正文格式与上传材料不匹配");
         }
+        if (bodyType.soap()) {
+            if (action!=RequestMethod.POST) throw new IllegalArgumentException("SOAP 请求请选择 POST");
+            SoapMessage.checkAction(bodyType,soapAction);
+            if (headers.stream().anyMatch(h -> h.name().equalsIgnoreCase("SOAPAction"))
+                    || "SOAPAction".equalsIgnoreCase(authName)
+                    || List.of(signing.timestampHeader(),signing.nonceHeader(),signing.signatureHeader())
+                        .stream().anyMatch("SOAPAction"::equalsIgnoreCase)) {
+                throw new IllegalArgumentException("SOAPAction 请在 SOAP 正文页统一配置");
+            }
+            if (!response.equals(ResponseRule.NONE)) throw new IllegalArgumentException("SOAP 请使用 SOAP 字段断言，并留空 JSON 成功条件");
+        } else if (!"".equals(soapAction)) throw new IllegalArgumentException("SOAP Action 仅用于 SOAP 请求");
         slots.validate(method,signing);
         checkNames(headers.stream().map(Header::name).toList(), auth, authName, signing);
     }
@@ -175,16 +216,7 @@ public record RequestRecipe(String method, String target, String body, List<Head
 
     public RequestMethod action() { return RequestMethod.parse(method); }
 
-    public String authDescription() {
-        return switch (auth) {
-            case NONE -> "无";
-            case BEARER -> "Authorization · Bearer";
-            case CUSTOM -> authName+" · 自定义 Token";
-            case BASIC -> "Authorization · Basic Auth · UTF-8";
-            case API_KEY -> authName+" · API Key 请求头";
-            case API_KEY_QUERY -> authName+" · API Key 查询参数";
-        };
-    }
+    public String authDescription() { return auth.description(authName); }
 
     public boolean requiresTls() {
         return auth != Auth.NONE || signing.algorithm() != SignatureRule.Algorithm.NONE;
@@ -217,7 +249,11 @@ public record RequestRecipe(String method, String target, String body, List<Head
         String cookie = authorization.cookies().header(actual,time);
         var fields = new HttpFields();
         if (upload != null) fields.add("Content-Type",upload.contentType());
-        else if (!body.isEmpty()) fields.add("Content-Type",bodyType.contentType());
+        else if (!body.isEmpty()) {
+            String parameter=bodyType==BodyType.SOAP12 && !soapAction.isEmpty() ? "; action=\""+soapAction+"\"" : "";
+            fields.add("Content-Type",bodyType.contentType()+parameter);
+            if (bodyType==BodyType.SOAP11) fields.add("SOAPAction","\""+soapAction+"\"");
+        }
         for (Header entry : headers) fields.business(entry.name(), entry.value());
         byte[] bytes = renderedBytes(time,nonce);
         SignatureRule.Material material = upload == null

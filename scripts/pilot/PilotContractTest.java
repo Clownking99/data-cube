@@ -363,6 +363,7 @@ public final class PilotContractTest {
         exerciseDownload();
         exerciseSession();
         exerciseFlow();
+        exerciseScenarios();
     }
 
     private static void selectTab(ApiRequestPane page,String group,String id) {
@@ -460,6 +461,195 @@ public final class PilotContractTest {
             return null;
         });
         System.out.println("PASS four assertions, three mapped fields, one manual selection, typed cross-tab reuse and failed check");
+    }
+
+    private static void saveToCollection(ApiRequestPane page,String name) throws Exception {
+        act(page,"api-quick-collect",new Step("保存请求到本机集合",dialog -> {
+            ui(dialog,"collection-save-group",ComboBox.class).getEditor().setText("手动练习");
+            input(dialog,"collection-save-name").setText(name);
+            check(!input(dialog,"collection-save-content").getText().contains("demo-flow-42"),"captured a response value");
+        }));
+        check(fx(() -> page.notice.getText().contains("已保存到")),"request was not saved");
+    }
+
+    private static ApiRequestPane fromWsdl(ApiWsdlPane catalog,int choice) throws Exception {
+        var page=fx(() -> {
+            tabs.getSelectionModel().select(tabs.getTabs().stream().filter(t -> t.getContent()==catalog).findFirst().orElseThrow());
+            var options=ui(catalog,"wsdl-methods",ListView.class);
+            check(options.getItems().size()==2,"expected two SOAP versions");
+            options.getSelectionModel().select(choice);
+            var sites=ui(catalog,"wsdl-environment",ComboBox.class);
+            check(sites.getItems().size()==1 && sites.getValue()==null,"ambiguous WSDL target or automatic binding");
+            sites.getSelectionModel().selectFirst();
+            ui(catalog,"wsdl-open",Button.class).fire();
+            return selected();
+        });
+        settle(page);
+        fx(() -> {
+            check(ui(page,"api-site-choice",ComboBox.class).getValue()==initial.services().getFirst(),"unexpected SOAP destination");
+            check(input(page,"api-path").getText().equals("/api/v1/service"+(11+choice)),"SOAP address");
+            choose(page,"api-risk",ServiceBinding.Risk.QUERY);
+            var action=input(page,choice==0?"api-soap11-action":"api-soap12-action");
+            check(action.getText().equals("urn:datacube:GetOrder"),"SOAP action");
+            var body=input(page,choice==0?"api-soap11-body":"api-soap12-body");
+            String xml=body.getText().replace("></id>",choice==0?">FLOW-42</id>":">{{orderId}}</id>")
+                    .replace(">0</qty>",choice==0?">7</qty>":">{{qty}}</qty>");
+            body.setText(xml);
+            selectTab(page,"api-editor","api-outcome-tab");
+            ui(page,"api-check-add",Button.class).fire();
+            choose(page,"api-check-0-source",Source.SOAP);
+            input(page,"api-check-0-field").setText("/GetOrderResponse/code");
+            input(page,"api-check-0-value").setText("OK");
+            ui(page,"api-capture-add",Button.class).fire();
+            choose(page,"api-capture-0-source",Source.SOAP);
+            input(page,"api-capture-0-field").setText("/GetOrderResponse/id");
+            input(page,"api-capture-0-value").setText("confirmed");
+            return null;
+        });
+        return page;
+    }
+
+    private static void exerciseScenarios() throws Exception {
+        var get=fx(() -> { ops.request(null,initial.services().getFirst());return selected(); });
+        settle(get);
+        fx(() -> {
+            choose(get,"api-method","GET");
+            choose(get,"api-risk",ServiceBinding.Risk.QUERY);
+            input(get,"api-path").setText("/api/v1/Orders.asmx?wsdl");
+            return null;
+        });
+        act(get,"api-send",new Step("联调"));
+        var catalog=fx(() -> {
+            ui(get,"api-more",MenuButton.class).getItems().stream().filter(i -> "api-wsdl-response".equals(i.getId())).findFirst().orElseThrow().fire();
+            return (ApiWsdlPane)tabs.getSelectionModel().getSelectedItem().getContent();
+        });
+        settle(catalog);
+        var direct=fromWsdl(catalog,0);
+        send(direct,"联调","业务通过");
+        fx(() -> {
+            check(ui(direct,"api-soap-response",Label.class).getText().contains("GetOrderResponse"),"SOAP response not parsed");
+            check(ui(direct,"api-capture-save",Button.class).isVisible(),"SOAP leaf missing");
+            selectTab(direct,"api-editor","api-body-tab");
+            var body=input(direct,"api-soap11-body");
+            body.setText(body.getText().replace(">7</qty>",">8</qty>"));
+            return null;
+        });
+        send(direct,"联调","Fault");
+        check(fx(() -> result(direct).contains("200") && !ui(direct,"api-capture-save",Button.class).isVisible()),
+                "HTTP 200 Fault must not publish variables");
+        var first=flowDraft("GET","/api/v1/flow/start");
+        fx(() -> {
+            for (int i=0;i<2;i++) ui(first,"api-capture-add",Button.class).fire();
+            input(first,"api-capture-0-field").setText("/data/orderId");
+            input(first,"api-capture-0-value").setText("orderId");
+            input(first,"api-capture-1-field").setText("/data/qty");
+            input(first,"api-capture-1-value").setText("qty");
+            return null;
+        });
+        saveToCollection(first,"查订单");
+        var middle=fromWsdl(catalog,1);
+        saveToCollection(middle,"核对数量");
+        var last=flowDraft("GET","/api/v1/flow/done?id={{confirmed}}");
+        fx(() -> {
+            ui(last,"api-check-add",Button.class).fire();
+            choose(last,"api-check-0-source",Source.JSON);
+            input(last,"api-check-0-field").setText("/orderId");
+            input(last,"api-check-0-value").setText("{{orderId}}");
+            return null;
+        });
+        saveToCollection(last,"核对回执");
+        var manager=fx(() -> {
+            ops.collections();
+            return (ApiCollectionPane)tabs.getSelectionModel().getSelectedItem().getContent();
+        });
+        settle(manager);
+        fx(() -> {
+            check(manager.group().name().equals("手动练习") && manager.entry().name().equals("核对回执"),"last save was not selected");
+            check(ui(manager,"collection-list",ListView.class).getItems().size()==3,"requests not stored");
+            tab(manager,"collection-tabs",1);
+            check(ui(manager,"scenario-steps",ListView.class).getItems().isEmpty(),"unexpected existing scenario");
+            ui(manager,"scenario-all",Button.class).fire();
+            input(manager,"scenario-name").setText("订单联调");
+            return null;
+        });
+        act(manager,"scenario-save");
+        var scene=fx(() -> {
+            var start=ui(manager,"scenario-run",Button.class);
+            check(!start.isDisabled(),manager.notice.getText());
+            start.fire();
+            return (ApiScenarioPane)tabs.getSelectionModel().getSelectedItem().getContent();
+        });
+        settle(scene);
+        var before=ops.variables.inventory();
+        act(scene,"run-start",new Step("确认本次场景"));
+        fx(() -> {
+            check(ui(scene,"run-progress",Label.class).getText().equals("3 / 3"),scene.notice.getText());
+            check(input(scene,"run-result").getText().contains("FLOW-42"),"missing final receipt");
+            ui(scene,"run-steps",ListView.class).getSelectionModel().select(1);
+            check(input(scene,"run-result").getText().contains("SOAP 1.2") && input(scene,"run-result").getText().contains("confirmed"),
+                    "incomplete SOAP report");
+            tabs.getSelectionModel().select(tabs.getTabs().stream().filter(t -> t.getContent()==middle).findFirst().orElseThrow());
+            selectTab(middle,"api-editor","api-body-tab");
+            var body=input(middle,"api-soap12-body");
+            body.setText(body.getText().replace("{{qty}}","8"));
+            return null;
+        });
+        saveToCollection(middle,"数量不符");
+        settle(manager);
+        fx(() -> {
+            tabs.getSelectionModel().select(tabs.getTabs().stream().filter(t -> t.getContent()==manager).findFirst().orElseThrow());
+            tab(manager,"collection-tabs",1);
+            ui(manager,"scenario-steps",ListView.class).getSelectionModel().select(1);
+            ui(manager,"collection-list",ListView.class).getSelectionModel().selectLast();
+            ui(manager,"scenario-more",MenuButton.class).getItems().stream().filter(i -> "scenario-replace".equals(i.getId())).findFirst().orElseThrow().fire();
+            input(manager,"scenario-name").setText("数量异常");
+            return null;
+        });
+        act(manager,"scenario-save");
+        var failed=fx(() -> {
+            ui(manager,"scenario-run",Button.class).fire();
+            return (ApiScenarioPane)tabs.getSelectionModel().getSelectedItem().getContent();
+        });
+        settle(failed);
+        act(failed,"run-start",new Step("确认本次场景"));
+        fx(() -> {
+            check(ui(failed,"run-progress",Label.class).getText().equals("1 / 3") && failed.notice.getText().contains("Fault"),
+                    "failed run did not stop on HTTP 200 Fault");
+            check(ui(failed,"run-steps",ListView.class).getItems().get(2).toString().contains("未执行"),"unexpected final step");
+            return null;
+        });
+        for (String expected:List.of("订单核对","数量异常")) {
+            var demo=fx(() -> {
+                tabs.getSelectionModel().select(tabs.getTabs().stream().filter(t -> t.getContent()==manager).findFirst().orElseThrow());
+                var picker=ui(manager,"collection-group",ComboBox.class);
+                check(picker.getItems().size()==2,"save should preserve bundled example");
+                picker.getSelectionModel().selectFirst();
+                tab(manager,"collection-tabs",1);
+                var scenes=ui(manager,"scenario-picker",ComboBox.class);
+                scenes.getSelectionModel().select(expected.equals("订单核对")?0:1);
+                check(input(manager,"scenario-name").getText().equals(expected),"unexpected practice scenario");
+                ui(manager,"scenario-run",Button.class).fire();
+                return (ApiScenarioPane)tabs.getSelectionModel().getSelectedItem().getContent();
+            });
+            settle(demo);
+            act(demo,"run-start",new Step("确认本次场景",d -> {
+                var text=input(d,"run-review").getText();
+                check(text.contains("{{confirmed}}") && text.contains("GetOrder") && text.contains("/lab"),"incomplete review");
+            }));
+            fx(() -> {
+                var progress=ui(demo,"run-progress",Label.class).getText();
+                check(expected.equals("订单核对")?progress.equals("3 / 3"):progress.equals("1 / 3") && demo.notice.getText().contains("Fault"),
+                        "bundled scenario "+demo.notice.getText());
+                return null;
+            });
+        }
+        System.out.println("PASS both preconfigured scenarios on isolated loopback HTTPS");
+        check(ops.variables.inventory().equals(before),"run leaked values into the window");
+        var file=Path.of(System.getProperty("user.home"),".datacube","ops","workspace-v1.json");
+        String collection=Files.readString(com.datacube.httpdebug.workspace.CollectionStore.location(file));
+        check(!collection.contains("FLOW-42") && !collection.contains("demo-flow-42") && collection.contains("{{confirmed}}"),
+                "collection stored runtime values or dropped references");
+        System.out.println("PASS WSDL, SOAP 1.1 and 1.2, saved JSON to SOAP to JSON run, stop on HTTP 200 Fault and isolated outputs");
     }
 
     private static void cookieTab(ApiRequestPane page) {

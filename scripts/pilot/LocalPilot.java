@@ -5,6 +5,7 @@ import com.sun.net.httpserver.HttpsConfigurator;
 import com.sun.net.httpserver.HttpsServer;
 import tools.jackson.databind.DeserializationFeature;
 import tools.jackson.databind.json.JsonMapper;
+import tools.jackson.databind.node.ObjectNode;
 import tools.jackson.core.StreamReadFeature;
 
 import javax.crypto.Mac;
@@ -146,6 +147,52 @@ public final class LocalPilot implements AutoCloseable {
         }
         Path config = Files.createDirectories(home.resolve(".datacube/ops")).resolve("workspace-v1.json");
         Files.writeString(config,root.toString(),UTF_8,StandardOpenOption.CREATE_NEW);
+        Files.writeString(config.resolveSibling("workspace-v1.json.collections.json"),practiceCollection().toString(),
+                UTF_8,StandardOpenOption.CREATE_NEW);
+    }
+
+    /** Public, preconfigured examples in the throwaway lab only. Starting the lab never runs them. */
+    private static ObjectNode practiceCollection() {
+        var first=step("查订单","/api/v1/flow/start",false);
+        first.withArray("captures").addObject().put("source","JSON").put("field","/data/orderId").put("name","orderId");
+        first.withArray("captures").addObject().put("source","JSON").put("field","/data/qty").put("name","qty");
+        var middle=step("核对数量","/api/v1/service12",true);
+        String body="""
+                <s:Envelope xmlns:s="http://www.w3.org/2003/05/soap-envelope">
+                  <s:Body>
+                    <GetOrder xmlns="urn:datacube">
+                      <id>{{orderId}}</id>
+                      <qty>{{qty}}</qty>
+                    </GetOrder>
+                  </s:Body>
+                </s:Envelope>""";
+        middle.put("body",body);
+        middle.withArray("checks").addObject().put("source","SOAP").put("field","/GetOrderResponse/code")
+                .put("operator","EQ").put("expected","OK");
+        middle.withArray("captures").addObject().put("source","SOAP").put("field","/GetOrderResponse/id").put("name","confirmed");
+        var mismatch=middle.deepCopy().put("name","数量不符").put("body",body.replace("{{qty}}","8"));
+        var last=step("核对回执","/api/v1/flow/done?id={{confirmed}}",false);
+        last.withArray("checks").addObject().put("source","JSON").put("field","/orderId")
+                .put("operator","EQ").put("expected","{{orderId}}");
+        var root=JSON.createObjectNode().put("format","datacube-local-requests/1");
+        var group=root.putArray("groups").addObject().put("name","订单示例");
+        group.putArray("requests").add(first).add(middle).add(last);
+        var runs=group.putArray("scenarios");
+        runs.addObject().put("name","订单核对").putArray("steps").add(first).add(middle).add(last);
+        runs.addObject().put("name","数量异常").putArray("steps").add(first).add(mismatch).add(last);
+        return root;
+    }
+
+    private static ObjectNode step(String name,String target,boolean soap) {
+        var req=JSON.createObjectNode().put("name",name).put("site","演练甲/TEST/仅本机练习").put("base","")
+                .put("risk","QUERY").put("method",soap?"POST":"GET").put("target",target)
+                .put("type",soap?"SOAP12":"JSON").put("body","").put("action",soap?"urn:datacube:GetOrder":"")
+                .put("auth","NONE").put("authName","").put("timeSlot","").put("nonceSlot","")
+                .put("successPointer",soap?"":"/code").put("successJson",soap?"":"0").put("mode","ALL");
+        req.putObject("signing").put("algorithm","NONE").put("unit","SECONDS").put("separator","LF").put("output","HEX")
+                .put("keyFormat","UTF8").put("timeHeader","").put("nonceHeader","").put("signatureHeader","").putArray("parts");
+        for (var list:List.of("headers","checks","captures")) req.putArray(list);
+        return req;
     }
 
     ProcessBuilder desktop() throws java.net.URISyntaxException {
@@ -218,6 +265,10 @@ public final class LocalPilot implements AutoCloseable {
                     preview(lab,e);
                     return;
                 }
+                if (route.equals("/api/v1/Orders.asmx?wsdl") || route.equals("/api/v1/service11") || route.equals("/api/v1/service12")) {
+                    webService(lab,e,route);
+                    return;
+                }
                 if (route.startsWith(FLOW)) {
                     flow(lab,e,route);
                     return;
@@ -276,9 +327,133 @@ public final class LocalPilot implements AutoCloseable {
                 +",\"sha256\":\""+sha(bytes)+"\"}");
     }
 
-    /** Two requests with fixed public values. Check the actual types, without echoing the incoming body. */
+    private static final String ORDER_WSDL="""
+            <?xml version="1.0" encoding="UTF-8"?>
+            <definitions xmlns="http://schemas.xmlsoap.org/wsdl/" targetNamespace="urn:datacube"
+                         xmlns:tns="urn:datacube" xmlns:xsd="http://www.w3.org/2001/XMLSchema"
+                         xmlns:soap="http://schemas.xmlsoap.org/wsdl/soap/"
+                         xmlns:soap12="http://schemas.xmlsoap.org/wsdl/soap12/">
+              <types>
+                <xsd:schema elementFormDefault="qualified" targetNamespace="urn:datacube">
+                  <xsd:element name="GetOrder" type="tns:OrderInput"/>
+                  <xsd:complexType name="OrderInput">
+                    <xsd:sequence>
+                      <xsd:element name="id" type="xsd:string"/>
+                      <xsd:element name="qty" type="xsd:int"/>
+                    </xsd:sequence>
+                  </xsd:complexType>
+                  <xsd:element name="GetOrderResponse">
+                    <xsd:complexType>
+                      <xsd:sequence>
+                        <xsd:element name="id" type="xsd:string"/>
+                        <xsd:element name="code" type="xsd:string"/>
+                      </xsd:sequence>
+                    </xsd:complexType>
+                  </xsd:element>
+                </xsd:schema>
+              </types>
+              <message name="OrderInputMessage"><part name="parameters" element="tns:GetOrder"/></message>
+              <message name="OrderOutputMessage"><part name="parameters" element="tns:GetOrderResponse"/></message>
+              <portType name="Orders">
+                <operation name="FetchOrder">
+                  <input message="tns:OrderInputMessage"/>
+                  <output message="tns:OrderOutputMessage"/>
+                </operation>
+              </portType>
+              <binding name="Order11" type="tns:Orders">
+                <soap:binding transport="http://schemas.xmlsoap.org/soap/http" style="document"/>
+                <operation name="FetchOrder">
+                  <soap:operation soapAction="urn:datacube:GetOrder"/>
+                  <input><soap:body use="literal"/></input>
+                  <output><soap:body use="literal"/></output>
+                </operation>
+              </binding>
+              <binding name="Order12" type="tns:Orders">
+                <soap12:binding transport="http://schemas.xmlsoap.org/soap/http" style="document"/>
+                <operation name="FetchOrder">
+                  <soap12:operation soapAction="urn:datacube:GetOrder"/>
+                  <input><soap12:body use="literal"/></input>
+                  <output><soap12:body use="literal"/></output>
+                </operation>
+              </binding>
+              <service name="OrdersService">
+                <port name="OrderSoap" binding="tns:Order11"><soap:address location="ROOT/api/v1/service11"/></port>
+                <port name="OrderSoap12" binding="tns:Order12"><soap12:address location="ROOT/api/v1/service12"/></port>
+              </service>
+            </definitions>
+            """;
+
+    private void webService(Lab lab,HttpExchange exchange,String route) throws IOException {
+        var body=exchange.getRequestBody().readNBytes(MAX_BODY+1);
+        boolean get=exchange.getRequestMethod().equals("GET");
+        if (get && route.equals("/api/v1/Orders.asmx?wsdl") && body.length==0) {
+            String root="https://127.0.0.1:"+server.getAddress().getPort()+lab.prefix;
+            xml(lab,exchange,"text/xml","wsdl",ORDER_WSDL.replace("ROOT/",root+"/"));
+            return;
+        }
+        boolean twelve=route.equals("/api/v1/service12");
+        if (!exchange.getRequestMethod().equals("POST") || body.length>MAX_BODY
+                || !twelve && !route.equals("/api/v1/service11")) {
+            reply(lab,exchange,400,"invalid","{\"code\":400}");
+            return;
+        }
+        String media=twelve?"application/soap+xml":"text/xml";
+        String ns=twelve?"http://www.w3.org/2003/05/soap-envelope":"http://schemas.xmlsoap.org/soap/envelope/";
+        String action="\"urn:datacube:GetOrder\"";
+        boolean accepted=has(exchange,"Content-Type",media+"; charset=UTF-8"+(twelve?"; action="+action:""))
+                && (twelve?!exchange.getRequestHeaders().containsKey("SOAPAction"):has(exchange,"SOAPAction",action))
+                && matchesOrder(body,ns);
+        String payload=accepted?"<GetOrderResponse xmlns=\"urn:datacube\"><id>FLOW-42</id><code>OK</code></GetOrderResponse>"
+                : twelve?"<s:Fault><s:Code><s:Value>s:Sender</s:Value></s:Code><s:Reason><s:Text xml:lang=\"zh\">请核对订单参数</s:Text></s:Reason></s:Fault>"
+                : "<s:Fault><faultcode>s:Client</faultcode><faultstring>请核对订单参数</faultstring></s:Fault>";
+        xml(lab,exchange,media,accepted?(twelve?"soap12":"soap11"):"soap-fault",
+                "<s:Envelope xmlns:s=\""+ns+"\"><s:Body>"+payload+"</s:Body></s:Envelope>");
+    }
+
+    /** A separate streaming reader checks the small public sample. Neither faults nor events echo input. */
+    private static boolean matchesOrder(byte[] body,String envelope) {
+        if (body.length>8192) return false;
+        try {
+            var f=javax.xml.stream.XMLInputFactory.newDefaultFactory();
+            f.setProperty(javax.xml.stream.XMLInputFactory.SUPPORT_DTD,false);
+            f.setProperty(javax.xml.stream.XMLInputFactory.IS_SUPPORTING_EXTERNAL_ENTITIES,false);
+            f.setProperty(javax.xml.XMLConstants.ACCESS_EXTERNAL_DTD,"");
+            var reader=f.createXMLStreamReader(new java.io.ByteArrayInputStream(body),"UTF-8");
+            try {
+                for (var local:List.of("Envelope","Body","GetOrder","id","qty")) {
+                    String ns=(local.equals("Envelope") || local.equals("Body"))?envelope:"urn:datacube";
+                    reader.nextTag();
+                    reader.require(javax.xml.stream.XMLStreamConstants.START_ELEMENT,ns,local);
+                    if (local.equals("id") && !reader.getElementText().equals("FLOW-42")) return false;
+                    if (local.equals("qty") && !reader.getElementText().equals("7")) return false;
+                }
+                for (var local:List.of("GetOrder","Body","Envelope")) {
+                    reader.nextTag();
+                    reader.require(javax.xml.stream.XMLStreamConstants.END_ELEMENT,
+                            local.equals("GetOrder")?"urn:datacube":envelope,local);
+                }
+                return reader.next()==javax.xml.stream.XMLStreamConstants.END_DOCUMENT;
+            } finally { reader.close(); }
+        } catch (javax.xml.stream.XMLStreamException | IllegalArgumentException invalid) { return false; }
+    }
+
+    private void xml(Lab lab,HttpExchange exchange,String media,String event,String xml) throws IOException {
+        observe(lab,event);
+        byte[] data=xml.getBytes(UTF_8);
+        exchange.getResponseHeaders().set("Content-Type",media+"; charset=utf-8");
+        exchange.getResponseHeaders().set("Cache-Control","no-store");
+        exchange.getResponseHeaders().set("Connection","close");
+        exchange.sendResponseHeaders(200,data.length);
+        exchange.getResponseBody().write(data);
+    }
+
+    /** Fixed public values, never echo the incoming body. */
     private void flow(Lab lab,HttpExchange e,String route) throws IOException {
         var bytes = e.getRequestBody().readNBytes(MAX_BODY+1);
+        if (route.equals(FLOW+"done?id=FLOW-42") && e.getRequestMethod().equals("GET") && bytes.length==0) {
+            reply(lab,e,200,"flow-done","{\"code\":0,\"orderId\":\"FLOW-42\"}");
+            return;
+        }
         if (route.equals(FLOW+"start") && e.getRequestMethod().equals("GET") && bytes.length==0) {
             e.getResponseHeaders().set("X-Trace-Id","demo-flow-42");
             reply(lab,e,200,"flow-start","{\"code\":0,\"data\":{\"orderId\":\"FLOW-42\",\"qty\":7,\"active\":true}}");

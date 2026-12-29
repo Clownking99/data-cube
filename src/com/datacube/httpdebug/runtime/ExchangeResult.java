@@ -152,8 +152,12 @@ public record ExchangeResult(Instant started, long millis, int httpStatus, State
         boolean allowedHeaders = payload.state != State.HEADERS;
         var content = ResponseContent.capture(status,headers,body,payload);
         boolean complete = allowedHeaders && !body.truncated() && !ResponseContent.partial(status,headers);
+        var version = frozen.opaque() ? null : com.datacube.httpdebug.protocol.SoapMessage.requestType(frozen.contentType());
+        boolean xml = version!=null && content!=null && !content.encoded() && !content.binary()
+                && (content.mediaType().endsWith("+xml") || content.mediaType().equals("text/xml")
+                    || content.mediaType().equals("application/xml"));
         var report = plan.evaluate(frozen.response(),status,headers,content == null ? null : payload.json,complete,
-                timing.millis(),body.value().length);
+                timing.millis(),body.value().length,version,xml ? payload.text() : null);
         var result = new ExchangeResult(start, timing.millis(), status, payload.state, true, true, report.business(),
                 Snapshot.from(frozen, allowedHeaders ? ReleaseCheck.observe(session,headers) : ReleaseCheck.Peer.UNKNOWN),
                 allowedHeaders ? displayHeaders(headers) : "", JsonMessage.preview(payload.text), body.value().length,timing,content);

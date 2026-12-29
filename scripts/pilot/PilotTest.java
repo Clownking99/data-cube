@@ -25,7 +25,7 @@ public final class PilotTest {
             }
             var first = Files.readAllLines(pilot.log);
             var second = Files.readAllLines(pilot.stageLog);
-            if (first.size()!=30 || second.size()!=2 || first.stream().anyMatch(l -> !l.contains("site=演练甲"))
+            if (first.size()!=43 || second.size()!=2 || first.stream().anyMatch(l -> !l.contains("site=演练甲"))
                     || second.stream().anyMatch(l -> !l.contains("site=演练乙"))) throw new AssertionError("mixed sites");
             var lines = java.util.stream.Stream.concat(first.stream(),second.stream()).sorted(
                     java.util.Comparator.comparingInt(s -> Integer.parseInt(s.split(" n=")[1]))).toList();
@@ -35,11 +35,14 @@ public final class PilotTest {
                     "preview-POST","preview-PUT","preview-PATCH","preview-GET","preview-DELETE","preview-HEAD","preview-OPTIONS",
                     "preview-POST","preview-PUT","preview-PATCH","download-GET",
                     "session-basic","session-header","session-query","session-denied","session-cleared","session-denied",
-                    "flow-start","flow-match","flow-start"))) {
+                    "flow-start","flow-match","flow-start","wsdl","soap11","soap-fault",
+                    "flow-start","soap12","flow-done","flow-start","soap-fault",
+                    "flow-start","soap12","flow-done","flow-start","soap-fault"))) {
                 throw new AssertionError("missing request, automatic retry, or wrong event: "+events);
             }
             if (lines.stream().anyMatch(line -> line.contains("lab-demo") || line.contains("stage-demo")
                     || line.contains("sample") || line.contains("trial") || line.contains("OUT-0268")
+                    || line.contains("GetOrder") || line.contains("Envelope") || line.contains("confirmed")
                     || line.contains("FLOW-42") || line.contains("demo-flow-42") || line.contains("orderId")
                     || line.contains("demo_session") || line.contains("dHJpYWw6") || line.contains("api_key")
                     || line.contains("DEMO-UPLOAD") || line.contains("upload-demo.bin")
@@ -48,6 +51,6 @@ public final class PilotTest {
                 throw new AssertionError("request material logged");
             }
         }
-        System.out.println("PASS 32 explicit actions, two sites, one lost receipt, form login, seven methods, multipart, binary, hex, download, Basic, API keys and cookies, response checks and variables, no automatic sends and closed listener");
+        System.out.println("PASS 45 requests across approved actions, two sites, one lost receipt, form login, seven methods, multipart, binary, hex, download, Basic, API keys and cookies, response checks and variables, WSDL and four sequential runs, no extra sends and closed listener");
     }
 }

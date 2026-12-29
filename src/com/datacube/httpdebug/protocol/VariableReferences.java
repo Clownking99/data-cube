@@ -50,6 +50,7 @@ public final class VariableReferences {
     }
 
     public static String body(RequestRecipe.BodyType type, String raw, BodySlots dynamic, Function<String,FlowValue> find) {
+        if (type.soap()) return SoapMessage.expand(type,raw,find);
         if (type == RequestRecipe.BodyType.FORM && raw.toLowerCase(Locale.ROOT).contains("%7b%7b")) {
             var fields = new ArrayList<FormBody.Field>();
             for (var field : FormBody.parse(raw)) {

@@ -1,5 +1,7 @@
 package com.datacube.httpdebug.runtime;
 
+import com.datacube.httpdebug.protocol.SoapMessage;
+import com.datacube.httpdebug.protocol.RequestRecipe.BodyType;
 import com.datacube.httpdebug.protocol.FlowValue;
 import com.datacube.httpdebug.protocol.VariableReferences;
 import com.datacube.httpdebug.protocol.JsonMessage;
@@ -34,15 +36,15 @@ public record ResponsePlan(List<Rule> rules, List<Extraction> extractions, Mode 
     }
 
     public enum Source {
-        STATUS("HTTP 状态"), HEADER("响应头"), JSON("JSON 字段"), TIME("耗时 ms"), SIZE("正文大小 B");
+        STATUS("HTTP 状态"), HEADER("响应头"), JSON("JSON 字段"), TIME("耗时 ms"), SIZE("正文大小 B"), SOAP("SOAP 字段");
         public final String label;
         Source(String label) { this.label = label; }
-        public boolean hasField() { return this==JSON || this==HEADER; }
+        public boolean hasField() { return this==JSON || this==HEADER || this==SOAP; }
         public Operator[] operators() {
             return switch (this) {
                 case STATUS -> new Operator[]{Operator.EQ,Operator.NE};
                 case TIME, SIZE -> new Operator[]{Operator.LE,Operator.LT,Operator.EQ,Operator.NE,Operator.GE,Operator.GT};
-                case HEADER -> new Operator[]{Operator.EQ,Operator.NE,Operator.CONTAINS,Operator.PRESENT,Operator.ABSENT};
+                case HEADER, SOAP -> new Operator[]{Operator.EQ,Operator.NE,Operator.CONTAINS,Operator.PRESENT,Operator.ABSENT};
                 case JSON -> Operator.values();
             };
         }
@@ -83,7 +85,7 @@ public record ResponsePlan(List<Rule> rules, List<Extraction> extractions, Mode 
         public static Rule resolve(Source source,String field,Operator op,String expected,
                                    java.util.function.Function<String,FlowValue> lookup) {
             if (!VariableReferences.present(expected)) return new Rule(source,field,op,expected);
-            if (!source.hasField()) throw new IllegalArgumentException("只有 JSON 和响应头断言可以引用变量");
+            if (!source.hasField()) throw new IllegalArgumentException("只有 JSON、SOAP 和响应头断言可以引用变量");
             var marker = expected;
             if (source==Source.JSON && marker.startsWith("\"") && marker.endsWith("\"")) {
                 marker = marker.substring(1,marker.length()-1);
@@ -109,10 +111,10 @@ public record ResponsePlan(List<Rule> rules, List<Extraction> extractions, Mode 
                 case STATUS -> {
                     if (!expected.matches("[1-5](?:[0-9]{2}|[xX]{2})")) throw new IllegalArgumentException("状态码请用 200 或 2xx 等格式");
                 }
-                case HEADER -> {
+                case HEADER, SOAP -> {
                     if (expected.length()>512 || !expected.equals(expected.strip())
                             || expected.chars().anyMatch(Character::isISOControl)) {
-                        throw new IllegalArgumentException("响应头预期值最长 512 个字符，两端不留空格");
+                        throw new IllegalArgumentException("文本预期值最长 512 个字符，两端不留空格");
                     }
                 }
                 case JSON -> {
@@ -129,7 +131,7 @@ public record ResponsePlan(List<Rule> rules, List<Extraction> extractions, Mode 
 
     public record Extraction(Source source, String field, String name) {
         public Extraction {
-            if (source==null || !source.hasField()) throw new IllegalArgumentException("请从响应头或 JSON 字段提取");
+            if (source==null || !source.hasField()) throw new IllegalArgumentException("请从响应头、SOAP 或 JSON 字段提取");
             validateField(source,field);
             FlowValue.name(name);
         }
@@ -142,8 +144,12 @@ public record ResponsePlan(List<Rule> rules, List<Extraction> extractions, Mode 
     public record Candidate(String name,FlowValue value,String reason) {
         @Override public String toString() { return name+" · "+reason; }
     }
+    public record SoapStatus(BodyType version,boolean valid,boolean fault,String description) {
+        public String heading() { return valid ? description : version.label()+(fault?" Fault":" 响应异常"); }
+        @Override public String toString() { return valid ? "SOAP 响应" : "SOAP 异常"; }
+    }
     public record Report(List<Finding> findings,List<Candidate> candidates,Business business,boolean mayExtract,
-                         Mode mode,Verdict overall,boolean hasPrimary) {
+                         Mode mode,Verdict overall,boolean hasPrimary,SoapStatus soap) {
         public Report {
             findings = List.copyOf(findings);
             candidates = List.copyOf(candidates);
@@ -167,6 +173,13 @@ public record ResponsePlan(List<Rule> rules, List<Extraction> extractions, Mode 
 
     public boolean active() { return !rules.isEmpty() || !extractions.isEmpty(); }
 
+    public void validateType(BodyType type) {
+        if (rules.stream().anyMatch(r -> r.source==Source.SOAP && !type.soap() || r.source==Source.JSON && type.soap())
+                || extractions.stream().anyMatch(e -> e.source==Source.SOAP && !type.soap() || e.source==Source.JSON && type.soap())) {
+            throw new IllegalArgumentException("请为 SOAP 请求配置 SOAP 字段，其他请求使用 JSON 字段");
+        }
+    }
+
     public void validateMethod(String method) {
         if ("HEAD".equals(method) && (rules.stream().anyMatch(r -> r.source==Source.JSON)
                 || extractions.stream().anyMatch(e -> e.source==Source.JSON))) {
@@ -186,6 +199,7 @@ public record ResponsePlan(List<Rule> rules, List<Extraction> extractions, Mode 
             case HEADER -> {
                 if (!field.matches("[a-zA-Z][a-zA-Z0-9_-]{0,95}")) throw new IllegalArgumentException("请填写一个响应头名称");
             }
+            case SOAP -> SoapMessage.checkPath(field);
             case JSON -> {
                 if (!field.startsWith("/") || field.matches(".*~(?:[^01].*|$)")) {
                     throw new IllegalArgumentException("请填 JSON 指针，如 /data/items/0/id。字段里的 ~ 和 / 分别写为 ~0 和 ~1");
@@ -250,15 +264,31 @@ public record ResponsePlan(List<Rule> rules, List<Extraction> extractions, Mode 
         return result==Verdict.PASS ? "符合预期" : "不符合预期";
     }
 
-    /** Only a complete, successful JSON response with a concrete equality can confirm a business write. */
+    /** Only a complete, successful JSON or SOAP response with a concrete equality can confirm a business write. */
     Report evaluate(ResponseRule primary,int status,HttpHeaders headers,JsonNode json,boolean complete) {
         return evaluate(primary,status,headers,json,complete,-1,-1);
     }
 
     Report evaluate(ResponseRule primary,int status,HttpHeaders headers,JsonNode json,boolean complete,long millis,int bytes) {
+        return evaluate(primary,status,headers,json,complete,millis,bytes,null,null);
+    }
+
+    Report evaluate(ResponseRule primary,int status,HttpHeaders headers,JsonNode json,boolean complete,long millis,int bytes,
+                    BodyType soapVersion,String xml) {
+        SoapMessage soap=null;
+        SoapStatus envelope=null;
+        if (soapVersion!=null) {
+            try {
+                if (xml==null || !complete) throw new IllegalArgumentException("需要完整的 UTF-8 SOAP XML 响应");
+                soap=SoapMessage.response(soapVersion,xml);
+                envelope=new SoapStatus(soapVersion,!soap.fault(),soap.fault(),soap.description());
+            } catch (IllegalArgumentException invalid) {
+                envelope=new SoapStatus(soapVersion,false,false,invalid.getMessage());
+            }
+        }
         var results = new ArrayList<Finding>();
         boolean hasPrimary = !primary.pointer().isEmpty();
-        boolean success = complete && status>=200 && status<300;
+        boolean success = complete && status>=200 && status<300 && (envelope==null || envelope.valid);
         var body = complete ? json : null;
         Verdict main = Verdict.PASS;
         if (hasPrimary) {
@@ -278,6 +308,17 @@ public record ResponsePlan(List<Rule> rules, List<Extraction> extractions, Mode 
             if (!complete || (metric && measured<0)) {
                 verdict = Verdict.UNKNOWN;
                 reason = complete ? "无测量数据" : "响应不完整";
+            } else if (rule.source==Source.SOAP) {
+                verdict=Verdict.UNKNOWN;
+                reason="无有效 SOAP 响应";
+                if (soap!=null && !soap.fault()) try {
+                    var field=soap.field(rule.field);
+                    if (!rule.op.needsValue()) verdict=verdict(field.present() == (rule.op==Operator.PRESENT));
+                    else if (field.text()!=null) verdict=verdict(rule.op==Operator.CONTAINS ? field.text().contains(rule.expected)
+                            : field.text().equals(rule.expected) != (rule.op==Operator.NE));
+                    reason=!field.present() ? "字段缺失" : verdict==Verdict.PASS ? "符合预期"
+                            : verdict==Verdict.UNKNOWN ? "非标量或 nil" : "不符合预期";
+                } catch (IllegalArgumentException ambiguous) { reason="同名字段不唯一"; }
             } else if (metric) {
                 verdict = rule.op.compare(Long.compare(measured,Long.parseLong(rule.expected)));
                 reason = measured+(rule.source==Source.TIME ? " ms" : " 字节");
@@ -286,7 +327,8 @@ public record ResponsePlan(List<Rule> rules, List<Extraction> extractions, Mode 
                 reason = reason(rule,verdict,status,headers,body);
             }
             results.add(new Finding(rule.source,rule.field,rule.op,rule.display(),verdict,reason));
-            if (rule.source==Source.JSON && rule.op==Operator.EQ && !rule.expected.strip().equals("null")) {
+            if (rule.op==Operator.EQ && (rule.source==Source.SOAP ||
+                    rule.source==Source.JSON && !rule.expected.strip().equals("null"))) {
                 equality = true;
                 verified |= verdict==Verdict.PASS;
             }
@@ -295,14 +337,16 @@ public record ResponsePlan(List<Rule> rules, List<Extraction> extractions, Mode 
         var extra = mode.evaluate(results.subList(hasPrimary ? 1 : 0,results.size()));
         var overall = main==Verdict.FAIL || extra==Verdict.FAIL ? Verdict.FAIL
                 : main==Verdict.UNKNOWN || extra==Verdict.UNKNOWN ? Verdict.UNKNOWN : Verdict.PASS;
-        var business = !success || body==null || !equality ? Business.UNKNOWN
+        if (envelope!=null && !envelope.valid) overall=envelope.fault() ? Verdict.FAIL : Verdict.UNKNOWN;
+        var business = !success || body==null && soap==null || !equality ? Business.UNKNOWN
                 : overall==Verdict.FAIL ? Business.REJECTED
                 : overall==Verdict.PASS && verified ? Business.ACCEPTED : Business.UNKNOWN;
         boolean allowed = success && overall==Verdict.PASS;
         var captures = new ArrayList<Candidate>();
         for (var rule : extractions) {
             if (!allowed) {
-                captures.add(new Candidate(rule.name,null,success ? "断言条件未满足" : "需完整 2xx 响应"));
+                captures.add(new Candidate(rule.name,null,envelope!=null && !envelope.valid ? "SOAP 响应未通过核对"
+                        : success ? "断言条件未满足" : "需完整 2xx 响应"));
                 continue;
             }
             try {
@@ -311,13 +355,16 @@ public record ResponsePlan(List<Rule> rules, List<Extraction> extractions, Mode 
                     var matches = headers.allValues(rule.field);
                     if (matches.size()!=1) throw new IllegalArgumentException(matches.isEmpty() ? "未返回此头" : "同名头不唯一");
                     value = FlowValue.string(matches.getFirst());
+                } else if (rule.source==Source.SOAP) {
+                    if (soap==null) throw new IllegalArgumentException("无有效 SOAP 响应");
+                    value=soap.field(rule.field).scalar();
                 } else value = jsonField(body,rule.field);
                 captures.add(new Candidate(rule.name,value,value.type()));
             } catch (IllegalArgumentException invalid) {
                 captures.add(new Candidate(rule.name,null,invalid.getMessage()));
             }
         }
-        return new Report(results,captures,business,allowed,mode,overall,hasPrimary);
+        return new Report(results,captures,business,allowed,mode,overall,hasPrimary,envelope);
     }
 
     private static FlowValue jsonField(JsonNode body,String pointer) {

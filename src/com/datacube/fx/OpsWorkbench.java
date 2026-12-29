@@ -1,5 +1,9 @@
 package com.datacube.fx;
 
+import com.datacube.httpdebug.protocol.RequestRecipe;
+import com.datacube.httpdebug.protocol.WsdlCatalog;
+import com.datacube.httpdebug.workspace.RequestCollections;
+import com.datacube.httpdebug.workspace.CollectionStore;
 import com.datacube.httpdebug.runtime.ApiTransport;
 import com.datacube.httpdebug.tools.ReleaseCheck;
 import com.datacube.httpdebug.workspace.ApiTemplate;
@@ -40,6 +44,8 @@ final class OpsWorkbench {
     private volatile ApiWorkspace catalog;
     final WorkspaceNavigation navigation = new WorkspaceNavigation();
     private ApiLibraryPane library;
+    private ApiCollectionPane collections;
+    private String collectionGroup="", collectionEntry="";
     final ConnectionManager connections;
     final Supplier<List<ConnConfig>> connectionSnapshot;
     final ApiTransport transport = new ApiTransport();
@@ -164,6 +170,7 @@ final class OpsWorkbench {
                             () -> page.requestClose(true), () -> {
                                 pages.remove(page);
                                 if (library == page) library = null;
+                                if (collections == page) collections = null;
                                 page.finalizeOnFx();
                             }, page::abortFromBackground);
                 }));
@@ -286,6 +293,65 @@ final class OpsWorkbench {
         if (library != null && !library.closed()) library.select(services);
     }
 
+    void wsdl(String document) {
+        navigation.requests();
+        open("WebService",() -> new ApiWsdlPane(this,document));
+    }
+
+    void wsdlRequest() {
+        navigation.requests();
+        open("读取 WSDL",() -> new ApiRequestPane(this,null,null).forWsdl());
+    }
+
+    void soap(RequestRecipe.BodyType version,WsdlCatalog.Operation operation) {
+        soap(version,operation,null);
+    }
+
+    void soap(RequestRecipe.BodyType version,WsdlCatalog.Operation operation,ApiWorkspace.Registration registration) {
+        navigation.requests();
+        open("WebService",() -> new ApiRequestPane(this,null,registration).soap(version,operation));
+    }
+
+    CollectionStore loadCollections() throws IOException { load(); return CollectionStore.open(file); }
+
+    void collections() {
+        navigation.requests();
+        if (collections==null || collections.closed() || !tabs.selectExistingContent(collections)) {
+            open("集合与场景",() -> collections=new ApiCollectionPane(this));
+        }
+    }
+
+    String collectionGroup() { return collectionGroup; }
+    String collectionEntry() { return collectionEntry; }
+
+    void rememberCollection(String group,String entry) {
+        collectionGroup=group;
+        collectionEntry=entry;
+    }
+
+    void collectionsChanged(String group,String entry) {
+        rememberCollection(group,entry);
+        if (collections!=null && !collections.closed()) collections.changed(group,entry);
+    }
+
+    void newInCollection(String group) {
+        navigation.requests();
+        open("新建请求",() -> new ApiRequestPane(this,null,site.getValue()).saved(group,null));
+    }
+
+    void openSaved(String group,RequestCollections.Entry entry) {
+        String key=entry.draft().destination().site();
+        var current=key.isEmpty()?null:workspace().snapshot().find(key).orElseThrow(
+                () -> new IllegalArgumentException("对应的服务已移除，请检查环境管理"));
+        navigation.requests();
+        open(entry.name(),() -> new ApiRequestPane(this,null,current).saved(group,entry));
+    }
+
+    void scenario(CollectionStore store,RequestCollections.Scenario scenario) {
+        navigation.requests();
+        open("运行 · "+scenario.name(),() -> new ApiScenarioPane(this,store,scenario));
+    }
+
     void focusData() { navigation.data(); }
 
     boolean selected() {
@@ -303,12 +369,14 @@ final class OpsWorkbench {
         var create = WorkspaceIcon.PLUS.on(button("ops-blank","",() -> request(null)));
         create.setTooltip(new Tooltip("新建请求"));
         create.setAccessibleText("新建请求");
-        var header = row(fill(title("请求集合")),create);
+        var header = row(fill(title("API 调试")),create);
+        var saved=navigation.link("ops-scenarios","请求集合与场景",WorkspaceIcon.FOLDER,this::collections);
+        var wsdl=navigation.link("ops-wsdl","WebService",WorkspaceIcon.GLOBE,() -> wsdl(""));
         var collection = browser.node();
         var hosts = button("ops-hosts","环境管理",() -> library(true));
         var manage = button("ops-collection","模板管理",() -> library(false));
         var history = navigation.link("ops-history-open","请求记录",WorkspaceIcon.HISTORY,this::history);
-        var apiList = column(header,fill(collection),history,new Separator(),site,wrap(hosts,manage));
+        var apiList = column(header,saved,wsdl,new Separator(),fill(collection),history,new Separator(),site,wrap(hosts,manage));
         apiList.getStyleClass().add("workspace-resources");
 
         var toolsList = scroll(column(title("调试工具"),

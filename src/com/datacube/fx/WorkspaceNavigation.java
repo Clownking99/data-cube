@@ -92,6 +92,9 @@ final class WorkspaceNavigation {
         Node content = selected.getContent();
         if (!(content instanceof OpsPage)) {
             data();
+        } else if (content instanceof ApiWsdlPane || content instanceof ApiCollectionPane || content instanceof ApiScenarioPane) {
+            requests();
+            highlight(content instanceof ApiWsdlPane?"ops-wsdl":"ops-scenarios");
         } else if (content instanceof ApiRequestPane || content instanceof ApiLibraryPane
                 || content instanceof ApiBundlePane || content instanceof ApiCurlPane || content instanceof OpsHistoryPane) {
             requests();

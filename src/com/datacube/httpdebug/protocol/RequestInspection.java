@@ -33,6 +33,9 @@ public record RequestInspection(String overview, String signingInput) {
         String cookie = frozen.headers().get("Cookie");
         if (cookie != null) out.append("\nCookie  ").append(cookie.split("; ").length).append(" 项 · 值已隐藏");
         if (!frozen.contentType().isEmpty()) out.append("\nContent-Type  ").append(frozen.contentType()).append(" · 自动生成");
+        if (recipe.bodyType()==RequestRecipe.BodyType.SOAP11) {
+            out.append("\nSOAPAction  ").append(frozen.headers().get("SOAPAction")).append(" · 自动生成");
+        }
         for (var header : recipe.headers()) {
             boolean included = rule.parts().stream().anyMatch(p -> p.equalsIgnoreCase("header:"+header.name()));
             out.append('\n').append(header.name()).append("  业务头 · ").append(included ? "参与签名" : "不参与签名");

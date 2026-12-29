@@ -2,6 +2,8 @@ package com.datacube.fx;
 
 import com.datacube.httpdebug.runtime.ResponsePlan;
 import com.datacube.httpdebug.workspace.VariableStore;
+import com.datacube.httpdebug.workspace.RequestDraft;
+import com.datacube.httpdebug.protocol.RequestRecipe.ResponseRule;
 import javafx.scene.control.*;
 import javafx.scene.layout.*;
 import java.util.*;
@@ -27,7 +29,7 @@ final class ApiResponseRules {
                 row(fill(title("响应断言")),mode,check),rows,
                 hint("组合只作用于启用的附加断言。上方成功条件如已填写，始终要通过。状态可填 2xx，JSON 字符串用双引号。"),
                 row(fill(title("提取到变量")),capture),fields,
-                hint("从 JSON 或响应头提取。收到完整的 2xx 响应且断言通过后，在「断言与提取」核对并保存。"));
+                hint("可提取 JSON、响应头或 SOAP 字段。SOAP 路径从 Body 下一级开始，如 /GetResponse/id。收到完整的 2xx 响应且断言通过后，在「断言与提取」核对并保存。"));
         panel.getStyleClass().add("api-flow-rules");
         refresh();
     }
@@ -69,16 +71,41 @@ final class ApiResponseRules {
         show(list,!entries.isEmpty());
     }
 
-    ResponsePlan plan(String method,VariableStore.Use use) {
-        var rules = new ArrayList<Rule>();
+    RequestDraft.Checks snapshot(ResponseRule primary) {
+        var rules = new ArrayList<RequestDraft.Check>();
         var extractions = new ArrayList<Extraction>();
-        for (var item : checks) if (item.enabled.isSelected()) rules.add(Rule.resolve(item.source.getValue(),
+        for (var item : checks) if (item.enabled.isSelected()) rules.add(new RequestDraft.Check(item.source.getValue(),
                 item.source.getValue().hasField() ? item.location.getText() : "",item.test.getValue(),
-                item.test.getValue().needsValue() ? item.value.getText() : "",name -> ApiVariables.resolve(use,name)));
+                item.test.getValue().needsValue() ? item.value.getText() : ""));
         for (var item : captures) if (item.enabled.isSelected()) {
             extractions.add(new Extraction(item.source.getValue(),item.location.getText(),item.value.getText()));
         }
-        var plan = new ResponsePlan(rules,extractions,mode.getValue());
+        return new RequestDraft.Checks(primary,mode.getValue(),rules,extractions);
+    }
+
+    void load(RequestDraft.Checks saved) {
+        reset();
+        mode.setValue(saved.mode());
+        for (var rule:saved.rules()) {
+            var entry=new Entry(false);
+            entry.source.setValue(rule.source());
+            entry.test.setValue(rule.operator());
+            entry.location.setText(rule.field());
+            entry.value.setText(rule.expected());
+            checks.add(entry);
+        }
+        for (var capture:saved.captures()) {
+            var entry=new Entry(true);
+            entry.source.setValue(capture.source());
+            entry.location.setText(capture.field());
+            entry.value.setText(capture.name());
+            captures.add(entry);
+        }
+        refresh();
+    }
+
+    ResponsePlan plan(String method,VariableStore.Use use) {
+        var plan=snapshot(ResponseRule.NONE).resolve(name -> ApiVariables.resolve(use,name));
         plan.validateMethod(method);
         return plan;
     }
@@ -94,7 +121,7 @@ final class ApiResponseRules {
 
         Entry(boolean extraction) {
             this.extraction = extraction;
-            var types = extraction ? new Source[]{Source.JSON,Source.HEADER} : Source.values();
+            var types = extraction ? new Source[]{Source.JSON,Source.HEADER,Source.SOAP} : Source.values();
             source = choice(null,extraction || !checks.isEmpty() ? Source.JSON : Source.STATUS,types,v->v.label);
             enabled.setSelected(true);
             enabled.setAccessibleText(extraction ? "启用此提取规则" : "启用此断言");
@@ -104,9 +131,9 @@ final class ApiResponseRules {
             test.setAccessibleText("比较方式");
             test.setMinWidth(102);
             test.setPrefWidth(108);
-            location.setAccessibleText("JSON 指针或响应头名");
+            location.setAccessibleText("JSON 指针、SOAP 路径或响应头名");
             value.setAccessibleText(extraction ? "变量名" : "断言预期值");
-            if (!extraction) value.setTooltip(new Tooltip("JSON 或响应头可以用 {{变量名}} 核对上一条请求的值。请先启用本页引用。"));
+            if (!extraction) value.setTooltip(new Tooltip("JSON、SOAP 或响应头可以用 {{变量名}} 核对上一条请求的值。请先启用本页引用。"));
             remove = button(null,"删除",() -> {
                 (extraction ? captures : checks).remove(this);
                 refresh();
@@ -136,7 +163,7 @@ final class ApiResponseRules {
             test.setValue(source.getValue().operators()[0]);
             show(test,!extraction);
             show(location,source.getValue().hasField());
-            location.setPromptText(source.getValue()==Source.HEADER ? "X-Request-Id" : "/data/id");
+            location.setPromptText(source.getValue()==Source.HEADER ? "X-Request-Id" : source.getValue()==Source.SOAP ? "/QueryResponse/id" : "/data/id");
             update();
         }
 
@@ -147,6 +174,7 @@ final class ApiResponseRules {
                 case TIME -> "毫秒，如 500";
                 case SIZE -> "字节，如 1024";
                 case HEADER -> "响应头值";
+                case SOAP -> "元素文本，无引号";
                 case JSON -> "如 0、true、\"OK\"";
             });
         }

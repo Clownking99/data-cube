@@ -73,6 +73,7 @@ public final class ApiTransport {
             this.request = java.util.Objects.requireNonNull(request);
             this.plan = java.util.Objects.requireNonNull(plan);
             plan.validateMethod(request.method());
+            plan.validateType(request.bodyType());
             if (plan.active() && service.environment()==Environment.PRODUCTION) {
                 throw new IllegalArgumentException("生产查询只使用已核准的业务条件");
             }

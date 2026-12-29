@@ -60,6 +60,15 @@ final class ApiManualAuth {
         return auth.getValue() == Auth.API_KEY && place.getValue().equals("Query") ? Auth.API_KEY_QUERY : auth.getValue();
     }
 
+    void load(Auth type,String header) {
+        auth.setValue(type==Auth.API_KEY_QUERY ? Auth.API_KEY : type);
+        clear();
+        if (type==Auth.API_KEY_QUERY || type==Auth.API_KEY) {
+            place.setValue(type==Auth.API_KEY_QUERY ? "Query" : "Header");
+            name.setText(header);
+        }
+    }
+
     String keyName() { return auth.getValue() == Auth.API_KEY ? name.getText() : ""; }
 
     Authorization read(String signingKey) {

@@ -1,6 +1,7 @@
 package com.datacube.fx;
 
 import com.datacube.httpdebug.protocol.JsonMessage;
+import com.datacube.httpdebug.protocol.SoapMessage;
 import com.datacube.httpdebug.runtime.*;
 import com.datacube.httpdebug.workspace.VariableStore.*;
 import javafx.scene.control.*;
@@ -26,11 +27,13 @@ final class ApiResponseFlow {
     private final Button save, nextRequest;
     private final TextField pointer = input("api-extract-pointer","/data/id");
     private final TextField name = input("api-extract-name","变量名");
+    private final Label sourceName=label("从本次 JSON 提取");
+    private final Label soapStatus=label("");
     private final VBox manual;
     private final Tab tab;
     private Report report;
     private Scope scope;
-    private ResponseContent json;
+    private ResponseContent entity;
     private boolean stale;
 
     ApiResponseFlow(OpsPage page, OpsWorkbench owner, ApiResponseViewer viewer, Supplier<Scope> destination,
@@ -55,8 +58,10 @@ final class ApiResponseFlow {
         name.setAccessibleText("新变量名");
         name.setPrefColumnCount(10);
         name.setMaxWidth(190);
-        manual = new VBox(6,label("从本次 JSON 提取"),row(fill(pointer),name,extract));
-        var panel = column(counts,results,row(fill(candidates),save),manual,row(fill(message),nextRequest));
+        manual = new VBox(6,sourceName,row(fill(pointer),name,extract));
+        soapStatus.setId("api-soap-response");
+        soapStatus.setWrapText(true);
+        var panel = column(soapStatus,counts,results,row(fill(candidates),save),manual,row(fill(message),nextRequest));
         panel.disableProperty().bind(page.busyProperty());
         tab = tab("断言与提取",scroll(panel));
         tab.setId("api-flow-result-tab");
@@ -66,7 +71,7 @@ final class ApiResponseFlow {
     Tab view() { return tab; }
     void clear() {
         report=null;
-        json=null;
+        entity=null;
         scope=null;
         stale=false;
         pointer.setText("");
@@ -74,19 +79,21 @@ final class ApiResponseFlow {
         candidates.setText("");
         results.getChildren().clear();
         counts.setText("尚未收到响应");
+        soapStatus.setText("");
+        show(soapStatus,false);
         tab.setText("断言与提取");
         show(save,false);
         show(nextRequest,false);
         show(candidates,false);
         show(manual,false);
-        message.setText("发送前可在「业务判断」添加断言和提取规则。收到完整 JSON 后，也可以直接指定字段。");
+        message.setText("发送前可在「业务判断」添加断言和提取规则。收到完整 JSON 或 SOAP 响应后，也可以直接指定字段。");
     }
 
     void invalidate() {
         if (report==null || stale) return;
         stale=true;
         scope=null;
-        json=null;
+        entity=null;
         report=null;
         show(save,false);
         show(nextRequest,false);
@@ -105,12 +112,23 @@ final class ApiResponseFlow {
         }
         report=next;
         scope=source;
+        boolean soap=next.soap()!=null;
+        if (soap) {
+            soapStatus.setText(next.soap().description());
+            soapStatus.getStyleClass().removeAll("ops-warning","api-check-pass");
+            soapStatus.getStyleClass().add(next.soap().valid()?"api-check-pass":"ops-warning");
+            show(soapStatus,true);
+        }
+        sourceName.setText(soap?"从 SOAP Body 下一级提取 · 不写前缀，重名用 [1]":"从本次 JSON 提取");
+        pointer.setAccessibleText(soap?"SOAP 字段路径":"从响应中提取的 JSON 指针");
+        pointer.setPromptText(soap?"/GetResponse/id":"/data/id");
         int total=next.findings().size();
         int passed=next.count(Verdict.PASS);
         int failed=next.count(Verdict.FAIL);
         int unknown=next.count(Verdict.UNKNOWN);
         boolean any = next.mode()==Mode.ANY && total>(next.hasPrimary() ? 1 : 0);
-        if (total>0) tab.setText("断言与提取 "+(any ? next.overall().label : passed+"/"+total));
+        if (soap && !next.soap().valid()) tab.setText("断言与提取 "+next.overall().label);
+        else if (total>0) tab.setText("断言与提取 "+(any ? next.overall().label : passed+"/"+total));
         counts.setText(total==0 ? "本次未设置断言" : "通过 "+passed+"    ·    未通过 "+failed+"    ·    无法判断 "+unknown
                 +(any ? "    ·    附加断言满足任一，综合"+next.overall().label : ""));
         int index=0;
@@ -145,7 +163,7 @@ final class ApiResponseFlow {
                     .collect(java.util.stream.Collectors.joining("\n")));
             show(candidates,true);
         }
-        if (next.mayExtract() && result.state()==ExchangeResult.State.RESPONSE) json=result.content();
+        if (next.mayExtract() && (soap && next.soap().valid() || result.state()==ExchangeResult.State.RESPONSE)) entity=result.content();
         refreshEligibility();
     }
 
@@ -154,15 +172,16 @@ final class ApiResponseFlow {
         var next = report;
         boolean available = current.getAsBoolean();
         show(save,available && next.canSave());
-        show(manual,available && json!=null);
-        message.setText(!next.mayExtract() ? "仅完整 2xx 响应且断言条件满足时可以提取。"
+        show(manual,available && entity!=null);
+        message.setText(next.soap()!=null && !next.soap().valid() ? "本次未提取变量。可在「响应正文」核对原始报文。"
+                : !next.mayExtract() ? "仅完整 2xx 响应且断言条件满足时可以提取。"
                 : !available ? "写入结果待核对。请查明处理状态，解锁后再提取。"
                 : !next.candidates().isEmpty() && !next.canSave() ? "有字段无法提取，整批未保存。"
-                : json==null && !next.canSave() ? "无可提取的 JSON。若需响应头，请在发送前添加提取规则。"
+                : entity==null && !next.canSave() ? "无可提取的 JSON。若需响应头，请在发送前添加提取规则。"
                 : "尚未保存。只提取业务字段。变量仅保存在本窗口，可在同一服务的「变量」页引用。");
     }
 
-    boolean canSelect() { return json!=null && current.getAsBoolean(); }
+    boolean canSelect() { return entity!=null && current.getAsBoolean(); }
 
     void prepare(String field) {
         if (!canSelect()) throw new IllegalArgumentException("本次响应无法提取，请核对断言和目标");
@@ -185,11 +204,13 @@ final class ApiResponseFlow {
 
     private void select() {
         requireCurrent(report);
-        if (json==null) throw new IllegalArgumentException("本次无可提取的 JSON");
-        var field = new Extraction(Source.JSON,pointer.getText(),name.getText());
-        var content = json;
+        if (entity==null) throw new IllegalArgumentException("本次无可提取的 JSON");
+        var field = new Extraction(report.soap()!=null?Source.SOAP:Source.JSON,pointer.getText(),name.getText());
+        var content = entity;
         var selected = report;
-        page.calculate("正在读取本次响应 · 不会重发",() -> ResponsePlan.extractJson(content,field.field()),value -> {
+        page.calculate("正在读取本次响应 · 不会重发",() -> selected.soap()==null
+                ? ResponsePlan.extractJson(content,field.field())
+                : SoapMessage.response(selected.soap().version(),JsonMessage.decode(content.fileBytes())).field(field.field()).scalar(),value -> {
             if (!name.getText().equals(field.name()) || !pointer.getText().equals(field.field())) {
                 throw new IllegalArgumentException("提取目标已变化，请重新核对");
             }

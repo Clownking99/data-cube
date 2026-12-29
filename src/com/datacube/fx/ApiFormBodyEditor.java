@@ -177,6 +177,15 @@ final class ApiFormBodyEditor {
         entries.clear();
     }
 
+    void load(String raw) {
+        var fields=FormBody.parse(raw);
+        clearRows();
+        for (var field:fields) insert(field);
+        setWire("");
+        showTable(true);
+        changed.run();
+    }
+
     void reset() {
         dispose();
         insert(null);

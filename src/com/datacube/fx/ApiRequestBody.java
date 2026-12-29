@@ -2,6 +2,8 @@ package com.datacube.fx;
 
 import com.datacube.httpdebug.protocol.RequestRecipe.BodyType;
 import com.datacube.httpdebug.protocol.UploadBody;
+import com.datacube.httpdebug.protocol.SoapMessage;
+import javafx.scene.control.TextField;
 import javafx.beans.binding.BooleanBinding;
 import javafx.scene.Node;
 import javafx.scene.control.Button;
@@ -16,14 +18,7 @@ import static com.datacube.fx.OpsUi.*;
 
 /** Each format owns its draft. A body-capable method sends only the active format. */
 final class ApiRequestBody {
-    private final ComboBox<BodyType> type = choice("api-body-type",BodyType.JSON,BodyType.values(),t -> switch (t) {
-        case JSON -> "JSON";
-        case FORM -> "URL 表单";
-        case TEXT -> "纯文本";
-        case XML -> "XML";
-        case MULTIPART -> "文件表单";
-        case BINARY -> "二进制";
-    });
+    private final ComboBox<BodyType> type = choice("api-body-type",BodyType.JSON,BodyType.values(),BodyType::label);
     private final EnumMap<BodyType,ApiMessageEditor> messages = new EnumMap<>(BodyType.class);
     private final EnumMap<BodyType,ApiUploadEditor> uploads = new EnumMap<>(BodyType.class);
     private final OpsPage page;
@@ -31,8 +26,11 @@ final class ApiRequestBody {
     private final FlowPane tools;
     private final VBox panel;
     private ApiFormBodyEditor form;
+    private final Runnable wsdl;
+    private final EnumMap<BodyType,TextField> actions = new EnumMap<>(BodyType.class);
 
-    ApiRequestBody(OpsPage page,Runnable changed,Button parameters,boolean fixed) {
+    ApiRequestBody(OpsPage page,Runnable changed,Button parameters,boolean fixed,Runnable wsdl) {
+        this.wsdl=wsdl;
         this.page = page;
         this.changed = changed;
         type.setAccessibleText("请求正文格式");
@@ -46,7 +44,7 @@ final class ApiRequestBody {
                 });
             }
         });
-        type.setPrefWidth(104);
+        type.setPrefWidth(111);
         type.setMaxWidth(112);
         show(type,!fixed);
         type.setDisable(fixed);
@@ -70,6 +68,25 @@ final class ApiRequestBody {
                     ? new ApiMultipartEditor(page,changed) : new ApiBinaryEditor(page,changed));
             tools.getChildren().addAll(editor.actions());
             panel.getChildren().addAll(fill(editor),editor.facts);
+        } else if (current.soap()) {
+            var message=messages.computeIfAbsent(current,t -> new ApiMessageEditor(page,
+                    t==BodyType.SOAP11?"api-soap11-body":"api-soap12-body",changed,
+                    t==BodyType.SOAP11?"SOAP 1.1":"SOAP 1.2","输入完整 Envelope，或通过 WSDL 生成示例"));
+            var action=actions.computeIfAbsent(current,t -> {
+                var field=input(t==BodyType.SOAP11?"api-soap11-action":"api-soap12-action",
+                        t==BodyType.SOAP11 ? "SOAPAction，不带引号" : "可选绝对 URI，随 Content-Type 发送");
+                field.textProperty().addListener((o,a,b) -> changed.run());
+                return field;
+            });
+            tools.getChildren().addAll(message.actions());
+            var example=button("api-soap-example","示例",() -> page.attempt(() -> {
+                if ((!message.raw().isEmpty() || !action.getText().isEmpty()) &&
+                        !confirm(page,"替换 SOAP 草稿","仅替换当前版本的 Action 和报文。","载入示例")) return;
+                action.setText("urn:datacube:GetOrder");
+                message.load(SoapMessage.envelope(current,"    <GetOrder xmlns=\"urn:datacube\">\n      <id>FLOW-42</id>\n      <qty>7</qty>\n    </GetOrder>"));
+            }));
+            panel.getChildren().addAll(row(label(current==BodyType.SOAP11?"SOAPAction":"Action"),fill(action),example,
+                    button("api-soap-wsdl","WSDL…",wsdl)),fill(message.area()),message.facts());
         } else if (current == BodyType.FORM) {
             if (form == null) form = new ApiFormBodyEditor(changed);
             tools.getChildren().addAll(form.actions());
@@ -99,6 +116,16 @@ final class ApiRequestBody {
         return data;
     }
 
+    String action() { return type().soap() ? actions.get(type()).getText() : ""; }
+
+    void load(BodyType format,String value,String soapAction) {
+        if (format.opaque()) throw new IllegalArgumentException("文件或二进制材料请在当前标签重新选择");
+        type.setValue(format);
+        if (format==BodyType.FORM) form.load(value);
+        else messages.get(format).load(value);
+        if (format.soap()) actions.get(format).setText(soapAction);
+    }
+
     void loadJson(String value) {
         type.setValue(BodyType.JSON);
         messages.get(BodyType.JSON).load(value);
@@ -108,12 +135,14 @@ final class ApiRequestBody {
         loadJson("");
         clearUploads();
         if (form != null) form.reset();
+        actions.values().forEach(TextField::clear);
         for (var entry : messages.entrySet()) if (entry.getKey() != BodyType.JSON) entry.getValue().load("");
     }
 
     void dispose() {
         clearUploads();
         uploads.clear();
+        actions.values().forEach(TextField::clear);
         if (form != null) form.dispose();
         messages.values().forEach(ApiMessageEditor::dispose);
     }
