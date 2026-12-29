@@ -18,6 +18,7 @@ import static com.datacube.fx.OpsUi.*;
 
 /** Review an untrusted document in its own tab. Only the selected definitions can reach the local store. */
 final class ApiImportPane extends OpsPage {
+    static final String TAB_TITLE="导入 · 接口文档";
     private final OpsWorkbench workbench;
     private final TextArea source=text("import-source","拖入一份本机文件，或粘贴 OpenAPI、Swagger、Postman 集合或一条 cURL 命令",14);
     private final TextArea details=view("import-preview","选中接口后在这里核对地址、正文和变量",10);
@@ -179,7 +180,7 @@ final class ApiImportPane extends OpsPage {
     }
 
     private void invalidate() {
-        if (tab!=null && catalog!=null) { tab.setText("导入接口");tab.setTooltip(null); }
+        if (tab!=null && catalog!=null) { tab.setText(TAB_TITLE);tab.setTooltip(null); }
         revision++;
         catalog=null;
         store=null;
@@ -221,6 +222,7 @@ final class ApiImportPane extends OpsPage {
             filter();
             pages.getTabs().getLast().setDisable(false);
             pages.getSelectionModel().selectLast();
+            layoutPreview();
             var count=doc.rows().stream().filter(Row::supported).count();
             var report=doc.format()+"   ·   "+count+" 可导入   ·   "+(doc.rows().size()-count)+" 需手动处理";
             if (doc.notices().isEmpty()) status(report+"   ·   未发送，未保存");
@@ -229,6 +231,20 @@ final class ApiImportPane extends OpsPage {
                 notice.setTooltip(new Tooltip(String.join("\n",doc.notices())));
             }
         });
+    }
+
+    private void layoutPreview() {
+        var scene=getScene();
+        if (scene==null || scene.getWindow()==null) return;
+        // The first layout of the selected inner tab may leave its list graphics at zero width.
+        // Invalidate the enclosing tab once after that pass, including when import completes before the next pulse.
+        scene.addPostLayoutPulseListener(new Runnable() {
+            @Override public void run() {
+                scene.removePostLayoutPulseListener(this);
+                if (!closed() && getScene()==scene) requestLayout();
+            }
+        });
+        javafx.application.Platform.requestNextPulse();
     }
 
     private void filter() {

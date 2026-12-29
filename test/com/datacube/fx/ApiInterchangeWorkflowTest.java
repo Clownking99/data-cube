@@ -141,7 +141,7 @@ class ApiInterchangeWorkflowTest {
             var input=field(page,"import-source");
             assertEquals(yaml.replace("\r\n","\n"),input.getText());
             input.clear();
-            assertEquals("导入接口",tab.getText());
+            assertEquals("导入 · 接口文档",tab.getText());
             input.replaceText(0,0,yaml.replace("orders","ord\0ers"));
             assertTrue(input.getText().isEmpty());
             assertTrue(page.notice.getText().contains("控制字符"),page.notice.getText());
@@ -202,6 +202,82 @@ class ApiInterchangeWorkflowTest {
         idle(page);
         assertTrue(call(() -> page.notice.getText().contains("JSON")),page.notice.getText());
         assertFalse(Files.exists(CollectionStore.location(file)));
+    }
+
+    @Test void firstPreviewAndQuickSelectDisplayTheSameRequestsAsTheSelection() throws Exception {
+        var stage=call(() -> {
+            var window=new javafx.stage.Stage();
+            window.setOpacity(0);
+            var scene=tabs.getScene();
+            new ThemeManager(new com.datacube.config.AppSettings()).applyTo(scene);
+            window.setScene(scene);
+            window.show();
+            return window;
+        });
+        try {
+            var page=idle(call(() -> {
+                owner.importRequests("");
+                var pane=active(ApiImportPane.class);
+                menu(pane,"import-examples","import-postman");
+                return pane;
+            }));
+            afterLayout();
+            fx(() -> {
+                checkVisibleRows(page,false);
+                field(page,"import-search").setText("订单");
+                click(page,"import-all");
+                find(page,"import-rows",ListView.class).getSelectionModel().select(1);
+            });
+            afterLayout();
+            fx(() -> {
+                checkVisibleRows(page,true);
+                var pretty=find(page,"import-pretty",CheckBox.class);
+                var title=find(page,"import-summary",Label.class);
+                assertTrue(pretty.isVisible() && pretty.getLayoutX()>=title.getLayoutX()+title.getWidth());
+            });
+        } finally {
+            fx(stage::hide);
+        }
+    }
+
+    private void afterLayout() throws Exception {
+        var ready=new CountDownLatch(1);
+        fx(() -> {
+            var scene=tabs.getScene();
+            scene.addPostLayoutPulseListener(new Runnable() {
+                @Override public void run() {
+                    scene.removePostLayoutPulseListener(this);
+                    ready.countDown();
+                }
+            });
+            javafx.application.Platform.requestNextPulse();
+        });
+        assertTrue(ready.await(5,TimeUnit.SECONDS),"no layout pulse");
+    }
+
+    private static void checkVisibleRows(ApiImportPane page,boolean selected) {
+        var list=find(page,"import-rows",ListView.class);
+        var found=new HashSet<Integer>();
+        for (var node:list.lookupAll(".list-cell")) {
+            if (!(node instanceof ListCell<?> cell) || cell.isEmpty() || !cell.isVisible() || cell.getIndex()>1) continue;
+            var item=(ApiImport.Row)cell.getItem();
+            var graphic=cell.getGraphic();
+            assertNotNull(graphic);
+            for (var value:List.of(item.name(),item.method(),item.path())) {
+                assertTrue(graphic.lookupAll(".label").stream().anyMatch(n -> n instanceof Label label
+                        && value.equals(label.getText()) && label.isVisible() && label.getWidth()>0 && label.getHeight()>0),value);
+            }
+            var pick=(CheckBox)graphic.lookup("#import-pick-"+item.number());
+            assertNotNull(pick);
+            assertEquals(selected,pick.isSelected());
+            found.add(cell.getIndex());
+        }
+        assertEquals(Set.of(0,1),found);
+        var counter=find(page,"import-count",Label.class);
+        var expected=selected?"显示 2   ·   已选 2":"显示 3   ·   已选 0";
+        // A stale skin used to keep showing the previous count after the label property changed.
+        assertTrue(counter.lookupAll(".text").stream().anyMatch(n -> n instanceof javafx.scene.text.Text text
+                && text.isVisible() && expected.equals(text.getText())),expected);
     }
 
     @Test void cancelThenSaveSelectedSubsetAndReopenAsAnExport() throws Exception {

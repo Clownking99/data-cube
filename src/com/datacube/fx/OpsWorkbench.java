@@ -295,7 +295,7 @@ final class OpsWorkbench {
 
     void importRequests(String document) {
         navigation.requests();
-        open("导入接口",() -> new ApiImportPane(this,document));
+        open(ApiImportPane.TAB_TITLE,() -> new ApiImportPane(this,document));
     }
 
     void documentRequest() {
