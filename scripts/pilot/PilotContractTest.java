@@ -1,6 +1,8 @@
 package com.datacube.fx;
 
 import com.datacube.httpdebug.workspace.ApiWorkspace;
+import com.datacube.httpdebug.runtime.ResponsePlan.Operator;
+import com.datacube.httpdebug.runtime.ResponsePlan.Source;
 import com.datacube.httpdebug.protocol.RequestRecipe.Auth;
 import com.datacube.httpdebug.protocol.RequestRecipe.BodyType;
 import com.datacube.httpdebug.workspace.ServiceBinding;
@@ -350,7 +352,7 @@ public final class PilotContractTest {
                             +",\"sha256\":\""+hash+"\"}";
                     check(expected.equals(input(draft,"api-response").getText()),"receipt mismatch "+method);
                 }
-                tab(draft,"api-results",4);
+                selectTab(draft,"api-results","api-timing-tab");
                 for (String phase : List.of("prepare","wait","read")) {
                     check(ui(draft,"api-timing-"+phase,Label.class).getText().endsWith(" ms"),"timing "+phase);
                 }
@@ -360,6 +362,104 @@ public final class PilotContractTest {
         exerciseUploads(draft);
         exerciseDownload();
         exerciseSession();
+        exerciseFlow();
+    }
+
+    private static void selectTab(ApiRequestPane page,String group,String id) {
+        var tabs = ui(page,group,TabPane.class);
+        tabs.getSelectionModel().select(tabs.getTabs().stream().filter(t -> id.equals(t.getId())).findFirst().orElseThrow());
+    }
+
+    private static ApiRequestPane flowDraft(String method,String path) throws Exception {
+        var draft = fx(() -> {
+            ops.request(null,initial.services().getFirst());
+            return selected();
+        });
+        settle(draft);
+        fx(() -> {
+            choose(draft,"api-method",method);
+            choose(draft,"api-risk",ServiceBinding.Risk.QUERY);
+            input(draft,"api-path").setText(path);
+            selectTab(draft,"api-editor","api-outcome-tab");
+            input(draft,"api-success-pointer").setText("/code");
+            input(draft,"api-success").setText("0");
+            return null;
+        });
+        return draft;
+    }
+
+    private static void exerciseFlow() throws Exception {
+        var first = flowDraft("GET","/api/v1/flow/start");
+        fx(() -> {
+            for (int i=0;i<3;i++) ui(first,"api-check-add",Button.class).fire();
+            input(first,"api-check-0-value").setText("200");
+            input(first,"api-check-1-field").setText("/data/qty");
+            choose(first,"api-check-1-operator",Operator.GE);
+            input(first,"api-check-1-value").setText("1");
+            choose(first,"api-check-2-source",Source.HEADER);
+            input(first,"api-check-2-field").setText("X-Trace-Id");
+            choose(first,"api-check-2-operator",Operator.PRESENT);
+            for (int i=0;i<3;i++) ui(first,"api-capture-add",Button.class).fire();
+            input(first,"api-capture-0-field").setText("/data/orderId");
+            input(first,"api-capture-0-value").setText("orderId");
+            input(first,"api-capture-1-field").setText("/data/qty");
+            input(first,"api-capture-1-value").setText("qty");
+            choose(first,"api-capture-2-source",Source.HEADER);
+            input(first,"api-capture-2-field").setText("X-Trace-Id");
+            input(first,"api-capture-2-value").setText("trace");
+            return null;
+        });
+        act(first,"api-send",new Step("联调"));
+        fx(() -> {
+            check(ui(first,"api-check-counts",Label.class).getText().contains("通过 4"),"four checks");
+            check(ui(first,"api-capture-save",Button.class).isVisible(),"save candidates");
+            ui(first,"api-capture-save",Button.class).fire();
+            check(ui(first,"api-extract-state",Label.class).getText().contains("已保存"),"saved");
+            input(first,"api-extract-pointer").setText("/data/active");
+            input(first,"api-extract-name").setText("active");
+            return null;
+        });
+        act(first,"api-extract-save");
+        var next = flowDraft("POST","/api/v1/flow/orders/{{orderId}}");
+        fx(() -> {
+            selectTab(next,"api-editor","api-variables-tab");
+            check(!ui(next,"api-variables-enable",CheckBox.class).isSelected(),"variables default off");
+            check(ui(next,"api-variable-scope",Label.class).getText().contains("4 项"),"saved variables");
+            ui(next,"api-variable-0-query",Button.class).fire();
+            selectTab(next,"api-editor","api-outcome-tab");
+            ui(next,"api-check-add",Button.class).fire();
+            choose(next,"api-check-0-source",Source.JSON);
+            input(next,"api-check-0-field").setText("/orderId");
+            input(next,"api-check-0-value").setText("{{orderId}}");
+            ui(next,"api-check-add",Button.class).fire();
+            choose(next,"api-check-1-source",Source.HEADER);
+            input(next,"api-check-1-field").setText("X-Trace-Id");
+            input(next,"api-check-1-value").setText("{{trace}}");
+            selectTab(next,"api-editor","api-headers-tab");
+            input(next,"api-headers").setText("X-Trace-Id: {{trace}}");
+            selectTab(next,"api-editor","api-body-tab");
+            input(next,"api-body").setText("{\"orderId\":\"{{orderId}}\",\"qty\":\"{{qty}}\",\"active\":\"{{active}}\"}");
+            return null;
+        });
+        act(next,"api-preflight");
+        check(fx(() -> input(next,"api-material").getText().contains("已引用变量")),"variable preview");
+        act(next,"api-send",new Step("联调"));
+        fx(() -> {
+            check(result(next).contains("业务通过") && input(next,"api-response").getText().contains("matched"),"typed roundtrip");
+            check(ui(next,"api-check-counts",Label.class).getText().contains("通过 3"),"cross-request expectations");
+            check(input(next,"api-path").getText().endsWith("?orderId={{orderId}}"),"draft keeps placeholders");
+            check(!input(next,"api-handoff").getText().contains("FLOW-42"),"handoff");
+            tabs.getSelectionModel().select(tabs.getTabs().stream().filter(t -> t.getContent()==first).findFirst().orElseThrow());
+            input(first,"api-check-1-value").setText("8");
+            return null;
+        });
+        act(first,"api-send",new Step("联调"));
+        fx(() -> {
+            check(ui(first,"api-check-counts",Label.class).getText().contains("未通过 1"),"negative check");
+            check(!ui(first,"api-capture-save",Button.class).isVisible(),"failed checks prevent saving");
+            return null;
+        });
+        System.out.println("PASS four assertions, three mapped fields, one manual selection, typed cross-tab reuse and failed check");
     }
 
     private static void cookieTab(ApiRequestPane page) {
@@ -609,6 +709,7 @@ public final class PilotContractTest {
             exerciseDrafts();
             check(fx(shell::shutdownAsync).toCompletableFuture().get(20,TimeUnit.SECONDS)==ShutdownOutcome.COMPLETED,
                     "shutdown incomplete");
+            check(ops.variables.inventory().count()==0,"application retained session variables after close");
             check(before.equals(Files.readString(file)),"workspace changed");
             System.out.println("PASS associated lookup, protected transfer, status isolation, typed status and log notes, no workspace writes");
         } finally { Platform.exit(); }

@@ -136,6 +136,14 @@ public record ExchangeResult(Instant started, long millis, int httpStatus, State
 
     static ExchangeResult read(Instant start, ExchangeTiming timing, int status, HttpHeaders headers,
                                ResponseBody body, RequestRecipe.Frozen frozen, java.util.Optional<javax.net.ssl.SSLSession> session) {
+        return analyze(start,timing,status,headers,body,frozen,session,ResponsePlan.NONE).result();
+    }
+
+    record Analysis(ExchangeResult result, ResponsePlan.Report report) {}
+
+    static Analysis analyze(Instant start, ExchangeTiming timing, int status, HttpHeaders headers,
+                            ResponseBody body, RequestRecipe.Frozen frozen, java.util.Optional<javax.net.ssl.SSLSession> session,
+                            ResponsePlan plan) {
         // For HEAD, Content-Type, Content-Length and Content-Encoding describe the resource, not a received body.
         var action = RequestMethod.parse(frozen.method());
         boolean metadata = (action == RequestMethod.HEAD || action.metadata() && body.value().length == 0)
@@ -143,11 +151,13 @@ public record ExchangeResult(Instant started, long millis, int httpStatus, State
         var payload = metadata ? new Payload(State.METADATA,"",null) : decode(headers,body);
         boolean allowedHeaders = payload.state != State.HEADERS;
         var content = ResponseContent.capture(status,headers,body,payload);
-        var business = content != null && !content.partial() && status < 300 && payload.state == State.RESPONSE
-                ? frozen.response().assess(payload.json) : RequestRecipe.Business.UNKNOWN;
-        return new ExchangeResult(start, timing.millis(), status, payload.state, true, true, business,
+        boolean complete = allowedHeaders && !body.truncated() && !ResponseContent.partial(status,headers);
+        var report = plan.evaluate(frozen.response(),status,headers,content == null ? null : payload.json,complete,
+                timing.millis(),body.value().length);
+        var result = new ExchangeResult(start, timing.millis(), status, payload.state, true, true, report.business(),
                 Snapshot.from(frozen, allowedHeaders ? ReleaseCheck.observe(session,headers) : ReleaseCheck.Peer.UNKNOWN),
                 allowedHeaders ? displayHeaders(headers) : "", JsonMessage.preview(payload.text), body.value().length,timing,content);
+        return new Analysis(result,report);
     }
 
     public boolean unknownEffect() {

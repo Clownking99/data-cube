@@ -380,6 +380,7 @@ public final class AppShell {
                 .map(tab -> SqlEditorPane.captureApplicationCloseTransactions(tab.getContent())).toList();
         shutdown.shutdown().whenComplete((outcome, failure) -> Platform.runLater(() -> {
             releaseTransactions.forEach(Runnable::run);
+            if (shutdownTabsCommitted) operations.closeSessionVariables();
             if (failure != null && shutdownTabsCommitted) {
                 attempt.complete(ShutdownOutcome.FAILED_PARTIAL);
                 return;

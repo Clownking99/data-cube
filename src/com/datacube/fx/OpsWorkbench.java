@@ -4,6 +4,7 @@ import com.datacube.httpdebug.runtime.ApiTransport;
 import com.datacube.httpdebug.tools.ReleaseCheck;
 import com.datacube.httpdebug.workspace.ApiTemplate;
 import com.datacube.httpdebug.workspace.ApiWorkspace;
+import com.datacube.httpdebug.workspace.VariableStore;
 import com.datacube.httpdebug.workspace.TemplateNavigation;
 import com.datacube.httpdebug.workspace.TemplateBundle;
 import com.datacube.httpdebug.workspace.CurlDraft;
@@ -29,6 +30,7 @@ final class OpsWorkbench {
     private final Path file;
     private final BooleanSupplier active;
     private final List<OpsPage> pages = new ArrayList<>();
+    final VariableStore variables = new VariableStore();
     private final javafx.collections.ObservableList<OpsHistoryPane.Row> summaries =
             javafx.collections.FXCollections.observableArrayList();
     private final java.util.Map<ApiWorkspace.Registration, ApiSiteIdentity> identities = new java.util.HashMap<>();
@@ -130,11 +132,20 @@ final class OpsWorkbench {
         dependents.forEach(page -> page.useIdentity(ApiSiteIdentity.NONE));
     }
 
+    void closeSessionVariables() { variables.close(); }
+
+    void variablesChanged() {
+        for (var page : List.copyOf(pages)) {
+            if (page instanceof ApiRequestPane request && !page.closed()) request.variablesChanged();
+        }
+    }
+
     void refresh() {
         if (catalog == null) return;
         var previous = site.getValue();
         var snapshot = catalog.snapshot();
         identities.keySet().retainAll(snapshot.services());
+        variables.retain(snapshot.services());
         site.getItems().setAll(snapshot.services());
         site.setValue(previous != null && snapshot.services().contains(previous) ? previous : null);
         browser.refresh(directory);
@@ -164,6 +175,11 @@ final class OpsWorkbench {
         navigation.requests();
         open(template == null ? "API · 新建请求" : "API · " + template.name(),
                 () -> new ApiRequestPane(this,template,selected));
+    }
+
+    void requestWithVariables(VariableStore.Scope scope) {
+        navigation.requests();
+        open("API · 后续请求",() -> new ApiRequestPane(this,null,scope.registration()).withVariables(scope));
     }
 
     Node recentTemplates() { return browser.start(); }

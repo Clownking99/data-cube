@@ -52,6 +52,7 @@ public final class ApiTransport {
         private final RequestRecipe.Authorization auth;
         private final BooleanSupplier current;
         private final String approvedDigest;
+        private final ResponsePlan plan;
         private final AtomicBoolean consumed = new AtomicBoolean();
         private final long created = System.nanoTime();
 
@@ -62,8 +63,19 @@ public final class ApiTransport {
 
         public Ticket(ServiceBinding service, Risk risk, RequestRecipe request, RequestRecipe.Authorization auth,
                       boolean confirmedSynthetic, ApiWorkspace.QueryPermit permit, BooleanSupplier current, String approvedDigest) {
+            this(service,risk,request,auth,confirmedSynthetic,permit,current,approvedDigest,ResponsePlan.NONE);
+        }
+
+        public Ticket(ServiceBinding service, Risk risk, RequestRecipe request, RequestRecipe.Authorization auth,
+                      boolean confirmedSynthetic, ApiWorkspace.QueryPermit permit, BooleanSupplier current,
+                      String approvedDigest, ResponsePlan plan) {
             this.service = java.util.Objects.requireNonNull(service);
             this.request = java.util.Objects.requireNonNull(request);
+            this.plan = java.util.Objects.requireNonNull(plan);
+            plan.validateMethod(request.method());
+            if (plan.active() && service.environment()==Environment.PRODUCTION) {
+                throw new IllegalArgumentException("生产查询只使用已核准的业务条件");
+            }
             this.auth = java.util.Objects.requireNonNull(auth);
             java.util.Objects.requireNonNull(current);
             this.current = permit == null ? current : () -> current.getAsBoolean() && permit.valid();
@@ -132,6 +144,19 @@ public final class ApiTransport {
 
         private final TokenExchange.Sink authorization;
         private volatile CookieSession.Updates cookieUpdates;
+        private volatile ResponsePlan.Report report;
+
+        /** Only the owning request tab consumes this once. No field values are attached to history. */
+        public synchronized ResponsePlan.Report takeReport() {
+            var result = done.getNow(null);
+            if (result == null || !result.released() || cancelled || result.timing()==null || !result.timing().receivedHeaders()) return null;
+            var pending = report;
+            report = null;
+            return switch (result.state()) {
+                case RESPONSE, FORMAT, INVALID_JSON, ENCODING, METADATA, LIMIT, HEADERS -> pending;
+                default -> null;
+            };
+        }
 
         /** Keep response secrets outside ExchangeResult, history and login receipts. Consume at most once. */
         public synchronized CookieSession.Updates takeCookieUpdates() {
@@ -228,13 +253,13 @@ public final class ApiTransport {
                 if (!fullyRead) request.cancel();
                 if (authorization != null) return authorization.read(started,time.millis(),status,headers,body);
                 body.checkLength(headers,frozen.method(),status);
-                var result = ExchangeResult.read(started,time,status,headers,body,frozen,session);
-                if (fullyRead && status >= 200 && status != 206
-                        && headers.firstValue("Content-Range").isEmpty() && !"multipart/byteranges".equals(ResponseContent.mime(headers))
+                var analysis = ExchangeResult.analyze(started,time,status,headers,body,frozen,session,t.plan);
+                report = analysis.report();
+                if (fullyRead && status >= 200 && !ResponseContent.partial(status,headers)
                         && t.auth.cookies().enabled() && !cancelled && t.current.getAsBoolean()) {
                     cookieUpdates = t.auth.cookies().received(headers.allValues("Set-Cookie"),Instant.now());
                 }
-                return result;
+                return analysis.result();
             } finally {
                 // A graceful close drains chunk trailers. After an intentional cutoff this can
                 // read a cancelled socket and replace LIMIT or HEADERS with a transport error.

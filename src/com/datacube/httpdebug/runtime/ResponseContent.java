@@ -45,9 +45,13 @@ public final class ResponseContent {
         // A named empty file is meaningful. Do not offer empty receipts without evidence of a file.
         if (body.value().length == 0 && !binaryType(mime(headers))
                 && headers.firstValue("Content-Disposition").isEmpty()) return null;
-        boolean partial = status == 206 || headers.firstValue("Content-Range").isPresent()
+        return new ResponseContent(body.value(),headers,payload.text().isEmpty(),partial(status,headers));
+    }
+
+    /** Use the same completeness boundary for saving files, updating cookies and extracting variables. */
+    static boolean partial(int status,HttpHeaders headers) {
+        return status==206 || headers.firstValue("Content-Range").isPresent()
                 || "multipart/byteranges".equals(mime(headers));
-        return new ResponseContent(body.value(),headers,payload.text().isEmpty(),partial);
     }
 
     public int length() { return bytes.length; }

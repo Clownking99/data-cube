@@ -46,6 +46,7 @@ public final class LocalPilot implements AutoCloseable {
     private static final String AUTH = "/auth/token";
     private static final String PREVIEW = "/api/v1/preview";
     private static final String SESSION = "/api/v1/session/";
+    private static final String FLOW = "/api/v1/flow/";
     private static final String DOWNLOAD = "/api/v1/download";
     private static final List<String> METHODS = List.of("GET","POST","PUT","PATCH","DELETE","HEAD","OPTIONS");
     private static final List<String> TYPES = List.of("application/json","application/x-www-form-urlencoded",
@@ -217,6 +218,10 @@ public final class LocalPilot implements AutoCloseable {
                     preview(lab,e);
                     return;
                 }
+                if (route.startsWith(FLOW)) {
+                    flow(lab,e,route);
+                    return;
+                }
                 if (route.startsWith(SESSION)) {
                     session(lab,e,route);
                     return;
@@ -269,6 +274,31 @@ public final class LocalPilot implements AutoCloseable {
         }
         send(e,200,"{\"code\":0,\"method\":\""+method+"\",\"bytes\":"+bytes.length
                 +",\"sha256\":\""+sha(bytes)+"\"}");
+    }
+
+    /** Two requests with fixed public values. Check the actual types, without echoing the incoming body. */
+    private void flow(Lab lab,HttpExchange e,String route) throws IOException {
+        var bytes = e.getRequestBody().readNBytes(MAX_BODY+1);
+        if (route.equals(FLOW+"start") && e.getRequestMethod().equals("GET") && bytes.length==0) {
+            e.getResponseHeaders().set("X-Trace-Id","demo-flow-42");
+            reply(lab,e,200,"flow-start","{\"code\":0,\"data\":{\"orderId\":\"FLOW-42\",\"qty\":7,\"active\":true}}");
+            return;
+        }
+        if (route.equals(FLOW+"orders/FLOW-42?orderId=FLOW-42") && e.getRequestMethod().equals("POST")
+                && bytes.length>0 && bytes.length<=MAX_BODY && has(e,"Content-Type","application/json")
+                && has(e,"X-Trace-Id","demo-flow-42")) {
+            try {
+                var expected = JSON.readTree("{\"orderId\":\"FLOW-42\",\"qty\":7,\"active\":true}");
+                if (expected.equals(JSON.readTree(bytes))) {
+                    e.getResponseHeaders().set("X-Trace-Id","demo-flow-42");
+                    reply(lab,e,200,"flow-match","{\"code\":0,\"matched\":true,\"orderId\":\"FLOW-42\"}");
+                    return;
+                }
+            } catch (tools.jackson.core.JacksonException invalid) {
+                // Use the same fixed mismatch response. Do not log bad input.
+            }
+        }
+        reply(lab,e,400,"flow-mismatch","{\"code\":400,\"matched\":false}");
     }
 
     /** Synthetic credentials only. Validate at the peer without reflecting any inputs into a log or body. */

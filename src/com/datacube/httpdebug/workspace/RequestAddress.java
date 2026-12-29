@@ -1,6 +1,8 @@
 package com.datacube.httpdebug.workspace;
 
 import com.datacube.httpdebug.protocol.HttpFields;
+import com.datacube.httpdebug.protocol.FlowValue;
+import com.datacube.httpdebug.protocol.VariableReferences;
 import com.datacube.httpdebug.protocol.TargetParameters;
 
 import java.util.Locale;
@@ -19,7 +21,8 @@ public record RequestAddress(String origin, String target) {
                 throw new IllegalArgumentException("完整 URL 中的服务地址无效");
             }
         }
-        if (TargetParameters.present(target)) TargetParameters.fields(target);
+        if (VariableReferences.present(target)) VariableReferences.target(target,key -> FlowValue.string("x"));
+        else if (TargetParameters.present(target)) TargetParameters.fields(target);
         else HttpFields.target(target);
     }
 

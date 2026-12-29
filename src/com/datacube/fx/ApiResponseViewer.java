@@ -32,7 +32,9 @@ final class ApiResponseViewer {
     private final Button search = tool("api-response-find",WorkspaceIcon.SEARCH,"查找  Ctrl+F",this::find);
     private final CheckBox pointer = new CheckBox("JSON 指针");
     private final Button locate = button("api-response-locate","定位",this::locate);
-    private final HBox searchBar = row(fill(query),pointer,count,previous,next,locate,close);
+    private java.util.function.Consumer<String> extract;
+    private final Button extractField = button("api-response-extract","提取",() -> extract.accept(query.getText()));
+    private final HBox searchBar = row(fill(query),pointer,count,previous,next,locate,extractField,close);
     private ApiJsonPreview pretty;
     private ApiHexPreview bytes;
     private volatile ResponseContent content;
@@ -234,6 +236,17 @@ final class ApiResponseViewer {
     private boolean formatted() { return selected() == 0 && bytes == null && pretty != null; }
     private String text() { return formatted() ? pretty.text() : fields.get(selected()).getText(); }
 
+    void onExtract(java.util.function.Consumer<String> action) { extract = action; }
+
+    void locate(String field) {
+        results.getSelectionModel().selectFirst();
+        if (bytes!=null) toggleBytes();
+        find();
+        pointer.setSelected(true);
+        query.setText(field);
+        locate();
+    }
+
     void find() {
         if (selected() < 0 || inBytes() && content.length()==0) return;
         show(searchBar,true);
@@ -278,6 +291,7 @@ final class ApiResponseViewer {
         show(pointer,selected() == 0 && bytes == null && !format.isDisable());
         boolean path = byPointer();
         show(locate,path);
+        show(extractField,path && extract!=null);
         show(previous,!path);
         show(next,!path);
         query.setPromptText(path ? "/data/items/0/id" : inBytes() ? "十六进制字节，如 00 FF 41，回车查找" : "在当前响应页查找");
@@ -290,6 +304,7 @@ final class ApiResponseViewer {
         }
         if (path) {
             locate.setDisable(query.getText().isEmpty());
+            extractField.setDisable(query.getText().isEmpty());
             if (formatted()) pretty.select(0,0);
             else raw.deselect();
             count.setText("");

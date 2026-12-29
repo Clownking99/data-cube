@@ -2,6 +2,7 @@ package com.datacube.fx;
 
 import com.datacube.httpdebug.protocol.HttpFields;
 import com.datacube.httpdebug.protocol.TargetParameters;
+import com.datacube.httpdebug.protocol.VariableReferences;
 import com.datacube.httpdebug.workspace.RequestAddress;
 import javafx.geometry.Insets;
 import javafx.scene.control.*;
@@ -77,7 +78,7 @@ final class ApiQueryEditor {
         String value = address.getText();
         int query = value.indexOf('?');
         prefix = query < 0 ? value : value.substring(0,query);
-        if (TargetParameters.present(value)) {
+        if (TargetParameters.present(value) && !VariableReferences.present(value)) {
             notice.setText("地址中有占位符，请通过「路径参数」填写。修改地址后需要重新填写。");
             return;
         }
@@ -175,7 +176,7 @@ final class ApiQueryEditor {
             if (name.isEmpty() && text.isEmpty()) return null;
             if (name.isEmpty()) throw new IllegalArgumentException("请填写参数名。");
             return (name.equals(initialKey) ? rawKey : HttpFields.encodeComponent(name))+"="
-                    +(text.equals(initialValue) ? rawValue : HttpFields.encodeComponent(text));
+                    +(text.equals(initialValue) ? rawValue : VariableReferences.present(text) ? text : HttpFields.encodeComponent(text));
         }
 
         private static String decode(String raw) {

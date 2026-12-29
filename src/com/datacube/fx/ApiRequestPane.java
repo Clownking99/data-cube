@@ -3,6 +3,7 @@ package com.datacube.fx;
 import com.datacube.httpdebug.protocol.*;
 import com.datacube.httpdebug.runtime.ApiTransport;
 import com.datacube.httpdebug.runtime.ExchangeResult;
+import com.datacube.httpdebug.runtime.ResponsePlan;
 import com.datacube.httpdebug.runtime.TokenExchange;
 import com.datacube.httpdebug.tools.JsonComparison;
 import com.datacube.httpdebug.tools.ReleaseCheck;
@@ -32,6 +33,7 @@ final class ApiRequestPane extends OpsPage {
     private final ApiTemplate template;
     private CurlDraft curl;
     private final Registration initial;
+    private VariableStore.Scope followVariables;
     private final ComboBox<Registration> sites = new ComboBox<>();
     private final TextField temporary = input("api-temporary","服务根地址 · https://host:port[/prefix]");
     private final Label endpoint = hint("");
@@ -42,6 +44,9 @@ final class ApiRequestPane extends OpsPage {
     private final TextArea handoff = view("api-handoff","收到结果后可预览交接记录",5);
     private TabPane resultTabs;
     private ApiResponseViewer viewer;
+    private ApiResponseFlow flow;
+    private VariableStore.Use inspectedVariables;
+    private String reviewFlow = "";
     private final ApiResponseFiles files;
     private final Button saveResponse = WorkspaceIcon.IMPORT.on(
             button("api-response-save","另存为…",() -> attempt(this::saveResponse)));
@@ -88,6 +93,8 @@ final class ApiRequestPane extends OpsPage {
         this(owner,template,initial,null);
     }
 
+    ApiRequestPane withVariables(VariableStore.Scope scope) { followVariables = scope; return this; }
+
     ApiRequestPane derive(ApiTemplate from) { derivedFrom = from; return this; }
 
     ApiRequestPane fromCurl(CurlDraft draft) { curl = draft; return this; }
@@ -121,7 +128,7 @@ final class ApiRequestPane extends OpsPage {
         filling = true;
         form = new ApiRequestForm(this,template,this::dirty,() -> attempt(this::configureLogin),
                 () -> attempt(this::fetchToken),() -> attempt(this::revokeLogin),() -> attempt(this::chooseIdentity),
-                () -> service(address()));
+                () -> service(address()),owner,this::variableScope);
         sites.setId("api-site-choice");
         sites.setPromptText("不绑定环境");
         sites.setAccessibleText("当前请求的服务环境");
@@ -204,12 +211,17 @@ final class ApiRequestPane extends OpsPage {
         var materialTab = tab("核对",material);
         materialTab.setId("api-preview-tab");
         form.editor.getTabs().add(materialTab);
+        if (template==null) form.editor.getTabs().add(form.variables.view());
         var copy = button("api-copy-report","复制这份摘要",() -> attempt(this::copy));
         var saveRecord = button("api-save-report","导出…",() -> attempt(this::saveReport));
         resultTabs = tabs("api-results",tab("响应正文",null),tab("响应头",headers),
                 tab("发送快照",snapshot),tab("交接预览",column(fill(handoff),wrap(copy,saveRecord,appendQuery))),
                 timings.view());
         viewer = new ApiResponseViewer(this,resultTabs,response,headers,snapshot,handoff);
+        flow = new ApiResponseFlow(this,owner,viewer,this::variableScope,
+                () -> submitted>=0 && submitted==revision && !blocked && !uncertain);
+        resultTabs.getTabs().add(resultTabs.getTabs().indexOf(timings.view()),flow.view());
+        viewer.onExtract(field -> attempt(() -> flow.prepare(field)));
         lookup.setTooltip(new Tooltip("可在返回报文或发送快照的正文中选中单号，带入同一现场的只读核对页"));
         resultTabs.getSelectionModel().selectedIndexProperty().addListener((o,a,b) -> fileAction());
         saveResponse.setAccessibleText("另存本次响应的原始字节");
@@ -285,6 +297,29 @@ final class ApiRequestPane extends OpsPage {
             bind(bound);
             if (initial != null && bound == null) warning("现场绑定已变化，请重新选择");
             modified = false;
+            if (followVariables != null) {
+                var source = followVariables;
+                followVariables = null;
+                if (source.registration()!=bound || owner.variables.list(source).isEmpty()) {
+                    warning("服务或变量已变化，未启用变量。请重新核对。");
+                    return;
+                }
+                if (bound==null) {
+                    if (source.service().prefix().isEmpty()) form.target.setText(source.service().baseUrl()+"/");
+                    else {
+                        temporary.setText(source.service().baseUrl());
+                        form.target.setText("/");
+                    }
+                }
+                if (!variableScope().equals(source)) {
+                    warning("目标已变化，未启用变量。请重新核对。");
+                    return;
+                }
+                form.editor.getSelectionModel().select(form.variables.view());
+                form.variables.enable();
+                modified = false;
+                status("已打开同一服务并启用本页引用。请选择方法和路径，按需加入变量。未带入凭据或 Cookie，未发送。");
+            }
             if (queryDraft != null) {
                 var prepared = queryDraft;
                 queryDraft = null;
@@ -541,6 +576,7 @@ final class ApiRequestPane extends OpsPage {
         show(appendQuery,false);
         sentStart = sentEnd = -1;
         if (viewer != null) { viewer.clear(); fileAction(); }
+        if (flow != null) flow.clear();
         timings.clear();
         headers.setText("");
         snapshot.setText("");
@@ -554,6 +590,8 @@ final class ApiRequestPane extends OpsPage {
 
     private void clearInspection() {
         inspection = null;
+        inspectedVariables = null;
+        reviewFlow = "";
         reveal.setSelected(false);
         show(reveal,false);
         local.clear();
@@ -574,6 +612,7 @@ final class ApiRequestPane extends OpsPage {
         show(appendQuery,false);
         clearInspection();
         if (submitted >= 0 && submitted != revision) {
+            flow.invalidate();
             summary.setText(lastSummary+" · 草稿已变更");
             summary.getStyleClass().removeAll("api-accepted","api-rejected");
         }
@@ -585,6 +624,7 @@ final class ApiRequestPane extends OpsPage {
     }
 
     private void addressVisibility() {
+        if (form.variables.view().isSelected()) form.variables.refresh();
         boolean root = bound == null && (!quickDraft() || !temporary.getText().isEmpty()
                 || form.target.getText().startsWith("/"));
         show(temporary,root);
@@ -615,6 +655,24 @@ final class ApiRequestPane extends OpsPage {
         return bound.service();
     }
 
+    private VariableStore.Scope variableScope() {
+        return new VariableStore.Scope(service(address()),bound);
+    }
+
+    void variablesChanged() {
+        if (!ready || closed()) return;
+        if (template==null) form.variables.refresh();
+        if (inspectedVariables!=null && !inspectedVariables.current()) {
+            clearInspection();
+            if (!busy() && !uncertain && !blocked) warning("本次核对引用的变量已改变，请重新核对后发送。");
+        }
+    }
+
+    private static String describeFlow(VariableStore.Use use, ResponsePlan plan) {
+        return (plan.active() ? "\n响应规则  "+plan+(plan.extractions().isEmpty() ? "" : " · 提取后需手动保存") : "")
+                +(use==null || use.names().isEmpty() ? "" : "\n已引用变量  "+String.join("、",use.names()));
+    }
+
     private record Review(RequestInspection details, String contentType, int length, String digest) {}
 
     private static Review review(RequestRecipe request, String prefix, RequestRecipe.Authorization auth) {
@@ -624,7 +682,7 @@ final class ApiRequestPane extends OpsPage {
     }
 
     private void preview(RequestRecipe request, String prefix, RequestRecipe.Authorization auth,
-                         java.util.function.Consumer<Review> accept) {
+                         VariableStore.Use use, ResponsePlan plan, java.util.function.Consumer<Review> accept) {
         long before = revision;
         var entry = bound;
         java.util.function.Consumer<Review> ready = result -> {
@@ -632,6 +690,13 @@ final class ApiRequestPane extends OpsPage {
                 warning("草稿或现场已变化，未采用旧核对结果");
                 return;
             }
+            if (use!=null && !use.current()) {
+                clearInspection();
+                warning("变量已改变，请重新核对，未发送。");
+                return;
+            }
+            inspectedVariables = use;
+            reviewFlow = describeFlow(use,plan);
             inspection = result.details();
             reveal.setSelected(false);
             show(reveal,!inspection.signingInput().isEmpty());
@@ -647,18 +712,20 @@ final class ApiRequestPane extends OpsPage {
     }
 
     private String renderInspection(boolean reveal) {
-        return inspection.render(reveal)+form.identitySource()
+        return inspection.render(reveal)+form.identitySource()+reviewFlow
                 +(form.auth() == RequestRecipe.Auth.NONE ? "" : "\n授权来源  "+form.tokenSource());
     }
 
     private void inspect() {
         placement.showRequest();
         var address = address();
-        var request = form.read(address);
+        var use = form.variables.begin();
+        var plan = form.plan(use);
+        var request = form.read(address,use);
         boolean offline = bound == null && address.origin().isEmpty() && temporary.getText().isBlank();
         var destination = offline ? null : service(address);
         String prefix = offline ? "" : destination.prefix();
-        preview(request,prefix,form.authorization(destination,request),ignored -> {
+        preview(request,prefix,form.authorization(destination,request),use,plan,ignored -> {
             if (bound == null && !offline) { lockedOrigin = address.origin(); controls(); }
             form.editor.getTabs().stream().filter(t -> "api-preview-tab".equals(t.getId())).findFirst()
                     .ifPresent(t -> form.editor.getSelectionModel().select(t));
@@ -670,7 +737,9 @@ final class ApiRequestPane extends OpsPage {
         if (blocked || uncertain || !ready || busy()) return;
         placement.showRequest();
         var address = address();
-        var request = form.read(address);
+        var use = form.variables.begin();
+        var plan = form.plan(use);
+        var request = form.read(address,use);
         var service = service(address);
         service.destination(request);
         var creds = form.authorization(service,request);
@@ -685,13 +754,14 @@ final class ApiRequestPane extends OpsPage {
             permit = owner.workspace().permit(registration,template);
         }
         var approved = permit;
-        preview(request,service.prefix(),creds,inspected ->
-                confirmSend(address,request,creds,service,registration,risk,approved,inspected,download));
+        preview(request,service.prefix(),creds,use,plan,inspected ->
+                confirmSend(address,request,creds,service,registration,risk,approved,inspected,download,use,plan));
     }
 
     private void confirmSend(RequestAddress address, RequestRecipe request, RequestRecipe.Authorization creds,
                              ServiceBinding service, Registration registration, Risk risk,
-                             ApiWorkspace.QueryPermit permit, Review inspected, boolean download) {
+                             ApiWorkspace.QueryPermit permit, Review inspected, boolean download,
+                             VariableStore.Use use, ResponsePlan plan) {
         owner.workspace().checkDestination(registration,service,request);
         var target = service.destination(request);
         long rev = revision;
@@ -703,7 +773,7 @@ final class ApiRequestPane extends OpsPage {
                 + "\n正文  " + inspected.length() + " 字节 · 鉴权 " + request.authDescription() + " · " + request.signing().algorithm()
                 + (request.auth() == RequestRecipe.Auth.API_KEY_QUERY
                     ? "\n密钥将加入 Query，目标地址在此处省略密钥，服务端或代理可能记录完整 URL。" : "")
-                + cookieDetail
+                + cookieDetail + describeFlow(use,plan)
                 + (inspected.contentType().isEmpty() ? "" : "\nContent-Type  "+inspected.contentType())
                 + (request.upload() == null ? "" : "\n"+request.upload().confirmation()+"\n正文 SHA-256  "+inspected.digest())
                 + form.identitySource()
@@ -723,6 +793,11 @@ final class ApiRequestPane extends OpsPage {
             warning("草稿或现场已变化，未发送");
             return;
         }
+        if (use!=null && !use.current()) {
+            clearInspection();
+            warning("变量已变化，未发送。请重新核对。");
+            return;
+        }
         if (!creds.cookies().valid(Instant.now())) {
             clearInspection();
             warning("Cookie 已更改或到期，未发送。请重新核对。");
@@ -731,13 +806,15 @@ final class ApiRequestPane extends OpsPage {
         placement.showResponse();
         ApiWorkspace workspace = owner.workspace();
         var ticket = new ApiTransport.Ticket(service,risk,request,creds,!service.tls(),permit,
-                () -> !closed() && revision == rev && workspace.validDestination(registration,service,request),
-                request.upload()==null ? null : inspected.digest());
+                () -> !closed() && revision == rev && workspace.validDestination(registration,service,request)
+                        && (use==null || use.current()),
+                request.upload()==null ? null : inspected.digest(),plan);
         String authorization = request.authDescription()+(request.auth().token()
                 ? " · "+form.tokenSource()+" · "+(creds.expiresAt() == null ? "有效期未知" : "到期 "+creds.expiresAt()) : "")
                 +(creds.cookies().enabled() ? "\nCookie  "+creds.cookies().count()+" 项 · 本页" : "");
         boolean matchesQuery = queryLink != null && bound == initial && risk == Risk.QUERY && queryLink.matches(request);
         var call = owner.transport.start(ticket);
+        flow.clear();
         operation = call;
         linkedReply = false;
         if (registration == null) lockedOrigin = address.origin();
@@ -755,6 +832,11 @@ final class ApiRequestPane extends OpsPage {
         boolean uploaded = request.upload()!=null;
         track("发送中 · 取消等待不代表远端停止",completion,operation::cancel,result -> {
             display(result,service,risk,rev,saved.get(),authorization,matchesQuery,uploaded);
+            var report = call.takeReport();
+            if (rev==revision && registration==bound) {
+                flow.display(report,environment==Environment.PRODUCTION ? null : new VariableStore.Scope(service,registration),result);
+                if (plan.active() && report!=null && !blocked && !uncertain) resultTabs.getSelectionModel().select(flow.view());
+            }
             var updates = call.takeCookieUpdates();
             if (rev == revision && registration == bound && form.cookies.receive(updates)) clearInspection();
             if (download) offerDownload(result);
@@ -852,12 +934,16 @@ final class ApiRequestPane extends OpsPage {
     private void resolve() {
         if (uncertain && confirm(this,"确认已查明处理结果","请先通过业务查询或联系对方查明处理状态。确认后仅解除操作限制，不会发送原请求。","已核对，解锁")) {
             uncertain = false;
+            flow.refreshEligibility();
             controls();
             status("已由操作者确认核对，原有记录保持不变。");
         }
     }
 
     private void saveTemplate() {
+        if (form.rules.configured() || form.variables.enabled()) {
+            throw new IllegalArgumentException("附加断言、提取规则和变量仅用于当前会话。请移除规则和引用并关闭变量后再保存模板。");
+        }
         if (!form.templateFormat().get()) {
             throw new IllegalArgumentException("模板只保存 GET 或 POST 的 JSON 及无正文请求。Basic Auth 和 API Key 仅限本页。");
         }

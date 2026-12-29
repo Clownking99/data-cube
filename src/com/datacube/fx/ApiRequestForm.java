@@ -2,6 +2,8 @@ package com.datacube.fx;
 
 import com.datacube.httpdebug.protocol.*;
 import com.datacube.httpdebug.runtime.TokenExchange;
+import com.datacube.httpdebug.runtime.ResponsePlan;
+import com.datacube.httpdebug.workspace.VariableStore;
 import com.datacube.httpdebug.workspace.ApiTemplate;
 import com.datacube.httpdebug.workspace.RequestAddress;
 import com.datacube.httpdebug.workspace.ServiceBinding;
@@ -31,6 +33,8 @@ final class ApiRequestForm {
     });
     private final ApiManualAuth manual;
     final ApiCookieEditor cookies;
+    final ApiResponseRules rules;
+    final ApiVariables variables;
     private final TextField tokenName = input("api-token-name","如 X-Access-Token");
     private final PasswordField token = secret("api-token","只填 Token 值");
     private final PasswordField secret = secret("api-secret","仅在本页使用");
@@ -63,13 +67,15 @@ final class ApiRequestForm {
 
     ApiRequestForm(OpsPage page, ApiTemplate source, Runnable changed,
                    Runnable configure, Runnable fetch, Runnable revoke, Runnable chooseIdentity,
-                   java.util.function.Supplier<ServiceBinding> destination) {
+                   java.util.function.Supplier<ServiceBinding> destination, OpsWorkbench owner,
+                   java.util.function.Supplier<VariableStore.Scope> scope) {
         this.page = page;
         this.source = source;
         this.changed = changed;
+        rules = new ApiResponseRules(changed);
+        variables = new ApiVariables(page,owner,target,scope,changed);
         manual = new ApiManualAuth(auth,changed);
-        cookies = new ApiCookieEditor(page,changed,destination,() -> parameters != null ? parameters.target()
-                : hasTargetParameters() ? null : RequestAddress.parse(target.getText()).target());
+        cookies = new ApiCookieEditor(page,changed,destination,this::cookieTarget);
         configureLogin = button("api-login-setup","设置取 Token 规则…",configure);
         getToken = button("api-login-fetch","取 Token…",fetch);
         revokeLogin = button("api-login-revoke","撤销规则",revoke);
@@ -88,15 +94,17 @@ final class ApiRequestForm {
         });
         target.setText("/");
         var authPanel = authPanel();
-        var conditions = new javafx.scene.layout.VBox(8,field("成功指针",pointer),field("成功值",expected),
-                hint("成功指针采用 JSON Pointer，例如 /data/code。成功值按 JSON 类型匹配。缺少判断条件或字段时显示结果未知。"));
+        pointer.setAccessibleText("成功指针");
+        expected.setAccessibleText("成功值");
+        var conditions = new javafx.scene.layout.VBox(5,field("成功条件",row(fill(pointer),fill(expected))),
+                hint("可选。JSON 指针与成功值须成对填写，如 /code 与 0。缺少条件或字段时，业务结果可能未知。"));
         var noResponseBody = hint("HEAD 只查看 HTTP 状态和响应头，不按正文判断业务结果。");
         noResponseBody.visibleProperty().bind(method.valueProperty().isEqualTo("HEAD"));
         noResponseBody.managedProperty().bind(noResponseBody.visibleProperty());
         conditions.visibleProperty().bind(noResponseBody.visibleProperty().not());
         conditions.managedProperty().bind(conditions.visibleProperty());
         var outcome = source == null
-                ? column(field("操作影响",risk),conditions,noResponseBody)
+                ? column(field("操作影响",risk),conditions,noResponseBody,rules.view())
                 : column(title("操作影响 · "+source.risk()),source.response().pointer().isEmpty()
                     ? label("此版本未声明业务成功条件，收到响应后仍需人工核实。")
                     : field("成功条件",label(source.response().pointer()+" = "+source.response().expectedJson())),
@@ -120,7 +128,11 @@ final class ApiRequestForm {
         settings.setPadding(javafx.geometry.Insets.EMPTY);
         var edit = source == null ? button("api-query-slots","路径参数…",() -> page.attempt(this::editTarget))
                 : button("api-query-fields","填写参数…",() -> page.attempt(this::form));
-        if (source == null) edit.disableProperty().bind(targetEditor.disableProperty());
+        if (source == null) {
+            edit.disableProperty().bind(targetEditor.disableProperty());
+            edit.textProperty().bind(Bindings.createStringBinding(() -> VariableReferences.present(target.getText())
+                    ? "核对变量…" : "路径参数…",target.textProperty()));
+        }
         query = new ApiQueryEditor(target,changed,source != null,edit);
         headerEditor = new ApiHeaderEditor(source,business,changed);
         var headers = tab("请求头",headerEditor.view(identityAction,identityStatus));
@@ -158,7 +170,7 @@ final class ApiRequestForm {
             resetPayload();
         }
         if (source == null) {
-            target.setTooltip(new Tooltip("Ctrl+L 选中地址。可填写完整 URL 或选择环境后填相对路径。用 {参数名} 占位请点「路径参数」。"));
+            target.setTooltip(new Tooltip("Ctrl+L 选中地址。可填写完整 URL 或选择环境后填相对路径。手填 {参数名} 请点「路径参数」，引用 {{变量名}} 请打开「变量」。"));
             tokenName.disableProperty().bind(auth.valueProperty().isNotEqualTo(Auth.CUSTOM));
             auth.valueProperty().addListener((o,old,v) -> { clearAuthorization(); manual.defaults(); tokenName.setText(""); });
             tokenName.textProperty().addListener((o,old,v) -> clearAuthorization());
@@ -228,6 +240,8 @@ final class ApiRequestForm {
 
     void production(boolean production) {
         cookies.production(production);
+        variables.view().setDisable(production);
+        rules.view().setDisable(production);
         targetEditor.setDisable(production);
         timeSlot.setDisable(production);
         nonceSlot.setDisable(production);
@@ -330,6 +344,7 @@ final class ApiRequestForm {
     }
 
     boolean changeOrigin(boolean splitAddress) {
+        variables.reset();
         boolean hadSecrets = issued != null || !token.getText().isEmpty() || !secret.getText().isEmpty()
                 || manual.filled() || cookies.hasState();
         boolean hadUploads = message.clearUploads();
@@ -343,6 +358,8 @@ final class ApiRequestForm {
     }
 
     void resetPayload() {
+        variables.reset();
+        rules.reset();
         forgetTargetValues();
         identity = ApiSiteIdentity.NONE;
         timeSlot.clear();
@@ -378,11 +395,26 @@ final class ApiRequestForm {
 
     void forgetTargetValues() {
         parameters = null;
-        targetEditor.setText(TargetParameters.present(target.getText()) ? "填写路径参数…" : "路径参数…");
+        targetEditor.setText(VariableReferences.present(target.getText()) ? "核对变量…"
+                : TargetParameters.present(target.getText()) ? "填写路径参数…" : "路径参数…");
         bindingEpoch++;
     }
 
+    private String cookieTarget() {
+        if (parameters!=null) return parameters.target();
+        var path = RequestAddress.parse(target.getText()).target();
+        if (VariableReferences.present(path)) {
+            var use = variables.begin();
+            return VariableReferences.target(path,name -> ApiVariables.resolve(use,name));
+        }
+        return hasTargetParameters() ? null : path;
+    }
+
     private void editTarget() {
+        if (VariableReferences.present(target.getText())) {
+            editor.getSelectionModel().select(variables.view());
+            return;
+        }
         long before = bindingEpoch;
         var address = RequestAddress.parse(target.getText());
         var values = new ApiTargetEditor(address.target(),parameters).open(page);
@@ -425,15 +457,30 @@ final class ApiRequestForm {
         applied = draft;
     }
 
-    RequestRecipe read(RequestAddress address) {
+    ResponsePlan plan(VariableStore.Use use) {
+        return source==null ? rules.plan(method.getValue(),use) : ResponsePlan.NONE;
+    }
+
+    RequestRecipe read(RequestAddress address) { return read(address,null); }
+
+    RequestRecipe read(RequestAddress address,VariableStore.Use use) {
         query.validate();
-        if (hasTargetParameters() && (parameters==null || targetEditor.isDisabled())) {
+        boolean refs = VariableReferences.present(address.target());
+        if (!refs && hasTargetParameters() && (parameters==null || targetEditor.isDisabled())) {
             throw new IllegalArgumentException("请在非生产临时草稿中点「路径参数」并填写所有占位符");
         }
         var fields = headerEditor.read();
         var response = action() == RequestMethod.HEAD ? ResponseRule.NONE : new ResponseRule(pointer.getText(),expected.getText());
         var slots = action().allowsBody() ? new BodySlots(timeSlot.getText(),nonceSlot.getText()) : BodySlots.NONE;
-        var draft = new RequestRecipe(method.getValue(),parameters==null ? address.target() : parameters.target(),body(),
+        var actual = parameters==null ? address.target() : parameters.target();
+        var payload = body();
+        if (source==null) {
+            java.util.function.Function<String,FlowValue> resolve = name -> ApiVariables.resolve(use,name);
+            if (refs) actual = VariableReferences.target(actual,resolve);
+            fields = VariableReferences.headers(fields,resolve);
+            payload = VariableReferences.body(bodyType(),payload,slots,resolve);
+        } else if (refs) throw new IllegalArgumentException("固定模板不使用变量引用");
+        var draft = new RequestRecipe(method.getValue(),actual,payload,
                 hasIdentity() ? identity.resolve(source,fields) : fields,auth(),auth() == Auth.CUSTOM ? tokenName.getText() : manual.keyName(),
                 signing.read(),
                 response,slots,parameters,bodyType(),bodyType().opaque() ? message.upload() : null);
@@ -455,6 +502,8 @@ final class ApiRequestForm {
     }
 
     void dispose() {
+        variables.reset();
+        rules.reset();
         bindingEpoch++;
         parameters = null;
         identity = ApiSiteIdentity.NONE;
