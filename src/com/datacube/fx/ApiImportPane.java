@@ -10,6 +10,7 @@ import javafx.scene.input.KeyCode;
 import javafx.scene.layout.*;
 
 import java.io.IOException;
+import java.nio.file.Path;
 import java.util.*;
 import java.util.concurrent.Callable;
 
@@ -18,7 +19,7 @@ import static com.datacube.fx.OpsUi.*;
 /** Review an untrusted document in its own tab. Only the selected definitions can reach the local store. */
 final class ApiImportPane extends OpsPage {
     private final OpsWorkbench workbench;
-    private final TextArea source=text("import-source","粘贴 OpenAPI、Swagger、Postman 集合或一条 cURL 命令，也可载入示例",14);
+    private final TextArea source=text("import-source","拖入一份本机文件，或粘贴 OpenAPI、Swagger、Postman 集合或一条 cURL 命令",14);
     private final TextArea details=view("import-preview","选中接口后在这里核对地址、正文和变量",10);
     private final TextField search=input("import-search","搜索名称、方法或路径");
     private final ComboBox<String> folders=new ComboBox<>();
@@ -34,6 +35,7 @@ final class ApiImportPane extends OpsPage {
     private final Button save=primary("import-save","保存所选",() -> attempt(this::save));
     private final Button open=button("import-open","打开为草稿",() -> attempt(this::open));
     private final Set<Integer> picked=new HashSet<>();
+    private Tab tab;
     private String initial;
     private int revision;
     private ApiImport catalog;
@@ -52,10 +54,17 @@ final class ApiImportPane extends OpsPage {
         return item;
     }
 
+    @Override void attach(Tab tab) { this.tab=tab; }
+
+    void openFile(Path path) {
+        if (!closed() && !busy()) replace(() -> TemplateFile.loadLocal(path,ApiImport.LIMIT));
+    }
+
     @Override void init() {
+        fileInput(this,source,ApiImport.LIMIT,this::openFile);
         var file=button("import-file","打开文件…",() -> attempt(() -> {
             var path=choose(this,"选择 UTF-8 接口文档或命令文本",null);
-            if (path!=null) replace(() -> TemplateFile.loadLocal(path,ApiImport.LIMIT));
+            if (path!=null) openFile(path);
         }));
         var fetch=button("import-get","通过 URL 获取…",workbench::documentRequest);
         var samples=SqlActionMenus.menu("载入示例","import-examples",
@@ -133,9 +142,9 @@ final class ApiImportPane extends OpsPage {
         for (var choice:List.of(values,prefix,optional)) choice.selectedProperty().addListener((o,a,b) -> invalidate());
         invalidate();
         if (!initial.isEmpty()) {
-            source.setText(initial);
+            var raw=initial;
             initial="";
-            parse();
+            loadText(raw);
         }
     }
 
@@ -154,13 +163,23 @@ final class ApiImportPane extends OpsPage {
         calculate("正在读取本机文档…",load,raw -> {
             if (expected!=revision) return;
             pages.getSelectionModel().selectFirst();
-            values.setSelected(false);
-            source.setText(raw);
-            parse();
+            loadText(raw);
         });
     }
 
+    private void loadText(String raw) {
+        String expected=raw.replace("\r\n","\n");
+        source.setText(expected);
+        if (!source.getText().equals(expected)) {
+            warning("未使用这份文档，内容过长或含有编辑器不支持的控制字符。");
+            return;
+        }
+        values.setSelected(false);
+        parse();
+    }
+
     private void invalidate() {
+        if (tab!=null && catalog!=null) { tab.setText("导入接口");tab.setTooltip(null); }
         revision++;
         catalog=null;
         store=null;
@@ -195,6 +214,10 @@ final class ApiImportPane extends OpsPage {
             target.setValue(doc.title());
             target.getEditor().setText(doc.title());
             catalog=doc;
+            if (tab!=null) {
+                tab.setText("导入 · "+doc.format().split(" ",2)[0]);
+                tab.setTooltip(new Tooltip(doc.format()+" · "+doc.title()));
+            }
             filter();
             pages.getTabs().getLast().setDisable(false);
             pages.getSelectionModel().selectLast();
@@ -232,8 +255,9 @@ final class ApiImportPane extends OpsPage {
         show(pretty,format);
         if (item==null) { details.clear();tips.setText("");tips.setTooltip(null);return; }
         String note=String.join("。",item.notices());
-        tips.setText(note.isEmpty()?"草稿未绑定服务。发送前请核对业务值和操作影响。":note);
-        tips.setTooltip(note.isEmpty()?null:new Tooltip(note));
+        tips.setText(draft==null?"此项不能选中。可修改原文后重新解析，或单独新建请求。"
+                :note.isEmpty()?"草稿未绑定服务。发送前请核对业务值和操作影响。":note);
+        tips.setTooltip(draft==null || note.isEmpty()?null:new Tooltip(note));
         String content=draft==null?"需手动处理\n\n"+note:draft.overview();
         if (format && pretty.isSelected()) {
             content=content.substring(0,content.length()-draft.body().length())+JsonMessage.format(draft.body(),true);
@@ -306,6 +330,7 @@ final class ApiImportPane extends OpsPage {
     }
 
     @Override void dispose() {
+        tab=null;
         source.clear();
         details.clear();
         picked.clear();

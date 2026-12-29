@@ -28,6 +28,7 @@ final class ApiExportPane extends OpsPage {
     private final Button file=button("export-file","另存为…",() -> attempt(this::save));
     private RequestExport.Output output;
     private long revision;
+    private Tab tab;
 
     ApiExportPane(String name,List<Entry> entries,Entry selected,Format initial) {
         super("api-export");
@@ -39,6 +40,8 @@ final class ApiExportPane extends OpsPage {
         all.setSelected(entries.size()>1);
         format.setValue(initial);
     }
+
+    @Override void attach(Tab tab) { this.tab=tab; }
 
     @Override void init() {
         current.setId("export-request");
@@ -87,6 +90,10 @@ final class ApiExportPane extends OpsPage {
         show(current,!group);
         current.setDisable(group);
         var selection=group?entries:List.of(item);
+        if (tab!=null) {
+            tab.setText(mode==Format.POSTMAN?"导出 · Postman":"导出 · cURL");
+            tab.setTooltip(new Tooltip(mode+" · "+(group?title:item.name())));
+        }
         var keep=values.isSelected();
         var useAddress=host && address.isSelected();
         caption.setText(mode==Format.POSTMAN?"集合 JSON   ·   "+selection.size()+" 个请求":"命令预览   ·   "+item.draft().method());
@@ -133,6 +140,7 @@ final class ApiExportPane extends OpsPage {
     }
 
     @Override void dispose() {
+        tab=null;
         current.getItems().clear();
         entries=List.of();
         output=null;

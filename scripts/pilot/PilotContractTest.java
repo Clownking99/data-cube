@@ -2,6 +2,7 @@ package com.datacube.fx;
 
 import com.datacube.httpdebug.workspace.ApiWorkspace;
 import com.datacube.httpdebug.runtime.ResponsePlan.Operator;
+import com.datacube.httpdebug.runtime.ScenarioData.Type;
 import com.datacube.httpdebug.runtime.ResponsePlan.Source;
 import com.datacube.httpdebug.protocol.RequestRecipe.Auth;
 import com.datacube.httpdebug.protocol.RequestRecipe.BodyType;
@@ -81,6 +82,15 @@ public final class PilotContractTest {
     }
 
     private static void act(OpsPage page,String action,Step... expected) throws Exception {
+        act(page,action,() -> {
+            if (action.startsWith("api-to-") || action.equals("api-send-download")) {
+                ui(page,action.startsWith("api-to-") ? "api-more" : "api-send-options",MenuButton.class).getItems().stream()
+                        .filter(i -> action.equals(i.getId())).findFirst().orElseThrow().fire();
+            } else ui(page,action,Button.class).fire();
+        },expected);
+    }
+
+    private static void act(OpsPage page,String action,Runnable start,Step... expected) throws Exception {
         // File preflight runs off-thread. Leave the observer installed until its modal prompt is resolved.
         var answered = new CompletableFuture<Void>();
         var index = new AtomicInteger();
@@ -109,13 +119,15 @@ public final class PilotContractTest {
         try {
             fx(() -> {
                 Window.getWindows().addListener(listener);
-                if (action.startsWith("api-to-") || action.equals("api-send-download")) {
-                    ui(page,action.startsWith("api-to-") ? "api-more" : "api-send-options",MenuButton.class).getItems().stream()
-                            .filter(i -> action.equals(i.getId())).findFirst().orElseThrow().fire();
-                } else ui(page,action,Button.class).fire();
+                start.run();
                 return null;
             });
-            if (expected.length>0) answered.get(15,TimeUnit.SECONDS);
+            if (expected.length>0) {
+                try { answered.get(15,TimeUnit.SECONDS); }
+                catch (TimeoutException timeout) {
+                    throw new AssertionError("No approval for "+action+" · "+fx(() -> page.notice.getText()),timeout);
+                }
+            }
         } finally {
             fx(() -> { Window.getWindows().removeListener(listener); return null; });
         }
@@ -364,6 +376,7 @@ public final class PilotContractTest {
         exerciseSession();
         exerciseFlow();
         exerciseScenarios();
+        exerciseDataFiles();
     }
 
     private static void selectTab(ApiRequestPane page,String group,String id) {
@@ -464,8 +477,12 @@ public final class PilotContractTest {
     }
 
     private static void saveToCollection(ApiRequestPane page,String name) throws Exception {
+        saveToCollection(page,"手动练习",name);
+    }
+
+    private static void saveToCollection(ApiRequestPane page,String group,String name) throws Exception {
         act(page,"api-quick-collect",new Step("保存请求到本机集合",dialog -> {
-            ui(dialog,"collection-save-group",ComboBox.class).getEditor().setText("手动练习");
+            ui(dialog,"collection-save-group",ComboBox.class).getEditor().setText(group);
             input(dialog,"collection-save-name").setText(name);
             check(!input(dialog,"collection-save-content").getText().contains("demo-flow-42"),"captured a response value");
         }));
@@ -650,6 +667,100 @@ public final class PilotContractTest {
         check(!collection.contains("FLOW-42") && !collection.contains("demo-flow-42") && collection.contains("{{confirmed}}"),
                 "collection stored runtime values or dropped references");
         System.out.println("PASS WSDL, SOAP 1.1 and 1.2, saved JSON to SOAP to JSON run, stop on HTTP 200 Fault and isolated outputs");
+    }
+
+    /** Exercise the public samples and the same saved scene twice, without sharing any request tab inputs. */
+    private static void exerciseDataFiles() throws Exception {
+        var inventory=ops.variables.inventory();
+        var source=fx(() -> {
+            ops.importRequests("");
+            var page=(ApiImportPane)tabs.getSelectionModel().getSelectedItem().getContent();
+            ui(page,"import-examples",MenuButton.class).getItems().stream()
+                    .filter(item -> "import-openapi".equals(item.getId())).findFirst().orElseThrow().fire();
+            return page;
+        });
+        settle(source);
+        String group="订单逐行核对";
+        for (var name:List.of("核对订单","查询回执")) {
+            var page=fx(() -> {
+                tabs.getSelectionModel().select(tabs.getTabs().stream().filter(t -> t.getContent()==source).findFirst().orElseThrow());
+                input(source,"import-search").setText(name);
+                check(ui(source,"import-rows",ListView.class).getItems().size()==1,"sample operation");
+                ui(source,"import-open",Button.class).fire();
+                return selected();
+            });
+            settle(page);
+            fx(() -> {
+                choose(page,"api-site-choice",initial.services().getFirst());
+                check(input(page,"api-path").getText().contains("{{orderId}}"),"binding dropped variable");
+                choose(page,"api-risk",ServiceBinding.Risk.QUERY);
+                selectTab(page,"api-editor","api-outcome-tab");
+                input(page,"api-success-pointer").setText("/code");
+                input(page,"api-success").setText("0");
+                return null;
+            });
+            saveToCollection(page,group,name);
+        }
+        var manager=fx(() -> {
+            ops.collections();
+            return (ApiCollectionPane)tabs.getSelectionModel().getSelectedItem().getContent();
+        });
+        settle(manager);
+        fx(() -> {
+            check(group.equals(manager.group().name()) && manager.group().requests().size()==2,"missing imported requests");
+            tab(manager,"collection-tabs",1);
+            ui(manager,"scenario-all",Button.class).fire();
+            input(manager,"scenario-name").setText("逐笔检查");
+            return null;
+        });
+        act(manager,"scenario-save");
+        var page=fx(() -> {
+            ui(manager,"scenario-run",Button.class).fire();
+            return (ApiScenarioPane)tabs.getSelectionModel().getSelectedItem().getContent();
+        });
+        settle(page);
+        fx(() -> {
+            check(ui(page,"run-service",ComboBox.class).getValue()==null
+                    && input(page,"run-origin").getText().isEmpty(),"import should retain the relative destination");
+            choose(page,"run-service",initial.services().getFirst());
+            return null;
+        });
+        var example=Path.of(System.getProperty("java.home")).resolveSibling("guide/examples/orders.csv");
+        act(page,"run-data-file",() -> page.openData(example),new Step("核对测试数据",dialog -> {
+            check(ui(dialog,"run-data-table",TableView.class).getItems().size()==3,"row count");
+            choose(dialog,"run-data-column","qty");
+            choose(dialog,"run-data-type",Type.NUMBER);
+            choose(dialog,"run-data-column","active");
+            choose(dialog,"run-data-type",Type.BOOLEAN);
+        }));
+        act(page,"run-start",new Step("3 组 × 2 步",dialog -> {
+            var manifest=input(dialog,"run-review").getText();
+            check(manifest.contains("\"qty\":8") && manifest.contains("\"active\":true")
+                    && manifest.contains("6 次请求") && manifest.contains("/lab"),"typed run review");
+        }));
+        fx(() -> {
+            var steps=ui(page,"run-steps",ListView.class).getItems();
+            check(ui(page,"run-progress",Label.class).getText().equals("2 / 6")
+                    && page.notice.getText().contains("第 2 组 · 第 1 步停止")
+                    && steps.size()==6 && steps.get(2).toString().contains("400"),page.notice.getText());
+            for (int i=3;i<6;i++) check(steps.get(i).toString().startsWith("未执行"),"unexpected later step");
+            tab(page,"run-views",0);
+            check(!input(page,"run-inputs").getText().contains("FLOW-42"),"retained previous inputs");
+            input(page,"run-inputs").setText("[{\"orderId\":\"FLOW-42\",\"qty\":7,\"active\":true,\"trace\":\"demo-flow-42\"}]");
+            return null;
+        });
+        act(page,"run-start",new Step("确认本次场景"));
+        fx(() -> {
+            check(ui(page,"run-progress",Label.class).getText().equals("2 / 2")
+                    && ui(page,"run-steps",ListView.class).getItems().size()==2
+                    && input(page,"run-result").getText().contains("FLOW-42"),page.notice.getText());
+            return null;
+        });
+        check(ops.variables.inventory().equals(inventory),"data file leaked into tab variables");
+        var file=Path.of(System.getProperty("user.home"),".datacube","ops","workspace-v1.json");
+        var saved=Files.readString(com.datacube.httpdebug.workspace.CollectionStore.location(file));
+        check(saved.contains("逐笔检查") && !saved.contains("FLOW-42") && !saved.contains("demo-flow-42"),"saved execution data");
+        System.out.println("PASS OpenAPI import, stored scenario, 3 CSV groups stopped at 400, explicit JSON retry");
     }
 
     private static void cookieTab(ApiRequestPane page) {

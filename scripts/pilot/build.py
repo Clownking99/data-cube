@@ -57,7 +57,7 @@ def main():
 
     inputs = snapshot()
     tracked = [image / "DataCube.exe", image / "app/DataCube.cfg", runtime / "lib/modules", java,
-               runtime / "bin/keytool.exe", runtime / "bin/javaw.exe"]
+               runtime / "bin/keytool.exe", runtime / "bin/javaw.exe", image / "guide/examples/orders.csv"]
     def image_state():
         return {x.relative_to(image).as_posix(): digest(admitted(x)) for x in tracked}
 

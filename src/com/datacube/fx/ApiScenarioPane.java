@@ -23,7 +23,7 @@ final class ApiScenarioPane extends OpsPage {
     private final Scenario scene;
     private final ComboBox<Registration> sites=new ComboBox<>();
     private final TextField base=input("run-origin","https://host[:端口][/前缀]");
-    private final TextArea initial=text("run-inputs","初始变量 JSON",4);
+    private final ApiScenarioInputs inputs;
     private final PasswordField token=secret("run-token","本次运行的 Token 值");
     private final TextField username=input("run-user","Basic 用户名");
     private final PasswordField password=secret("run-password","Basic 密码");
@@ -42,7 +42,7 @@ final class ApiScenarioPane extends OpsPage {
     private ServiceBinding service;
     private ScenarioRun run;
     private boolean running,blocked,interrupted,executing;
-    private String inputExample="";
+    private int groups=1;
     private int completed;
 
     ApiScenarioPane(OpsWorkbench owner,CollectionStore store,Scenario scene) { this(owner,store,scene,null); }
@@ -52,6 +52,7 @@ final class ApiScenarioPane extends OpsPage {
         this.workbench=owner;
         this.store=store;
         this.scene=scene;
+        inputs=new ApiScenarioInputs(this,scene);
         this.approval=approval==null ? (title,text) -> {
             var description=view("run-review","",14);
             description.setText(text);
@@ -76,11 +77,13 @@ final class ApiScenarioPane extends OpsPage {
         steps.setCellFactory(list -> new ListCell<>() {
             @Override protected void updateItem(String state,boolean empty) {
                 super.updateItem(state,empty);
+                setAccessibleText(null);
                 setText(null);
                 setGraphic(null);
-                if (empty || state==null || getIndex()<0 || getIndex()>=scene.steps().size()) return;
-                var step=scene.steps().get(getIndex());
-                var rowTitle=label((getIndex()+1)+"   "+step.name());
+                if (empty || state==null || getIndex()<0 || getIndex()>=total()) return;
+                var step=scene.steps().get(getIndex()%width());
+                var rowTitle=label((groups>1?(getIndex()/width()+1)+" 组 · "+(getIndex()%width()+1)+" 步":Integer.toString(getIndex()+1))+"   "+step.name());
+                rowTitle.setTooltip(new Tooltip(position(getIndex())+" · "+step.name()));
                 rowTitle.setWrapText(false);
                 var result=hint(state);
                 if (state.startsWith("通过")) result.getStyleClass().add("api-check-pass");
@@ -88,7 +91,7 @@ final class ApiScenarioPane extends OpsPage {
                 var content=new VBox(5,row(ApiTemplateBrowser.method(step.draft().method()),fill(rowTitle)),result);
                 content.prefWidthProperty().bind(steps.widthProperty().subtract(38));
                 setGraphic(content);
-                setAccessibleText(step+" "+state);
+                setAccessibleText(position(getIndex())+" "+step+" "+state);
             }
         });
         steps.getSelectionModel().selectedIndexProperty().addListener((o,a,b) -> display(b.intValue()));
@@ -115,14 +118,7 @@ final class ApiScenarioPane extends OpsPage {
         }
         sites.valueProperty().addListener((o,a,b) -> { base.clear();targetChanged(); });
         base.textProperty().addListener((o,a,b) -> targetChanged());
-        var inputs=scene.inputs();
-        if (!inputs.isEmpty()) {
-            var example=JsonMessage.JSON.createObjectNode();
-            inputs.forEach(example::putNull);
-            inputExample=example.toString();
-            initial.setText(inputExample);
-            settings.getChildren().addAll(title("初始变量"),initial,hint("将 null 换为本次输入，支持字符串、数字和布尔值。切换服务或开始执行后清空输入。"));
-        }
+        inputs.addTo(settings);
         var methods=scene.steps().stream().map(step -> step.draft().auth()).toList();
         boolean signed=scene.steps().stream().anyMatch(e -> e.draft().signing().algorithm()!=SignatureRule.Algorithm.NONE);
         if (methods.stream().anyMatch(a -> a!=Auth.NONE) || signed) {
@@ -143,36 +139,43 @@ final class ApiScenarioPane extends OpsPage {
             if (body.getOrientation()!=mode) { body.setOrientation(mode); body.setDividerPositions(0.34); }
         });
         setCenter(body);
+        busyProperty().addListener((o,a,b) -> controls());
         controls();
         status("运行前先检查所有步骤。每次启动使用独立变量，不向其他请求页发布。");
+    }
+
+    private int width() { return scene.steps().size(); }
+    private int total() { return groups*width(); }
+    private String position(int index) {
+        return (groups>1?"第 "+(index/width()+1)+" 组 · ":"")+"第 "+(index%width()+1)+" 步";
     }
 
     private void resetResults() {
         steps.getItems().clear();
         results.clear();
-        for (var item:scene.steps()) {
-            steps.getItems().add("待执行   ·   "+item.draft().risk());
+        for (int i=0;i<total();i++) {
+            steps.getItems().add("待执行   ·   "+scene.steps().get(i%width()).draft().risk());
             results.add("");
         }
         completed=0;
-        progress.setText("0 / "+scene.steps().size());
+        progress.setText("0 / "+total());
         steps.getSelectionModel().selectFirst();
         display(0);
     }
 
     private void display(int index) {
         if (index<0 || index>=results.size()) return;
-        definition.setText(scene.steps().get(index).draft().overview());
+        definition.setText((groups>1?position(index)+"\n":"")+scene.steps().get(index%width()).draft().overview());
         definition.positionCaret(0);
         output.setText(results.get(index));
         output.positionCaret(0);
     }
 
     private void controls() {
-        start.setDisable(running || blocked);
+        start.setDisable(running || blocked || busy());
         stop.setDisable(!running);
-        each.setDisable(running);
-        views.getTabs().getFirst().getContent().setDisable(running);
+        each.setDisable(running || busy());
+        views.getTabs().getFirst().getContent().setDisable(running || busy());
     }
 
     private void clearCredentials() {
@@ -181,7 +184,9 @@ final class ApiScenarioPane extends OpsPage {
 
     private void targetChanged() {
         clearInputs();
-        if (!running && results.stream().anyMatch(text -> !text.isEmpty())) {
+        if (running) { cancel();return; }
+        if (groups>1 || results.stream().anyMatch(text -> !text.isEmpty())) {
+            groups=1;
             resetResults();
             status("目标已更换，旧结果、凭据和初始变量已清除。");
         }
@@ -189,30 +194,39 @@ final class ApiScenarioPane extends OpsPage {
 
     private void clearInputs() {
         clearCredentials();
-        initial.setText(inputExample);
+        inputs.reset();
+    }
+
+    void openData(java.nio.file.Path path) {
+        if (!running && !blocked) inputs.open(path);
     }
 
     private void begin() {
-        if (running || blocked) return;
+        if (running || blocked || busy()) return;
         var registration=sites.getValue();
         service=registration==null?RequestAddress.temporary(base.getText().strip()):registration.service();
         var credentials=new ScenarioRun.Credentials(token.getText(),username.getText(),password.getText(),key.getText(),signing.getText());
         if (scene.steps().stream().anyMatch(e -> e.draft().auth()==Auth.BASIC) && password.getText().isEmpty()) {
             throw new IllegalArgumentException("场景中的 Basic Auth 需填写密码");
         }
-        String values=initial.getText();
+        var values=inputs.snapshot();
+        var targetService=service;
         running=true;
         interrupted=false;
         controls();
-        local("正在核对所有请求和变量依赖…",() -> new ScenarioRun(scene,store,workbench.workspace(),registration,service,credentials,values),
+        local("正在核对各组请求和变量依赖…",() -> ScenarioRun.withData(scene,store,workbench.workspace(),
+                        registration,targetService,credentials,values.read(scene)),
                 candidate -> {
                     run=candidate;
-                    if (!approval.test("确认本次场景 · "+scene.steps().size()+" 步",manifest()) || closed() || interrupted) {
+                    String count=run.groups()==1?width()+" 步":run.groups()+" 组 × "+width()+" 步，共 "+run.total()+" 次请求";
+                    if (!values.equals(inputs.snapshot()) || !approval.test("确认本次场景 · "+count,manifest())
+                            || closed() || interrupted || !values.equals(inputs.snapshot())) {
                         end("已取消本轮执行，未发送",false);
                         return;
                     }
                     run.approve(each.isSelected()?ScenarioRun.Policy.EACH:ScenarioRun.Policy.QUERIES,!service.tls());
                     executing=true;
+                    groups=run.groups();
                     clearInputs();
                     resetResults();
                     views.getSelectionModel().selectLast();
@@ -227,6 +241,11 @@ final class ApiScenarioPane extends OpsPage {
                 .append(each.isSelected()?"\n逐步确认。":"\n按以下清单依次执行查询，写入前单独确认。")
                 .append("变量仅限本次运行，提取后自动传给后续步骤。")
                 .append("\n下方为保存的请求定义。请核对参数与影响，需逐步查看实际值时请取消并勾选「逐步确认」。");
+        if (run.groups()>1) {
+            details.append("\n共 ").append(run.groups()).append(" 组数据、").append(run.total()).append(" 次请求。每组从第一步开始，组间清空提取值。任一步失败即停止剩余全部请求。");
+        }
+        String initial=run.reviewInputs();
+        if (!initial.isEmpty()) details.append("\n\n本轮输入（仅供当前核对）").append(initial);
         if (scene.steps().stream().anyMatch(e -> e.draft().risk()==Risk.WRITE)) {
             details.append("\n本轮包含写入，后续失败或停止不会回滚之前已执行的步骤。");
         }
@@ -245,31 +264,31 @@ final class ApiScenarioPane extends OpsPage {
 
     private void advance() {
         if (closed() || interrupted || run==null || run.stopped()) { end("已停止执行",true);return; }
-        if (run.complete()) { end("全部 "+completed+" 步通过。变量已释放。",false); return; }
+        if (run.complete()) { end((groups>1?groups+" 组，":"")+"全部 "+completed+" 步通过。变量已释放。",false); return; }
         int i=run.index();
         mark(i,"核对中","");
         var task=run;
-        local("正在核对第 "+(i+1)+" 步…",task::prepare,step -> {
+        local("正在核对"+position(i)+"…",task::prepare,step -> {
             boolean confirm=task.needsConfirmation(step);
             if (confirm) {
                 var request=step.request();
-                var text=step+"\n"+request.method()+" "+service.destination(request)+"\n"+request.authDescription()
+                var text=position(i)+"   "+step.entry()+"\n"+request.method()+" "+service.destination(request)+"\n"+request.authDescription()
                         +" · "+step.risk()+" · "+request.signing().algorithm()
                         +(request.bodyType().soap()?"\nAction  "+request.soapAction():"")
                         +(request.auth()==Auth.API_KEY_QUERY?"\nAPI Key 随 Query 发送，服务器可能记录完整地址。":"")
                         +(step.risk()!=Risk.QUERY?"\n该操作可能写入。执行后请核对处理结果，不自动重试。":"")
                         +"\n"+request.headers().stream().map(h -> h.name()+"  "+h.value()).collect(java.util.stream.Collectors.joining("\n"))
                         +"\n\n"+request.body();
-                if (!approval.test("确认发送第 "+(i+1)+" 步",text) || closed() || interrupted) {
+                if (!approval.test("确认发送"+position(i),text) || closed() || interrupted) {
                     mark(i,"未发送","已取消本步");
-                    end("已取消第 "+(i+1)+" 步，后续未执行。",false);
+                    end("已取消"+position(i)+"，后续未执行。",false);
                     return;
                 }
             }
             var call=task.dispatch(workbench.transport,step,confirm);
             mark(i,"发送中","");
             var completedCall=call.completion().exceptionally(error -> null);
-            track("执行第 "+(i+1)+" 步，停止等待不会撤销远端处理。",completedCall,task::close,reply -> {
+            track("执行"+position(i)+"，停止等待不会撤销远端处理。",completedCall,task::close,reply -> {
                 if (reply==null) {
                     blocked=true;
                     failedRelease();
@@ -281,10 +300,10 @@ final class ApiScenarioPane extends OpsPage {
                 var outcome=task.finish(step);
                 if (outcome.uncertain()) blocked=true;
                 if (outcome.passed()) completed++;
-                progress.setText(completed+" / "+scene.steps().size());
+                progress.setText(completed+" / "+total());
                 String state=(outcome.passed()?"通过":"停止")+(reply.httpStatus()>0?"   ·   "+reply.httpStatus():"")+"   ·   "+reply.millis()+" ms";
                 mark(i,state,describe(outcome));
-                if (!outcome.passed()) { end("第 "+(i+1)+" 步停止，"+outcome.message()+"。",true);return; }
+                if (!outcome.passed()) { end(position(i)+"停止，"+outcome.message()+"。",true);return; }
                 advance();
             });
         });
@@ -329,14 +348,14 @@ final class ApiScenarioPane extends OpsPage {
             if (interrupted || result.error()!=null || result.value()==null) {
                 if (result.value() instanceof ScenarioRun task) task.close();
                 String message=interrupted?"已停止执行":Objects.toString(result.error(),"核对未通过");
-                if (run!=null) mark(run.index(),"停止",message);
+                if (run!=null && executing && !run.complete()) mark(run.index(),"停止",message);
                 end(message,true);
                 return;
             }
             try { accept.accept(result.value()); }
             catch (RuntimeException invalid) {
                 String reason=invalid.getClass()==IllegalArgumentException.class ? invalid.getMessage() : "请求未启动，请核对目标和运行状态";
-                if (run!=null && !run.complete()) mark(run.index(),"停止",reason);
+                if (run!=null && executing && !run.complete()) mark(run.index(),"停止",reason);
                 end(reason,true);
             }
         });
@@ -352,19 +371,23 @@ final class ApiScenarioPane extends OpsPage {
     private void end(String message,boolean problem) {
         if (executing && run!=null && !run.complete()) {
             int index=run.index();
-            for (int i=index+1;i<scene.steps().size();i++) {
+            for (int i=index+1;i<total();i++) {
                 steps.getItems().set(i,"未执行   ·   前序步骤已停止");
-                results.set(i,"第 "+(index+1)+" 步停止，未发送此请求。");
+                results.set(i,position(index)+"停止，未发送此请求。");
             }
         }
         if (run!=null) run.close();
         run=null;
+        boolean attempted=executing;
         executing=false;
         running=false;
         controls();
-        if (completed>0 && completed<scene.steps().size() && scene.steps().subList(0,completed).stream()
+        if (!attempted && results.stream().anyMatch(result -> !result.isEmpty())) {
+            message+="。当前结果来自上一次执行。";
+        }
+        if (attempted && completed>0 && completed<total() && scene.steps().subList(0,Math.min(width(),completed)).stream()
                 .anyMatch(step -> step.draft().risk()==Risk.WRITE)) {
-            warning(message+" 前面已通过的写入不会回滚。再次运行会从第一步开始。");
+            warning(message+" 前面已通过的写入不会回滚。再次运行会从所选数据的第一组第一步开始。");
         } else if (problem) warning(message); else status(message);
     }
 
@@ -375,7 +398,7 @@ final class ApiScenarioPane extends OpsPage {
         cancel();
         run=null;
         clearCredentials();
-        initial.clear();
+        inputs.reset();
         results.clear();
         output.clear();
         definition.clear();

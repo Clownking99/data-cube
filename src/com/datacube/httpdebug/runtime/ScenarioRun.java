@@ -46,7 +46,9 @@ public final class ScenarioRun implements AutoCloseable {
     private final CollectionStore store;
     private final ServiceBinding service;
     private final ApiWorkspace.Registration registration;
-    private final Map<String,FlowValue> values;
+    private final Map<String,FlowValue> values=new LinkedHashMap<>();
+    private final Deque<ScenarioData.Row> upcoming=new ArrayDeque<>();
+    private final int groups;
     private final AtomicBoolean stopped=new AtomicBoolean();
     private Credentials credentials;
     private Policy policy;
@@ -58,6 +60,18 @@ public final class ScenarioRun implements AutoCloseable {
     public ScenarioRun(Scenario scenario,CollectionStore store,ApiWorkspace workspace,
                        ApiWorkspace.Registration registration,ServiceBinding service,
                        Credentials credentials,String initialJson) {
+        this(scenario,store,workspace,registration,service,credentials,ScenarioData.single(scenario,initialJson));
+    }
+
+    public static ScenarioRun withData(Scenario scenario,CollectionStore store,ApiWorkspace workspace,
+                                       ApiWorkspace.Registration registration,ServiceBinding service,
+                                       Credentials credentials,ScenarioData data) {
+        return new ScenarioRun(scenario,store,workspace,registration,service,credentials,data);
+    }
+
+    private ScenarioRun(Scenario scenario,CollectionStore store,ApiWorkspace workspace,
+                        ApiWorkspace.Registration registration,ServiceBinding service,
+                        Credentials credentials,ScenarioData data) {
         this.scenario=Objects.requireNonNull(scenario);
         this.workspace=Objects.requireNonNull(workspace);
         this.store=Objects.requireNonNull(store);
@@ -74,36 +88,52 @@ public final class ScenarioRun implements AutoCloseable {
                     || target.bound() && !target.site().equals(service.key()))) {
             throw new IllegalArgumentException("目标与场景不一致，请重新选择对应服务");
         }
-        values=initial(scenario,initialJson);
+        data.check(scenario);
+        groups=data.rows().size();
         if (store.book().groups().stream().noneMatch(group -> group.scenarios().contains(scenario))) {
             throw new IllegalArgumentException("请先保存当前场景，再运行已核对的步骤");
         }
         if (!store.current()) throw new IllegalArgumentException("请求集合已更新，请重载后运行");
-        // Reject an invalid later step before the first request, including absent credentials.
-        for (int i=0;i<scenario.steps().size();i++) {
-            var draft=scenario.steps().get(i).draft();
-            try {
-                if (draft.risk()==Risk.UNKNOWN) throw new IllegalArgumentException("请先明确操作影响");
-                var request=draft.preflight(values);
-                workspace.checkDestination(registration,service,request);
-                service.destination(request);
-                request.freeze(service.prefix(),Instant.now(),UUID.randomUUID().toString(),credentials.forStep(request));
-            } catch (IllegalArgumentException e) {
-                throw new IllegalArgumentException("第 "+(i+1)+" 步无法运行，"+e.getMessage());
+        // Every initial row must pass before the first call. Extracted variables are still checked at each step.
+        for (var input:data.rows()) {
+            for (int i=0;i<scenario.steps().size();i++) {
+                if (Thread.currentThread().isInterrupted()) throw new java.util.concurrent.CancellationException();
+                var draft=scenario.steps().get(i).draft();
+                try {
+                    if (draft.risk()==Risk.UNKNOWN) throw new IllegalArgumentException("请先明确操作影响");
+                    var request=draft.preflight(input.values());
+                    workspace.checkDestination(registration,service,request);
+                    service.destination(request);
+                    request.freeze(service.prefix(),Instant.now(),UUID.randomUUID().toString(),credentials.forStep(request));
+                } catch (IllegalArgumentException e) {
+                    String group=groups>1?input+"，":"";
+                    throw new IllegalArgumentException(group+"第 "+(i+1)+" 步无法运行，"+e.getMessage());
+                }
             }
+            upcoming.addLast(input);
         }
+        values.putAll(upcoming.removeFirst().values());
     }
 
     public static Map<String,FlowValue> initial(Scenario scenario,String json) {
-        var object=JsonMessage.parse(json.isBlank()?"{}":json,128<<10);
-        var required=scenario.inputs();
-        if (!object.isObject() || object.size()!=required.size() || !required.stream().allMatch(object::has)) {
-            throw new IllegalArgumentException(required.isEmpty() ? "此场景不需要初始变量" :
-                    "请用 JSON 对象提供所有初始变量，仅填写 "+String.join("、",required));
-        }
-        var result=new LinkedHashMap<String,FlowValue>();
-        for (var name:required) result.put(name,FlowValue.from(object.get(name)));
-        return result;
+        return ScenarioData.single(scenario,json).rows().getFirst().values();
+    }
+
+    public int groups() { return groups; }
+    public int total() { return groups*scenario.steps().size(); }
+
+    /** Only the explicit approval dialog can inspect initial business data. No credentials or extracted values. */
+    public synchronized String reviewInputs() {
+        if (policy!=null || stopped()) throw new IllegalStateException();
+        if (values.isEmpty()) return "";
+        StringBuilder review=new StringBuilder();
+        append(review,new ScenarioData.Row(1,values));
+        for (var item:upcoming) append(review,item);
+        return review.toString();
+    }
+
+    private static void append(StringBuilder text,ScenarioData.Row item) {
+        text.append('\n').append(item).append("   ").append(item.json());
     }
 
     public synchronized void approve(Policy mode,boolean confirmedSynthetic) {
@@ -114,7 +144,7 @@ public final class ScenarioRun implements AutoCloseable {
     }
 
     public synchronized int index() { return index; }
-    public synchronized boolean complete() { return scenario.steps().size()==index; }
+    public synchronized boolean complete() { return total()==index; }
     public boolean stopped() { return stopped.get(); }
     public synchronized List<String> names() { return List.copyOf(values.keySet()); }
 
@@ -128,7 +158,7 @@ public final class ScenarioRun implements AutoCloseable {
             supplied=credentials;
             expected=index;
         }
-        var entry=scenario.steps().get(expected);
+        var entry=scenario.steps().get(expected%scenario.steps().size());
         var resolved=entry.draft().resolve(key -> {
             var item=snapshot.get(key);
             if (item==null) throw new IllegalArgumentException("未取得本轮变量 "+key);
@@ -181,9 +211,10 @@ public final class ScenarioRun implements AutoCloseable {
             names.add(candidate.name());
         }
         index++;
-        if (complete()) {
-            credentials=Credentials.NONE;
+        if (index%scenario.steps().size()==0) {
             values.clear();
+            if (complete()) credentials=Credentials.NONE;
+            else values.putAll(upcoming.removeFirst().values());
         }
         return new Outcome(index-1,true,false,"通过",response,report,List.copyOf(names));
     }
@@ -209,5 +240,6 @@ public final class ScenarioRun implements AutoCloseable {
         else pending=null;
         credentials=Credentials.NONE;
         values.clear();
+        upcoming.clear();
     }
 }

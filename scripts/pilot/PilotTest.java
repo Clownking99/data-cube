@@ -25,7 +25,7 @@ public final class PilotTest {
             }
             var first = Files.readAllLines(pilot.log);
             var second = Files.readAllLines(pilot.stageLog);
-            if (first.size()!=43 || second.size()!=2 || first.stream().anyMatch(l -> !l.contains("site=演练甲"))
+            if (first.size()!=48 || second.size()!=2 || first.stream().anyMatch(l -> !l.contains("site=演练甲"))
                     || second.stream().anyMatch(l -> !l.contains("site=演练乙"))) throw new AssertionError("mixed sites");
             var lines = java.util.stream.Stream.concat(first.stream(),second.stream()).sorted(
                     java.util.Comparator.comparingInt(s -> Integer.parseInt(s.split(" n=")[1]))).toList();
@@ -37,7 +37,8 @@ public final class PilotTest {
                     "session-basic","session-header","session-query","session-denied","session-cleared","session-denied",
                     "flow-start","flow-match","flow-start","wsdl","soap11","soap-fault",
                     "flow-start","soap12","flow-done","flow-start","soap-fault",
-                    "flow-start","soap12","flow-done","flow-start","soap-fault"))) {
+                    "flow-start","soap12","flow-done","flow-start","soap-fault",
+                    "flow-match","flow-done","flow-mismatch","flow-match","flow-done"))) {
                 throw new AssertionError("missing request, automatic retry, or wrong event: "+events);
             }
             if (lines.stream().anyMatch(line -> line.contains("lab-demo") || line.contains("stage-demo")
@@ -51,6 +52,6 @@ public final class PilotTest {
                 throw new AssertionError("request material logged");
             }
         }
-        System.out.println("PASS 45 requests across approved actions, two sites, one lost receipt, form login, seven methods, multipart, binary, hex, download, Basic, API keys and cookies, response checks and variables, WSDL and four sequential runs, no extra sends and closed listener");
+        System.out.println("PASS 50 requests across approved actions, two sites, one lost receipt, form login, seven methods, multipart, binary, hex, download, Basic, API keys and cookies, response checks and variables, WSDL, four sequential runs and two runs from an imported API with CSV or JSON input, no extra sends and closed listener");
     }
 }

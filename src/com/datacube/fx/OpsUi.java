@@ -6,11 +6,14 @@ import javafx.geometry.Orientation;
 import javafx.geometry.Pos;
 import javafx.scene.Node;
 import javafx.scene.control.*;
+import javafx.scene.input.DragEvent;
+import javafx.scene.input.TransferMode;
 import javafx.scene.layout.*;
 import javafx.stage.FileChooser;
 import javafx.stage.Window;
 import javafx.util.StringConverter;
 import java.nio.file.Path;
+import java.util.function.Consumer;
 import java.util.function.Function;
 
 /** Small JavaFX building blocks shared by request editors and local tools. */
@@ -79,6 +82,48 @@ final class OpsUi {
         area.setMinSize(0, 48);
         area.getStyleClass().add("ops-code");
         return area;
+    }
+
+    /** Keep file drops on the same reviewed path as the file picker. Plain text paste remains available. */
+    static void fileInput(OpsPage page,TextArea area,int maxBytes,Consumer<Path> load) {
+        area.addEventFilter(DragEvent.DRAG_OVER,e -> {
+            var board=e.getDragboard();
+            if (!board.hasFiles()) return;
+            if (!page.busy() && !page.closed() && !area.isDisabled() && board.getFiles().size()==1) {
+                e.acceptTransferModes(TransferMode.COPY);
+            }
+            e.consume();
+        });
+        area.addEventFilter(DragEvent.DRAG_DROPPED,e -> {
+            var board=e.getDragboard();
+            if (!board.hasFiles()) return;
+            var files=board.getFiles();
+            boolean accepted=!page.busy() && !page.closed() && !area.isDisabled() && files.size()==1;
+            e.setDropCompleted(accepted);
+            e.consume();
+            if (accepted) page.attempt(() -> load.accept(files.getFirst().toPath()));
+        });
+        // JavaFX can silently remove control characters from a TextArea. Reject the edit before that happens.
+        // The parser enforces the byte limit. This fast bound prevents rendering obviously oversized pastes.
+        area.setTextFormatter(new TextFormatter<>(change -> {
+            if (!change.isAdded()) return change;
+            var added=change.getText();
+            long size=(long)area.getLength()-change.getRangeEnd()+change.getRangeStart()+added.length();
+            if (size>maxBytes || !editable(added)) {
+                page.warning("未载入内容，输入过长或包含控制字符。请检查原文。");
+                return null;
+            }
+            return change;
+        }));
+    }
+
+    private static boolean editable(String text) {
+        for (int i=0;i<text.length();i++) {
+            char c=text.charAt(i);
+            if (c=='\r' && i+1<text.length() && text.charAt(i+1)=='\n') continue;
+            if (c!='\t' && c!='\n' && Character.isISOControl(c)) return false;
+        }
+        return true;
     }
 
     static TextArea view(String id, String hint, int rows) {

@@ -268,6 +268,94 @@ class ScenarioRunTest {
         assertTrue(calls.isEmpty());
     }
 
+    private ScenarioRun sequence(Scenario scene,String inputs) {
+        return ScenarioRun.withData(scene,store,workspace,null,service,ScenarioRun.Credentials.NONE,ScenarioData.parse(scene,inputs,Map.of()));
+    }
+
+    @Test void allRowsArePreflightedBeforeTrafficAndCapturesAreClearedBetweenRows() throws Exception {
+        var scene=save(first("/{{route}}",Risk.QUERY),detail());
+        var invalid=assertThrows(IllegalArgumentException.class,() -> sequence(scene,"route\nstart\n.."));
+        assertTrue(invalid.getMessage().contains("第 2 组"),invalid.getMessage());
+        assertTrue(calls.isEmpty());
+        try (var run=sequence(scene,"route\nstart\nstart")) {
+            assertEquals(4,run.total());
+            assertEquals(2,run.groups());
+            assertTrue(run.reviewInputs().contains("第 2 组"));
+            assertThrows(IllegalStateException.class,run::prepare);
+            run.approve(ScenarioRun.Policy.QUERIES,true);
+            assertThrows(IllegalStateException.class,run::reviewInputs);
+            assertTrue(next(run).passed());
+            assertEquals(List.of("route","id","qty","active"),run.names());
+            assertTrue(next(run).passed());
+            assertEquals(List.of("route"),run.names());
+            assertFalse(run.complete());
+            assertTrue(next(run).passed());
+            assertTrue(next(run).passed());
+            assertTrue(run.complete());
+            assertTrue(run.names().isEmpty());
+            assertThrows(IllegalStateException.class,run::prepare);
+        }
+        assertEquals(4,calls.size());
+        assertEquals(calls.subList(0,2),calls.subList(2,4));
+    }
+
+    @Test void failedAssertionStopsAllRemainingIterationsWithoutBorrowingOldCaptures() throws Exception {
+        var scene=save(first("/{{route}}",Risk.QUERY),detail());
+        try (var run=sequence(scene,"[{\"route\":\"start\"},{\"route\":\"no\"},{\"route\":\"start\"}]")) {
+            run.approve(ScenarioRun.Policy.QUERIES,true);
+            assertTrue(next(run).passed());
+            assertTrue(next(run).passed());
+            var fail=next(run);
+            assertFalse(fail.passed());
+            assertEquals(2,fail.index());
+            assertTrue(run.stopped());
+            assertTrue(run.names().isEmpty());
+            assertThrows(IllegalStateException.class,run::prepare);
+        }
+        assertEquals(3,calls.size());
+        assertTrue(calls.getLast().startsWith("/no "));
+    }
+
+    @Test void eachRowNeedsItsOwnWriteConfirmationAndAnyStaleTargetStillBlocks() throws Exception {
+        var scene=save(first("/{{route}}",Risk.WRITE));
+        try (var run=sequence(scene,"route\nstart\nstart\nstart")) {
+            run.approve(ScenarioRun.Policy.QUERIES,true);
+            for (int i=0;i<2;i++) {
+                var step=run.prepare();
+                assertTrue(run.needsConfirmation(step));
+                assertThrows(IllegalArgumentException.class,()->run.dispatch(transport,step,false));
+                assertEquals(i,calls.size());
+                run.dispatch(transport,step,true).completion().get(12,TimeUnit.SECONDS);
+                assertTrue(run.finish(step).passed());
+            }
+            var stale=run.prepare();
+            store=store.save(RequestCollections.EMPTY);
+            run.dispatch(transport,stale,true).completion().get(12,TimeUnit.SECONDS);
+            assertFalse(run.finish(stale).passed());
+            assertTrue(run.stopped());
+        }
+        assertEquals(2,calls.size());
+    }
+
+    @Test void cancellationDuringAnotherRowCancelsTheCurrentCallAndStopsAllLaterRows() throws Exception {
+        var scene=save(first("/{{route}}",Risk.QUERY));
+        try (var run=sequence(scene,"route\nstart\nwait\nstart")) {
+            run.approve(ScenarioRun.Policy.QUERIES,true);
+            assertTrue(next(run).passed());
+            var step=run.prepare();
+            var call=run.dispatch(transport,step,false);
+            assertTrue(received.await(8,TimeUnit.SECONDS));
+            run.close();
+            release.countDown();
+            call.completion().get(12,TimeUnit.SECONDS);
+            assertFalse(run.finish(step).passed());
+            assertTrue(run.stopped());
+            assertTrue(run.names().isEmpty());
+            assertThrows(IllegalStateException.class,run::prepare);
+        }
+        assertEquals(List.of("/start {}","/wait {}"),calls);
+    }
+
     @Test void typedInputsAreExactAndScopedToOneRun() throws Exception {
         var scene=save(detail());
         for (var text:List.of("{}","{\"id\":\"A&B\",\"qty\":7,\"active\":true,\"other\":4}","{\"id\":{},\"qty\":7,\"active\":true}")) {

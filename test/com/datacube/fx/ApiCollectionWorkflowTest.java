@@ -1,6 +1,7 @@
 package com.datacube.fx;
 
 import com.datacube.httpdebug.protocol.*;
+import com.datacube.httpdebug.runtime.ScenarioData;
 import com.datacube.httpdebug.workspace.*;
 import com.sun.net.httpserver.HttpServer;
 import javafx.scene.Node;
@@ -343,6 +344,185 @@ class ApiCollectionWorkflowTest {
             tab(page,"run-views",0);
             assertEquals("{\"id\":null}",field(page,"run-inputs").getText());
         });
+    }
+
+    private void dataDialog(ApiScenarioPane page,java.util.function.Consumer<DialogPane> test) throws Exception {
+        dataDialog(page,() -> click(page,"run-data-preview"),test);
+    }
+
+    private void dataDialog(ApiScenarioPane page,Runnable open,java.util.function.Consumer<DialogPane> test) throws Exception {
+        fx(() -> javafx.application.Platform.runLater(open));
+        long until=System.nanoTime()+TimeUnit.SECONDS.toNanos(8);
+        while (System.nanoTime()<until) {
+            if (call(() -> {
+                for (var window:List.copyOf(Window.getWindows())) {
+                    if (window.getScene()==null || !(window.getScene().getRoot() instanceof DialogPane d)
+                            || d.lookup("#run-data-table")==null) continue;
+                    try { test.accept(d); }
+                    finally { if (window.isShowing()) ((Button)d.lookupButton(ButtonType.CANCEL)).fire(); }
+                    return true;
+                }
+                return false;
+            })) return;
+            Thread.sleep(18);
+        }
+        throw new AssertionError("没有出现预览。"+call(() -> page.notice.getText()));
+    }
+
+    @Test void sceneReadsAReviewedFileSnapshotOnlyOnceAndGuardsEditedText() throws Exception {
+        var step=query("查看","/orders/{{id}}",Checks.NONE);
+        var scene=new Scenario("逐行",List.of(step));
+        var saved=CollectionStore.open(file).save(EMPTY.group(null,new Group("演练",List.of(step),List.of(scene))));
+        var approvals=new ArrayList<String>();
+        var page=call(() -> attach(new ApiScenarioPane(owner,saved,scene,(title,text) -> {
+            approvals.add(text);
+            return false;
+        })));
+        var path=Files.writeString(dir.resolve("rows.csv"),"id\r\n001\r\n002\r\n");
+        fx(() -> field(page,"run-origin").setText("https://example.invalid"));
+        dataDialog(page,() -> page.openData(path),d -> {
+            assertEquals(2,find(d,"run-data-table",TableView.class).getItems().size());
+        });
+        assertEquals("{\"id\":null}",call(() -> field(page,"run-inputs").getText()));
+        dataDialog(page,() -> page.openData(path),d -> click(d,"ops-confirm"));
+        Files.writeString(path,"id\n003");
+        fx(() -> {
+            var raw=field(page,"run-inputs");
+            assertEquals("id\n001\n002\n",raw.getText());
+            raw.replaceText(0,raw.getLength(),"id\n00\0X");
+            assertTrue(page.notice.getText().contains("控制字符"),page.notice.getText());
+            assertEquals("id\n001\n002\n",raw.getText());
+            click(page,"run-start");
+        });
+        idle(page);
+        assertEquals(1,approvals.size());
+        assertTrue(approvals.getFirst().contains("\"id\":\"002\""));
+        assertFalse(approvals.getFirst().contains("003\""));
+        assertFalse(Files.readString(CollectionStore.location(file)).contains("rows.csv"));
+    }
+
+    @Test void csvPreviewCanChangeTypesUseOneRecordOrCancelWithoutChangingInput() throws Exception {
+        var step=new Entry("订单",new RequestDraft(Destination.UNBOUND,Risk.QUERY,"POST","/orders/{{id}}",List.of(),BodyType.JSON,
+                "{\"qty\":\"{{qty}}\",\"paid\":\"{{paid}}\"}","",Auth.NONE,"",SignatureRule.none(),BodySlots.NONE,Checks.NONE));
+        var scene=new Scenario("逐行",List.of(step));
+        var saved=CollectionStore.open(file).save(EMPTY.group(null,new Group("联调",List.of(step),List.of(scene))));
+        var approvals=new ArrayList<String>();
+        var page=call(() -> attach(new ApiScenarioPane(owner,saved,scene,(title,text) -> {
+            approvals.add(title+"\n"+text);
+            return false;
+        })));
+        var raw="qty,id,paid\n1.20,001,true\n2,002,false";
+        fx(() -> {
+            field(page,"run-origin").setText("https://example.invalid");
+            field(page,"run-inputs").setText(raw);
+        });
+        dataDialog(page,d -> {
+            assertEquals(2,find(d,"run-data-table",TableView.class).getItems().size());
+            set(d,"run-data-type",ScenarioData.Type.NUMBER);
+            assertTrue(find(d,"ops-confirm",Button.class).isDisabled());
+            assertTrue(find(d,"run-data-count",Label.class).getText().contains("第 1 组"));
+        });
+        assertEquals(raw,call(() -> field(page,"run-inputs").getText()));
+        dataDialog(page,d -> {
+            set(d,"run-data-column","qty");
+            set(d,"run-data-type",ScenarioData.Type.NUMBER);
+            set(d,"run-data-column","paid");
+            set(d,"run-data-type",ScenarioData.Type.BOOLEAN);
+            click(d,"ops-confirm");
+        });
+        fx(() -> {
+            assertTrue(find(page,"run-data-note",Label.class).getText().contains("2 列"),page.notice.getText());
+            click(page,"run-start");
+        });
+        idle(page);
+        assertEquals(1,approvals.size());
+        assertTrue(approvals.getFirst().contains("2 组 × 1 步，共 2 次请求"));
+        assertTrue(approvals.getFirst().contains("{\"id\":\"001\",\"qty\":1.20,\"paid\":true}"));
+        assertEquals(raw,call(() -> field(page,"run-inputs").getText()));
+        dataDialog(page,d -> {
+            find(d,"run-data-table",TableView.class).getSelectionModel().select(1);
+            find(d,"run-data-one",CheckBox.class).fire();
+            assertTrue(find(d,"run-data-count",Label.class).getText().contains("仅第 2 组"));
+            click(d,"ops-confirm");
+        });
+        fx(() -> {
+            assertEquals("{\"id\":\"002\",\"qty\":2,\"paid\":false}",field(page,"run-inputs").getText());
+            field(page,"run-inputs").setText(raw);
+            assertFalse(find(page,"run-data-note",Label.class).getText().contains("2 列"));
+            click(page,"run-data-reset");
+            assertEquals("{\"id\":null,\"qty\":null,\"paid\":null}",field(page,"run-inputs").getText());
+        });
+    }
+
+    @Test void sequencePreflightBlocksInvalidRowsThenStopsOnTheFirstBusinessFailure() throws Exception {
+        var first=query("查询","/start/{{lookup}}",new Checks(new ResponseRule("/code","0"),Mode.ALL,
+                List.of(),List.of(new Extraction(Source.JSON,"/id","order"))));
+        var last=query("回执","/receipt?id={{order}}",Checks.NONE);
+        var scene=new Scenario("逐行",List.of(first,last));
+        var saved=CollectionStore.open(file).save(EMPTY.group(null,new Group("联调",List.of(first,last),List.of(scene))));
+        var hits=new CopyOnWriteArrayList<String>();
+        var server=HttpServer.create(new InetSocketAddress("127.0.0.1",0),0);
+        server.createContext("/",exchange -> {
+            try (exchange) {
+                var path=exchange.getRequestURI().toString();
+                hits.add(path);
+                var answer=path.equals("/start/bad")?"{\"code\":1}":"{\"code\":0,\"id\":\"flow-01\"}";
+                exchange.getResponseHeaders().set("Content-Type","application/json");
+                exchange.sendResponseHeaders(200,answer.getBytes(UTF_8).length);
+                exchange.getResponseBody().write(answer.getBytes(UTF_8));
+            }
+        });
+        var approvals=new ArrayList<String>();
+        var page=call(() -> attach(new ApiScenarioPane(owner,saved,scene,(title,text) -> {
+            approvals.add(title);
+            return true;
+        })));
+        server.start();
+        try {
+            fx(() -> {
+                field(page,"run-origin").setText("http://127.0.0.1:"+server.getAddress().getPort());
+                field(page,"run-inputs").setText("lookup\nstart\n..");
+                click(page,"run-start");
+            });
+            idle(page);
+            assertTrue(approvals.isEmpty());
+            assertTrue(hits.isEmpty());
+            fx(() -> {
+                assertTrue(page.notice.getText().contains("第 2 组"),page.notice.getText());
+                field(page,"run-inputs").setText("[{\"lookup\":\"pass\"},{\"lookup\":\"bad\"},{\"lookup\":\"skip\"}]");
+                click(page,"run-start");
+            });
+            idle(page);
+            assertEquals(List.of("/start/pass","/receipt?id=flow-01","/start/bad"),hits);
+            assertEquals(1,approvals.size());
+            assertTrue(approvals.getFirst().contains("3 组 × 2 步，共 6 次请求"));
+            fx(() -> {
+                assertTrue(page.notice.getText().contains("第 2 组 · 第 1 步停止"),page.notice.getText());
+                assertEquals("2 / 6",find(page,"run-progress",Label.class).getText());
+                var list=find(page,"run-steps",ListView.class);
+                assertEquals(6,list.getItems().size());
+                assertTrue(list.getItems().get(2).toString().startsWith("停止"));
+                for (int i=3;i<6;i++) assertTrue(list.getItems().get(i).toString().startsWith("未执行"));
+                list.getSelectionModel().select(4);
+                assertTrue(field(page,"run-result").getText().contains("未发送此请求"));
+                tab(page,"run-views",0);
+                assertEquals("{\"lookup\":null}",field(page,"run-inputs").getText());
+                assertEquals(0,owner.variables.inventory().count());
+                click(page,"run-start");
+            });
+            idle(page);
+            assertEquals(3,hits.size());
+            assertEquals(1,approvals.size());
+            fx(() -> {
+                assertTrue(page.notice.getText().contains("上一次执行"),page.notice.getText());
+                var list=find(page,"run-steps",ListView.class);
+                assertEquals(6,list.getItems().size());
+                field(page,"run-origin").setText("https://example.invalid");
+                assertEquals(2,list.getItems().size());
+                assertEquals("0 / 2",find(page,"run-progress",Label.class).getText());
+            });
+            assertFalse(Files.readString(CollectionStore.location(file)).contains("flow-01"));
+        } finally { server.stop(0); }
     }
 
     @Test void choosingAServiceAfterOpeningSoapRetainsItsVersionAndDoesNotCarryOldInput() throws Exception {

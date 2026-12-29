@@ -122,6 +122,43 @@ class ApiInterchangeWorkflowTest {
         fail("未出现集合确认窗口");
     }
 
+    @Test void localFileUsesTheSameParserAndNeverSilentlyDropsControls() throws Exception {
+        var source=dir.resolve("orders.yml");
+        String yaml="openapi: 3.1.0\r\ninfo: {title: 文件试用}\r\npaths:\r\n  /orders: {get: {summary: 订单}}\r\n";
+        Files.writeString(source,yaml);
+        var page=idle(call(() -> {
+            owner.importRequests("");
+            var p=active(ApiImportPane.class);
+            p.openFile(source);
+            return p;
+        }));
+        fx(() -> {
+            var tab=tabs.getSelectionModel().getSelectedItem();
+            assertEquals("导入 · OpenAPI",tab.getText());
+            assertTrue(tab.getTooltip().getText().contains("文件试用"));
+            assertEquals(1,find(page,"import-rows",ListView.class).getItems().size());
+            tab(page,"import-pages",0);
+            var input=field(page,"import-source");
+            assertEquals(yaml.replace("\r\n","\n"),input.getText());
+            input.clear();
+            assertEquals("导入接口",tab.getText());
+            input.replaceText(0,0,yaml.replace("orders","ord\0ers"));
+            assertTrue(input.getText().isEmpty());
+            assertTrue(page.notice.getText().contains("控制字符"),page.notice.getText());
+            input.replaceText(0,0,"A".repeat(ApiImport.LIMIT+1));
+            assertTrue(input.getText().isEmpty());
+        });
+        Files.writeString(source,yaml.replace("orders","or\0ders"));
+        fx(() -> page.openFile(source));
+        idle(page);
+        fx(() -> {
+            assertTrue(field(page,"import-source").getText().isEmpty());
+            assertTrue(page.notice.getText().contains("控制字符"),page.notice.getText());
+            assertTrue(find(page,"import-pages",TabPane.class).getTabs().getLast().isDisabled());
+        });
+        assertFalse(Files.exists(CollectionStore.location(file)));
+    }
+
     @Test void documentsOpenAsEditableDraftsAndCannotReuseAnOlderAnalysis() throws Exception {
         var page=idle(call(() -> {
             owner.importRequests("");
@@ -176,6 +213,7 @@ class ApiInterchangeWorkflowTest {
             return p;
         }));
         fx(() -> {
+            assertEquals("导入 · Postman",tabs.getSelectionModel().getSelectedItem().getText());
             set(page,"import-folder","订单");
             assertEquals(2,find(page,"import-rows",ListView.class).getItems().size(),page.notice.getText());
             click(page,"import-all");
@@ -199,6 +237,7 @@ class ApiInterchangeWorkflowTest {
         }));
         fx(() -> {
             assertTrue(find(tabs.getScene().getRoot(),"ops-api-tab",ToggleButton.class).isSelected());
+            assertEquals("导出 · Postman",tabs.getSelectionModel().getSelectedItem().getText());
             assertEquals(2,JsonMessage.parse(field(export,"export-content").getText()).path("item").size());
             find(export,"export-all",CheckBox.class).fire();
         });
@@ -209,6 +248,7 @@ class ApiInterchangeWorkflowTest {
         });
         idle(export);
         fx(() -> {
+            assertEquals("导出 · cURL",tabs.getSelectionModel().getSelectedItem().getText());
             var code=field(export,"export-content").getText();
             assertTrue(code.startsWith("curl --disable"),export.notice.getText());
             assertTrue(code.contains("/flow/start"));

@@ -3,6 +3,7 @@ package com.datacube.fx;
 import com.datacube.config.AppSettings;
 import com.datacube.httpdebug.protocol.PublicSample;
 import com.datacube.httpdebug.runtime.ServiceTrust;
+import com.datacube.httpdebug.runtime.ScenarioData;
 import com.datacube.httpdebug.tools.LocalEvidence;
 import com.datacube.httpdebug.workspace.*;
 import com.sun.net.httpserver.HttpsConfigurator;
@@ -637,7 +638,7 @@ public final class ApiDesktopImageProbe {
         }
     }
 
-    private static void verifyInterchange() throws Exception {
+    private static void verifyInterchange(Path guide) throws Exception {
         var open=readOrders("openapi.yaml");
         var postman=readOrders("postman_collection.json");
         check(open.rows().size()==3 && postman.rows().size()==3,"linked document samples");
@@ -656,6 +657,20 @@ public final class ApiDesktopImageProbe {
             check(request.target().equals("/api/v1/flow/orders/D%201?orderId=D%201")
                     && request.body().equals("{\"orderId\":\"D 1\",\"qty\":7,\"active\":true}"),"linked typed variables");
         }
+        var scene=new RequestCollections.Scenario("逐行检查",requests.subList(1,3));
+        var sample=ScenarioData.parse(scene,"orderId,qty,active,trace\n0017,7,true,t1\n0042,8,false,t2",
+                Map.of("qty",ScenarioData.Type.NUMBER,"active",ScenarioData.Type.BOOLEAN));
+        check(sample.csv() && sample.rows().size()==2,"linked scene CSV");
+        var first=sample.rows().getFirst().values();
+        var second=sample.rows().getLast().values();
+        check(requests.get(1).draft().resolve(first::get).request().body()
+                        .equals("{\"orderId\":\"0017\",\"qty\":7,\"active\":true}")
+                && requests.get(2).draft().resolve(second::get).request().target()
+                        .equals("/api/v1/flow/done?id=0042"),"linked per-row inputs");
+        var file=TemplateFile.loadLocal(guide.resolve("examples/orders.csv"),ScenarioData.LIMIT);
+        var orders=ScenarioData.parse(scene,file,Map.of("qty",ScenarioData.Type.NUMBER,"active",ScenarioData.Type.BOOLEAN));
+        check(orders.rows().stream().map(row -> row.values().get("qty").literal()).toList().equals(List.of("7","8","7")),
+                "linked pilot CSV");
         var exported=RequestExport.collection(open.title(),requests,false);
         var reread=ApiImport.parse(exported.text(),ApiImport.Options.DEFAULT);
         check(reread.rows().stream().map(ApiImport.Row::entry).toList().equals(requests),"linked Postman exchange");
@@ -665,7 +680,7 @@ public final class ApiDesktopImageProbe {
             var result=ApiImport.parse(command.text(),ApiImport.Options.DEFAULT);
             check(result.rows().getFirst().entry().draft().equals(draft),"linked cURL exchange");
         }
-        System.out.println("PASS bundled OpenAPI YAML, Postman collection, typed manual inputs and cURL data exchange");
+        System.out.println("PASS bundled OpenAPI YAML, Postman collection, typed manual inputs, CSV scenario data and cURL data exchange");
     }
 
     private static void verifyExamples(Path guide,Path home) throws Exception {
@@ -694,7 +709,7 @@ public final class ApiDesktopImageProbe {
         Path home=Path.of(System.getProperty("user.home"));
         check(!Files.exists(home.resolve(".datacube")),"empty test profile required");
         verifyExamples(Path.of(args[0]),home);
-        verifyInterchange();
+        verifyInterchange(Path.of(args[0]));
         var peer = fixture(Path.of(System.getProperty("java.io.tmpdir")));
         try {
             Platform.startup(() -> Platform.setImplicitExit(false));
