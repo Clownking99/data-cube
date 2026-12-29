@@ -74,7 +74,8 @@ final class ApiRequestForm {
         this.source = source;
         this.changed = changed;
         rules = new ApiResponseRules(changed);
-        variables = new ApiVariables(page,owner,target,scope,changed);
+        variables = new ApiVariables(page,owner,target,scope,
+                () -> snapshot(RequestAddress.parse(target.getText()),RequestDraft.Destination.UNBOUND).inputs(),changed);
         manual = new ApiManualAuth(auth,changed);
         cookies = new ApiCookieEditor(page,changed,destination,this::cookieTarget);
         configureLogin = button("api-login-setup","设置取 Token 规则…",configure);
@@ -344,13 +345,16 @@ final class ApiRequestForm {
         if (hadCookies) changed.run();
     }
 
-    boolean changeOrigin(boolean splitAddress) {
+    boolean changeOrigin(boolean splitAddress,RequestDraft definition) {
         variables.reset();
         boolean hadSecrets = issued != null || !token.getText().isEmpty() || !secret.getText().isEmpty()
                 || manual.filled() || cookies.hasState();
         boolean hadUploads = message.clearUploads();
         clearSecrets();
-        manual.defaults();
+        // A definition can declare the API key location before its first host is filled in.
+        // Only the unchanged field name and location are portable, never a value from the previous host.
+        if (definition==null || definition.destination().bound() || definition.auth()!=auth()
+                || !definition.authName().equals(manual.keyName())) manual.defaults();
         if (splitAddress) {
             forgetTargetValues();
             query.reset();

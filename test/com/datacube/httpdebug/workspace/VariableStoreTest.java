@@ -17,6 +17,41 @@ class VariableStoreTest {
         return new Scope(service,new ApiWorkspace.Registration(service,UUID.randomUUID(),Set.of()));
     }
 
+    @Test void manualValuesStayTypedAndOnlyReplaceAnExplicitlyApprovedSnapshot() {
+        var items=readManual("{\"order\":\"123\",\"qty\":1.500,\"active\":true,\"empty\":\"\"}");
+        assertTrue(store.list(direct).isEmpty());
+        store.put(direct,items,List.of());
+        var use=store.begin(direct);
+        assertEquals("\"123\"",use.resolve("order").literal());
+        assertEquals("1.500",use.resolve("qty").literal());
+        assertEquals("true",use.resolve("active").literal());
+        assertEquals("",use.resolve("empty").text());
+        var before=store.list(direct);
+        var replacement=readManual("{\"order\":\"124\",\"newField\":1}");
+        assertThrows(IllegalArgumentException.class,()->store.put(direct,replacement,List.of()));
+        assertEquals(before,store.list(direct));
+        assertTrue(use.current());
+        store.put(direct,replacement,before);
+        assertFalse(use.current());
+        assertThrows(IllegalArgumentException.class,()->store.put(direct,replacement,before));
+        assertEquals("124",store.begin(direct).resolve("order").text());
+    }
+
+    @Test void manualValuesRejectCredentialMaterialNestedInputsAndInvalidFields() {
+        for (var json:List.of("[]","{}","{\"name\":null}","{\"user\":{\"code\":1}}","{\"sid\":\"excluded\"}",
+                "{\"token\":\"excluded\"}","{\"key\":\"excluded\"}","{\"orderId\":\"Bearer excluded\"}",
+                "{\"id\":\"{{value}}\"}","{\"order\":1,\"order\":2}","{\"a\":\"bad\\nvalue\"}",
+                "{\"name\":\""+"测".repeat(400)+"\"}","{\"line\":[1]}")) {
+            var error=assertThrows(IllegalArgumentException.class,() -> readManual(json));
+            assertFalse(error.getMessage().contains("excluded"));
+        }
+        StringJoiner fields=new StringJoiner(",","{","}");
+        for (int i=0;i<MAX;i++) fields.add("\"key"+i+"\":0");
+        assertEquals(MAX,readManual(fields.toString()).size());
+        fields.add("\"extra\":0");
+        assertThrows(IllegalArgumentException.class,() -> readManual(fields.toString()));
+    }
+
     @Test void scopeIncludesWorkbenchRegistrationRevisionAndServiceAndNeverProduction() {
         var original = registered(service);
         var newer = registered(service);

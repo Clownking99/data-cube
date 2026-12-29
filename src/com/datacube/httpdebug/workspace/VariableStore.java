@@ -1,6 +1,9 @@
 package com.datacube.httpdebug.workspace;
 
+import com.datacube.httpdebug.protocol.DraftFields;
 import com.datacube.httpdebug.protocol.FlowValue;
+import com.datacube.httpdebug.protocol.JsonMessage;
+import com.datacube.httpdebug.protocol.VariableReferences;
 import java.util.*;
 
 /** Memory only, owned by one workbench. A registered revision and a direct URL never share a scope. */
@@ -20,6 +23,24 @@ public final class VariableStore implements AutoCloseable {
     public record Item(String name, FlowValue value) {
         public Item { FlowValue.name(name); Objects.requireNonNull(value); }
         @Override public String toString() { return name+" · "+value.type(); }
+    }
+
+    /** Explicit manual input only. Never import session values as a side effect of opening a request definition. */
+    public static Item manual(String name,FlowValue value) {
+        if (DraftFields.sensitive(name)) throw new IllegalArgumentException("会话、鉴权和签名字段请在专用页面填写");
+        DraftFields.review(value.text());
+        if (VariableReferences.present(value.text())) throw new IllegalArgumentException("变量值请使用实际业务数据，不支持嵌套引用");
+        return new Item(name,value);
+    }
+
+    public static List<Item> readManual(String text) {
+        var json=JsonMessage.parse(text,128<<10);
+        if (!json.isObject() || json.isEmpty() || json.size()>MAX) {
+            throw new IllegalArgumentException("请提供包含 1 至 64 个字段的 JSON 对象");
+        }
+        var items=new ArrayList<Item>();
+        for (var field:json.properties()) items.add(manual(field.getKey(),FlowValue.from(field.getValue())));
+        return List.copyOf(items);
     }
 
     private record Key(Scope scope,String name) {}
@@ -95,7 +116,7 @@ public final class VariableStore implements AutoCloseable {
             if (++references>64) throw new IllegalArgumentException("单次请求最多引用 64 处变量");
             synchronized (VariableStore.this) {
                 var item = values.get(new Key(scope,FlowValue.name(name)));
-                if (item == null) throw new IllegalArgumentException("当前服务没有变量 "+name+"，请先提取或检查环境");
+                if (item == null) throw new IllegalArgumentException("当前服务没有变量 "+name+"，请在「变量」页填写、提取或检查服务");
                 var prior = used.putIfAbsent(name,item);
                 if (prior != null && prior != item) throw changed();
                 return item.value;

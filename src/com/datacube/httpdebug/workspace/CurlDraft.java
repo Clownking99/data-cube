@@ -25,7 +25,7 @@ public record CurlDraft(ApiTemplate structure,List<String> manualHeaders) {
 
     public static CurlDraft parse(String source) {
         JsonMessage.utf8(source,LIMIT);
-        var words = split(source.strip());
+        var words = split(source.strip(),false);
         if (words.isEmpty() || !Set.of("curl","curl.exe").contains(words.getFirst())) {
             throw new IllegalArgumentException("请粘贴以 curl 或 curl.exe 开头的单条命令");
         }
@@ -55,7 +55,7 @@ public record CurlDraft(ApiTemplate structure,List<String> manualHeaders) {
     }
 
     /** POSIX-style single/double quotes and explicit line continuations only. Never evaluate a shell. */
-    private static List<String> split(String raw) {
+    static List<String> split(String raw,boolean powershellLiterals) {
         var words = new ArrayList<String>();
         StringBuilder word = new StringBuilder();
         char quote = 0;
@@ -65,7 +65,15 @@ public record CurlDraft(ApiTemplate structure,List<String> manualHeaders) {
             if (Character.isISOControl(c) && c!='\t' && c!='\n' && c!='\r') throw syntax();
             if (c=='\'' || c=='"') {
                 if (quote == 0) { quote=c; started=true; continue; }
-                if (quote == c) { quote=0; continue; }
+                if (quote == c) {
+                    if (powershellLiterals && c=='\'' && i+1<raw.length() && raw.charAt(i+1)==c) {
+                        word.append(c);
+                        i++;
+                        continue;
+                    }
+                    quote=0;
+                    continue;
+                }
             }
             if (quote!='\'' && c=='\\') {
                 if (++i == raw.length()) throw syntax();

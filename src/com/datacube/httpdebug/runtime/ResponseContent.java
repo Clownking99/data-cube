@@ -33,7 +33,8 @@ public final class ResponseContent {
         if (mime.isEmpty() || mime.startsWith("text/") || mime.endsWith("+json") || mime.endsWith("+xml")) return false;
         return switch (mime) {
             case "application/json", "application/xml", "application/javascript", "application/graphql",
-                 "application/x-ndjson", "application/x-www-form-urlencoded", "application/yaml" -> false;
+                 "application/x-ndjson", "application/x-www-form-urlencoded", "application/yaml", "application/x-yaml", "application/vnd.oai.openapi",
+                 "application/vnd.oai.openapi+yaml" -> false;
             default -> true;
         };
     }

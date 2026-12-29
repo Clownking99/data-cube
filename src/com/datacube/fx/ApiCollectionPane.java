@@ -109,12 +109,15 @@ final class ApiCollectionPane extends OpsPage {
                 command("rename","重命名集合…",() -> rename(false)),
                 command("up","集合上移",() -> reorder(-1)),command("down","集合下移",() -> reorder(1)),
                 command("delete","删除整个集合…",this::delete));
-        var top=column(row(title("请求集合"),fill(groups),command("new","新建集合",() -> rename(true)),menu,
+        var top=column(row(title("请求集合"),fill(groups),command("new","新建集合",() -> rename(true)),
+                command("import","导入",() -> workbench.importRequests("")),
+                command("export","导出",() -> workbench.exportRequests(group().name(),group().requests(),
+                        requests.getSelectionModel().getSelectedItem(),RequestExport.Format.POSTMAN)),menu,
                 command("reload","重载",() -> { if (editor.discard()) reload(selectedName(),"",false); })));
         top.setPadding(new javafx.geometry.Insets(8,10,3,10));
         requests.setId("collection-list");
         requests.setMinSize(0,48);
-        requests.setPlaceholder(hint("请求页按 Ctrl+S 保存到集合。\n新建集合后也可以从这里添加请求。"));
+        requests.setPlaceholder(hint("请求页按 Ctrl+S 保存到集合。\n也可以导入 OpenAPI 或 Postman 集合。"));
         requests.setCellFactory(list -> new ListCell<>() {
             @Override protected void updateItem(Entry item,boolean empty) {
                 super.updateItem(item,empty);
@@ -144,6 +147,7 @@ final class ApiCollectionPane extends OpsPage {
         search.textProperty().addListener((o,a,b) -> filter(""));
         count.setId("collection-count");
         var more=SqlActionMenus.menu("更多","collection-request-more",command("request-rename","重命名请求…",this::renameEntry),
+                command("request-export","导出为 cURL…",() -> workbench.exportRequests(group().name(),List.of(entry()),entry(),RequestExport.Format.POWERSHELL)),
                 command("request-copy","复制到…",() -> transfer(true)),command("request-move","移动到…",() -> transfer(false)),
                 command("request-up","请求上移",() -> reorderEntry(-1)),command("request-down","请求下移",() -> reorderEntry(1)),
                 command("request-delete","删除请求…",this::deleteEntry));

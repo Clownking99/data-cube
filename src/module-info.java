@@ -19,6 +19,7 @@ module com.datacube {
     requires org.apache.httpcomponents.core5.httpcore5;
     requires tools.jackson.databind; // Bounded Agent JSON tree parsing; no polymorphic binding or module discovery.
     requires tools.jackson.core;
+    requires org.snakeyaml.engine; // Local API descriptions, events only.
     requires org.fxmisc.richtext; // SQL 编辑器语法高亮（CodeArea，自动模块，由 jlink forceMerge 合并）
     requires org.fxmisc.flowless; // CodeArea 滚动容器 VirtualizedScrollPane（自动模块）
     requires io.modelcontextprotocol.sdk.mcp.core; // A2.4 official MCP client/server SDK

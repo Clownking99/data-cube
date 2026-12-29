@@ -293,6 +293,23 @@ final class OpsWorkbench {
         if (library != null && !library.closed()) library.select(services);
     }
 
+    void importRequests(String document) {
+        navigation.requests();
+        open("导入接口",() -> new ApiImportPane(this,document));
+    }
+
+    void documentRequest() {
+        navigation.requests();
+        open("读取接口文档",() -> new ApiRequestPane(this,null,null).forDocument());
+    }
+
+    void exportRequests(String title,List<RequestCollections.Entry> entries,RequestCollections.Entry selected,
+                        com.datacube.httpdebug.workspace.RequestExport.Format format) {
+        if (entries.isEmpty()) throw new IllegalArgumentException("当前集合中还没有请求");
+        navigation.requests();
+        open("导出请求",() -> new ApiExportPane(title,entries,selected,format));
+    }
+
     void wsdl(String document) {
         navigation.requests();
         open("WebService",() -> new ApiWsdlPane(this,document));
@@ -372,11 +389,13 @@ final class OpsWorkbench {
         var header = row(fill(title("API 调试")),create);
         var saved=navigation.link("ops-scenarios","请求集合与场景",WorkspaceIcon.FOLDER,this::collections);
         var wsdl=navigation.link("ops-wsdl","WebService",WorkspaceIcon.GLOBE,() -> wsdl(""));
+        var documents=navigation.link("ops-import-requests","导入接口",WorkspaceIcon.IMPORT,() -> importRequests(""));
+        documents.setTooltip(new Tooltip("OpenAPI、Swagger、Postman 集合和 cURL"));
         var collection = browser.node();
         var hosts = button("ops-hosts","环境管理",() -> library(true));
         var manage = button("ops-collection","模板管理",() -> library(false));
         var history = navigation.link("ops-history-open","请求记录",WorkspaceIcon.HISTORY,this::history);
-        var apiList = column(header,saved,wsdl,new Separator(),fill(collection),history,new Separator(),site,wrap(hosts,manage));
+        var apiList = column(header,saved,documents,wsdl,new Separator(),fill(collection),history,new Separator(),site,wrap(hosts,manage));
         apiList.getStyleClass().add("workspace-resources");
 
         var toolsList = scroll(column(title("调试工具"),

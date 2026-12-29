@@ -1,0 +1,42 @@
+{
+  "info": {
+    "name": "演练接口",
+    "schema": "https://schema.getpostman.com/json/collection/v2.1.0/collection.json"
+  },
+  "variable": [{"key":"baseUrl","value":"https://example.invalid"}],
+  "item": [
+    {
+      "name": "订单",
+      "item": [
+        {
+          "name": "查询订单",
+          "request": { "method":"GET", "url":"{{baseUrl}}/api/v1/flow/start" }
+        },
+        {
+          "name": "核对订单",
+          "request": {
+            "method": "POST",
+            "url": {
+              "raw":"{{baseUrl}}/api/v1/flow/orders/:orderId?orderId={{orderId}}",
+              "host":["{{baseUrl}}"], "path":["api","v1","flow","orders",":orderId"],
+              "query":[{"key":"orderId","value":"{{orderId}}"}]
+            },
+            "header": [
+              {"key":"X-Trace-Id","value":"{{trace}}"},
+              {"key":"Content-Type","value":"application/json"}
+            ],
+            "body": {
+              "mode":"raw",
+              "raw":"{\"orderId\":\"{{orderId}}\",\"qty\":\"{{qty}}\",\"active\":\"{{active}}\"}",
+              "options":{"raw":{"language":"json"}}
+            }
+          }
+        }
+      ]
+    },
+    {
+      "name":"回执",
+      "item":[{"name":"查询回执","request":{"method":"GET","url":"{{baseUrl}}/api/v1/flow/done?id={{orderId}}"}}]
+    }
+  ]
+}

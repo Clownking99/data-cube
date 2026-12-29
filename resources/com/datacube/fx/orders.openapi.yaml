@@ -1,0 +1,65 @@
+openapi: 3.1.0
+info:
+  title: 示例订单
+  version: '1.0'
+servers:
+  - url: https://example.invalid/api/v1
+paths:
+  /flow/start:
+    get:
+      tags: [订单]
+      summary: 查询订单
+      responses:
+        '200': {description: 订单信息}
+  /flow/orders/{orderId}:
+    post:
+      tags: [订单]
+      summary: 核对订单
+      parameters:
+        - name: orderId
+          in: path
+          required: true
+          schema: {type: string}
+        - name: orderId
+          in: query
+          required: true
+          schema: {type: string}
+          example: '{{orderId}}'
+        - name: X-Trace-Id
+          in: header
+          required: true
+          schema: {type: string}
+          example: '{{trace}}'
+      requestBody:
+        required: true
+        content:
+          application/json:
+            schema:
+              $ref: '#/components/schemas/Order'
+      responses:
+        '200': {description: 核对结果}
+  /flow/done:
+    get:
+      tags: [回执]
+      summary: 查询回执
+      parameters:
+        - name: id
+          in: query
+          required: true
+          schema: {type: string}
+          example: '{{orderId}}'
+      responses:
+        '200': {description: 订单回执}
+components:
+  schemas:
+    Order:
+      type: object
+      required: [orderId, qty, active]
+      properties:
+        orderId: {type: string, example: '{{orderId}}'}
+        qty: {type: integer, minimum: 0}
+        active: {type: boolean}
+      example:
+        orderId: '{{orderId}}'
+        qty: '{{qty}}'
+        active: '{{active}}'

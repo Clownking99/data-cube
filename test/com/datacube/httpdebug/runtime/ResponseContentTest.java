@@ -22,6 +22,13 @@ class ResponseContentTest {
         return ResponseFileName.suggest(headers("Content-Disposition",value),"application/octet-stream",false);
     }
 
+    @ParameterizedTest @ValueSource(strings={"application/yaml","application/x-yaml","application/vnd.oai.openapi",
+            "application/vnd.oai.openapi+json","application/vnd.oai.openapi+yaml"})
+    void supportedApiDocumentsCanBeReviewedAsText(String mime) {
+        assertFalse(ResponseContent.binaryType(ResponseContent.mime(headers("Content-Type",mime+";version=3.1"))));
+        assertTrue(ResponseContent.binaryType("application/octet-stream"));
+    }
+
     @Test void unicodeNameTakesPrecedenceWithoutFormOrPathDecoding() {
         assertEquals("样本 +A+B.bin",name("Attachment; FileName=old.txt; FILENAME* = UTF-8'zh-CN'%E6%A0%B7%E6%9C%AC%20+A%2BB.bin"));
         assertEquals("a; b 1.csv",name("inline; tag=\";filename=sneaky.bin\"; filename=\"a; b 1.csv\""));

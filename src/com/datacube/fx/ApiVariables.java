@@ -20,23 +20,27 @@ final class ApiVariables {
     private final OpsWorkbench owner;
     private final TextField address;
     private final Supplier<Scope> scope;
+    private final Supplier<List<String>> references;
     private final CheckBox enabled = new CheckBox("本页引用变量");
     private final Label target = hint("");
     private final VBox rows = new VBox(0);
-    private final Button clear, clearAll;
+    private final Button enter, clear, clearAll;
     private final Tab tab;
 
-    ApiVariables(OpsPage page, OpsWorkbench owner, TextField address, Supplier<Scope> scope, Runnable changed) {
+    ApiVariables(OpsPage page, OpsWorkbench owner, TextField address, Supplier<Scope> scope,
+                 Supplier<List<String>> references,Runnable changed) {
         this.page = page;
         this.owner = owner;
         this.address = address;
         this.scope = scope;
+        this.references = references;
         enabled.setId("api-variables-enable");
         enabled.selectedProperty().addListener((o,a,b) -> changed.run());
+        enter = primary("api-variable-enter","填写变量…",() -> page.attempt(this::fillInputs));
         clear = button("api-variables-clear","清空本服务…",() -> page.attempt(this::clear));
         clearAll = button("api-variables-clear-all","清空全部…",() -> page.attempt(this::clearAll));
         target.setId("api-variable-scope");
-        var top = row(enabled,fill(new javafx.scene.layout.Region()),clear,clearAll);
+        var top = wrap(enabled,enter,clear,clearAll);
         var help = hint("可将 {{orderId}} 放入完整路径段、Query 值、业务请求头或表单值。JSON 写为 \"{{orderId}}\"，发送时保留原类型。");
         var limits = hint("本窗口内同一服务的请求可共用已保存的业务变量。关闭请求页仍保留，退出应用后清空。凭据请在鉴权页填写。");
         tab = tab("变量",scroll(column(top,target,rows,help,limits)));
@@ -70,6 +74,7 @@ final class ApiVariables {
     void refresh() {
         rows.getChildren().clear();
         clear.setDisable(true);
+        enter.setDisable(true);
         enabled.setDisable(true);
         tab.setText("变量");
         if (page.closed()) return;
@@ -83,6 +88,7 @@ final class ApiVariables {
             return;
         }
         enabled.setDisable(false);
+        enter.setDisable(false);
         var items = owner.variables.list(current);
         tab.setText(items.isEmpty() ? "变量" : "变量 ("+items.size()+")");
         target.setText((current.registration()==null ? "临时服务" : current.service().caption())+"   ·   "
@@ -90,7 +96,7 @@ final class ApiVariables {
         clear.setDisable(items.isEmpty());
         if (!tab.isSelected()) return;
         if (items.isEmpty()) {
-            rows.getChildren().add(label("此服务还没有变量。收到响应后，到下方「断言与提取」保存字段。"));
+            rows.getChildren().add(label("可直接填写本页需要的变量，或在收到响应后从「断言与提取」保存字段。"));
             return;
         }
         int i = 0;
@@ -119,6 +125,34 @@ final class ApiVariables {
             line.getStyleClass().add("api-flow-row");
             rows.getChildren().add(line);
         }
+    }
+
+    private void fillInputs() {
+        if (page.closed() || page.busy()) return;
+        var expected=scope.get();
+        var before=owner.variables.list(expected);
+        List<String> missing;
+        try {
+            var existing=before.stream().map(Item::name).toList();
+            missing=references.get().stream().filter(name -> !existing.contains(name)).toList();
+        } catch (IllegalArgumentException incomplete) {
+            // Still allow the user to prepare variables while editing an incomplete request.
+            missing=List.of();
+        }
+        var form=new ApiVariableEditor(missing,before,owner.variables.inventory().count());
+        var items=form.open(page,(expected.registration()==null?"临时服务":expected.service().caption())+"   ·   "+expected.service().baseUrl());
+        if (items.isEmpty() || page.closed() || page.busy()) return;
+        var names=items.stream().map(Item::name).toList();
+        var replacing=before.stream().map(Item::name).filter(names::contains).toList();
+        if (!replacing.isEmpty() && !confirm(page,"替换同名变量",
+                "将替换 "+String.join("、",replacing)+"。其他请求下一次核对时将使用新值。","替换变量")) return;
+        if (page.closed() || page.busy()) return;
+        if (!scope.get().equals(expected)) throw new IllegalArgumentException("服务已更换，请重新核对变量");
+        owner.variables.put(expected,items,before);
+        enable();
+        owner.variablesChanged();
+        refresh();
+        page.status("已填写 "+items.size()+" 个业务变量，同一服务的其他请求也可引用。未发送。");
     }
 
     private void inspect(Scope expected,Item selected) {

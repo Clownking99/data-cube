@@ -9,10 +9,18 @@ import java.util.regex.Pattern;
 
 /** Reject common credential fields before local storage. Free text still needs explicit human review. */
 public final class DraftFields {
+    private static final Pattern PRIVATE_NAME=Pattern.compile("(?i)(?:^(?:key|pwd|sid|pin|session|jwt|sign|digest|nonce|hmac|ticket)$|(?:^|[-_])(?:app|client|consumer|subscription|proxy|access|private|auth|api|x)[-_]?key$|(?:[-_]|^)(?:sign(?:ature)?|digest|timestamp|nonce|hmac|csrf|xsrf)$)");
     private static final Pattern MATERIAL=Pattern.compile(
             "(?i)(?:^|[\\s,;?&<\\[{'\"=/])(?:bearer\\s+\\S+|basic\\s+[a-z0-9+/]{8,}={0,2}|-----BEGIN [A-Z ]*PRIVATE KEY-----"
             +"|(?:authorization|cookie|password|passwd|token|access[_-]?token|api[_-]?key|secret|密码|密钥|令牌)[\"']?\\s*[:=])");
     private DraftFields() {}
+
+    public static boolean sensitive(String name) {
+        try {
+            FlowValue.businessField(name);
+            return PRIVATE_NAME.matcher(name).find();
+        } catch (IllegalArgumentException privateField) { return true; }
+    }
 
     public static void review(String text) {
         if (MATERIAL.matcher(text).find()) throw new IllegalArgumentException("材料疑似包含凭据，请移除后再保存到请求集合");

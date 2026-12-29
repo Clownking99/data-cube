@@ -630,6 +630,44 @@ public final class ApiDesktopImageProbe {
         }
     }
 
+    private static ApiImport readOrders(String suffix) throws Exception {
+        try (var stream=ApiDesktopImageProbe.class.getResourceAsStream("orders."+suffix)) {
+            check(stream!=null,"missing API sample");
+            return ApiImport.parse(new String(stream.readAllBytes(),UTF_8),ApiImport.Options.DEFAULT);
+        }
+    }
+
+    private static void verifyInterchange() throws Exception {
+        var open=readOrders("openapi.yaml");
+        var postman=readOrders("postman_collection.json");
+        check(open.rows().size()==3 && postman.rows().size()==3,"linked document samples");
+        var requests=new ArrayList<RequestCollections.Entry>();
+        for (int i=0;i<3;i++) {
+            var row=open.rows().get(i);
+            check(row.supported() && row.entry().equals(postman.rows().get(i).entry())
+                    && !row.entry().draft().destination().bound(),"linked API conversion");
+            requests.add(row.entry());
+        }
+        var inputs=VariableStore.readManual("{\"orderId\":\"D 1\",\"qty\":7,\"active\":true,\"trace\":\"demo\"}");
+        var scope=new VariableStore.Scope(RequestAddress.temporary("https://example.invalid"),null);
+        try (var store=new VariableStore()) {
+            store.put(scope,inputs,List.of());
+            var request=requests.get(1).draft().resolve(store.begin(scope)::resolve).request();
+            check(request.target().equals("/api/v1/flow/orders/D%201?orderId=D%201")
+                    && request.body().equals("{\"orderId\":\"D 1\",\"qty\":7,\"active\":true}"),"linked typed variables");
+        }
+        var exported=RequestExport.collection(open.title(),requests,false);
+        var reread=ApiImport.parse(exported.text(),ApiImport.Options.DEFAULT);
+        check(reread.rows().stream().map(ApiImport.Row::entry).toList().equals(requests),"linked Postman exchange");
+        for (var format:List.of(RequestExport.Format.BASH,RequestExport.Format.POWERSHELL)) {
+            var draft=requests.get(1).draft();
+            var command=RequestExport.curl(format,draft,false,false);
+            var result=ApiImport.parse(command.text(),ApiImport.Options.DEFAULT);
+            check(result.rows().getFirst().entry().draft().equals(draft),"linked cURL exchange");
+        }
+        System.out.println("PASS bundled OpenAPI YAML, Postman collection, typed manual inputs and cURL data exchange");
+    }
+
     private static void verifyExamples(Path guide,Path home) throws Exception {
         var folder = guide.resolve("examples");
         var other = new ApiWorkspace(home.resolve("offline/workspace.json"));
@@ -656,6 +694,7 @@ public final class ApiDesktopImageProbe {
         Path home=Path.of(System.getProperty("user.home"));
         check(!Files.exists(home.resolve(".datacube")),"empty test profile required");
         verifyExamples(Path.of(args[0]),home);
+        verifyInterchange();
         var peer = fixture(Path.of(System.getProperty("java.io.tmpdir")));
         try {
             Platform.startup(() -> Platform.setImplicitExit(false));

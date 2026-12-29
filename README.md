@@ -13,6 +13,7 @@ DataCube 是一款 Windows 桌面工具，集数据库管理、API 调试和本�
 
 ## 功能特性
 
+- **接口导入与复用**　从 [OpenAPI、Swagger、Postman 或 cURL](docs/product/intranet-toolbox/usage.md#导入接口与导出请求) 生成可编辑请求，勾选保存到集合。可在变量页直接填入订单号等业务数据，导出 Postman 集合或 Bash、PowerShell 命令。
 - **API 调试**支持 GET、POST、PUT、PATCH、DELETE、HEAD 和 OPTIONS。可发送 JSON、URL 表单、纯文本、XML、[多文件表单与二进制](docs/product/intranet-toolbox/usage.md#上传文件或发送二进制)，逐行编辑参数和请求头，核对时间戳与 HMAC-SHA256 签名。支持 Bearer、自定义 Token 头及[Basic Auth、API Key 和本页 Cookie](docs/product/intranet-toolbox/usage.md#会话鉴权和-cookie)。获准的 HTTPS 联调或预发布服务可通过 JSON 或表单单独取 Token，业务请求需另行确认。生产仅开放已核准的查询模板。
 - **请求集合与场景**支持[分组保存请求、编排独立步骤和按序执行](docs/product/intranet-toolbox/usage.md#请求集合与场景)。用 `Ctrl+S` 保存请求，运行时在同一服务内逐步传递业务变量。查询确认清单后可连续执行，写入逐次确认，失败即停。
 - **WebService**支持[通过 WSDL 1.1 生成请求，或直接调试 SOAP 1.1 / 1.2](docs/product/intranet-toolbox/usage.md#webservice-调试)。可核对 Action、判断 SOAP Fault、断言和提取响应字段。[本机演练](scripts/pilot/README.md)预置了两套 JSON 与 SOAP 混合场景。

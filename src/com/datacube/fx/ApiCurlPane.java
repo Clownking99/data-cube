@@ -41,8 +41,8 @@ final class ApiCurlPane extends OpsPage {
         source.setMinSize(0,0);
         var left = column(wrap(title("cURL 文本"),sample,button("curl-clear","清空",this::clear)),
                 hint("仅粘贴脱敏样例。接受单条 HTTP(S) 的 GET 或 POST，可用单引号、双引号和反斜线续行。"),
-                fill(source),wrap(parse,hint("不运行命令，不读取引用文件。")),
-                hint("支持 -X、-H、--url 和单段 JSON 正文。暂不接受 Cookie、重定向、代理或其他传输选项。"));
+                fill(source),wrap(parse,button("curl-editable","转到导入接口…",() -> owner.importRequests(command.getText()))),
+                hint("仅提取 GET / POST 的模板结构。更多方法、表单和 XML 可转到「导入接口」。两种方式均不运行命令或读取引用文件。"));
         var right = column(title("将带入的内容"),
                 hint("仅保留结构。服务地址、头值、Query 值和正文业务值不会带入。签名规则需重新配置。"),
                 fill(result),reviewed,wrap(create));
