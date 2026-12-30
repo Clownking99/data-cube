@@ -1,6 +1,12 @@
 # DataCube 当前状态
 
-更新日期为 2026-12-30（Asia/Shanghai）。此页是后续会话的首个入口，历史交接中的“当前/最新”均按各自日期理解。
+更新日期为 2026-12-31（Asia/Shanghai）。此页是后续会话的首个入口，历史交接中的“当前/最新”均按各自日期理解。
+
+## 2026-12-31 GraphQL、SSE、WebSocket、HAR 与请求超时
+
+分支 `codex/api-live-20261230`，起点 `908927e7fb83`，应用提交 `3594f83692ff`。**API 调试** 左栏可直接新建 GraphQL、SSE 和 WebSocket。**导入接口** 可从 HAR 按状态码选择请求，手动请求在 **业务判断** 设置当前标签的等待上限。旧版无法读取含 GraphQL 请求或此类场景快照的整个本地集合文件。如需回退，请在保存此类请求前备份原文件。
+
+Windows 3.2.22 免安装预览已在本机复核。API 与工具箱的 805 项测试在 6 轮回归中均通过。最后一轮全量应用测试通过 7249 项，5 项失败，跳过 3 项。复用相同编译文件独立复测 3 个受影响的类，81 项通过，原始 Gradle 退出码为 1。构建逻辑通过 8 项。原映像和解压副本每轮各完成 61 次 HTTP 请求和 5 个 WSS 事件。未推送、打标签或发布。详见[验收与复现](../product/intranet-toolbox/verification-live-20261230.md)、[核验数据](../product/intranet-toolbox/verification-live-20261230.json)与[待补能力](../product/intranet-toolbox/api-benchmark.md)。
 
 ## 2026-12-30 OAuth 2.0 与 JSON Schema 响应结构断言
 
