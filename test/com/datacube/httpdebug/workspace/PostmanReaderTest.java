@@ -103,6 +103,24 @@ class PostmanReaderTest {
         assertEquals("/items?x%3Dy=100%25%20%26%20more%232&empty=&flag&city=A%2BB",req.target());
     }
 
+    @Test void reviewedGraphQlOperationsRemainEditableAcrossCollectionAndCurlExports() {
+        var request=draft("""
+                {"url":"/graphql","method":"POST","body":{"mode":"graphql","graphql":{
+                 "query":"query Check { info } mutation Save($id: ID!) { save(id:$id) }",
+                 "operationName":"Save","variables":{"id":"{{orderId}}"}}}}
+                """,true);
+        assertEquals(BodyType.GRAPHQL,request.type());
+        assertEquals(ServiceBinding.Risk.WRITE,request.risk());
+        assertEquals(java.util.List.of("orderId"),request.inputs());
+        var list=java.util.List.of(new RequestCollections.Entry("联调",request));
+        assertThrows(IllegalArgumentException.class,()->RequestExport.collection("联调",list,false));
+        var exported=RequestExport.collection("联调",list,true);
+        var restored=ApiImport.parse(exported.text(),new ApiImport.Options(true,true,true)).rows().getFirst().entry().draft();
+        assertEquals(BodyType.GRAPHQL,restored.type());
+        assertEquals(JsonMessage.parse(request.body()),JsonMessage.parse(restored.body()));
+        assertTrue(RequestExport.curl(RequestExport.Format.BASH,request,true,false).text().contains("operationName"));
+    }
+
     @Test void graphQlQueryIsOnlyTransferredAsReviewedJson() {
         String json="""
                 {"url":"/graphql","method":"POST","body":{"mode":"graphql","graphql":{"query":"query Get { status }","variables":"{\\"x\\":2}"}}}

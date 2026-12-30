@@ -1,6 +1,6 @@
 # API 调试功能对照
 
-第三方功能核对日期为 2026-12-29，DataCube 进展更新至 2026-12-30。选择 Windows 桌面用户能独立完成的联调任务，比较入口、保留的信息和失败时的处理。下面依据公开文档整理，对第三方产品的描述不代表已在其客户端做互通测试。
+第三方功能核对日期为 2026-12-29 至 2026-12-30，DataCube 进展更新至 2026-12-30。选择 Windows 桌面用户能独立完成的联调任务，比较入口、保留的信息和失败时的处理。下面依据公开文档整理，对第三方产品的描述不代表已在其客户端做互通测试。
 
 ## 拿到一份新接口，多久能发出第一条正确的请求
 
@@ -16,11 +16,26 @@
 
 **亲手试一遍**　打开[导入与导出指南](usage.md#导入接口与导出请求)。内置 OpenAPI 和 Postman 示例描述同一组业务操作。本机演练的[第 11、12 节](../../../scripts/pilot/README.md)可验证实际收到的路径、请求头、JSON 类型和多组运行的停止位置。
 
+## 调试 GraphQL、长连接和浏览器请求
+
+下列功能在 2026-12-30 对照官方文档核对。比较以单人在桌面上发送和分析请求为主。
+
+| 常见任务 | 参考工具 | DataCube 当前能力 |
+| --- | --- | --- |
+| 从服务字段开始写 GraphQL | 支持内省、浏览 Schema 和查询编辑。[Postman GraphQL](https://learning.postman.com/docs/use/send-requests/protocols/graphql/graphql-overview) | [文档和 Variables 分栏](usage.md#graphql-查询和变更)，多操作选择，主动发送内省查询或打开本地结果。可从根字段生成草稿。即使 HTTP 200 也会标出部分数据和错误路径，阻止提取和场景继续。 |
+| 观察逐段到达的消息 | 实时查看事件并聚合流式内容。[Apifox SSE](https://docs.apifox.com/sse) | [GET 或 POST 接收 SSE](usage.md#sse-事件流)，可暂停显示、筛选、跟随和停止。从当前列表拼接原文或指定 JSON 路径的字符串。 |
+| 调试双向通信 | 配置握手，收发不同格式的消息。[Insomnia](https://developer.konghq.com/insomnia/requests/) [Postman](https://learning.postman.com/docs/use/send-requests/protocols/websocket/work-with-websocket-messages/) | [WebSocket 和 WSS](usage.md#websocket-消息)，含服务证书、代理、鉴权、子协议、文本、JSON、HEX、Ping 和 Pong，显示方向和关闭码。断开后保留本页近期消息。 |
+| 复现浏览器中失败的 API | 浏览器能导出经过筛选和清理的网络记录，调试工具支持 HAR 导入导出。[Chrome DevTools](https://developer.chrome.com/docs/devtools/network/reference/?hl=en) [Insomnia](https://developer.konghq.com/insomnia/import-export/) | [HAR 1.2 请求导入](usage.md#从浏览器网络记录开始)，按来源分组，按状态码、方法和路径查找。逐条打开或追加到集合。不沿用站点和会话，不回放。另可按标签指定 1 至 120 秒的等待上限。 |
+
+可从[本机演练](../../../scripts/pilot/README.md)第 14 至 16 节依次体验 HAR、GraphQL、SSE 和 WSS。验证方式和限制以[使用指南](usage.md)为准。
+
 ## 剩余功能按用户收益排序
 
 | 优先顺序 | 差距和现有基础 | 达到可用的判断 |
 | --- | --- | --- |
-| 1 | GraphQL 可按普通 JSON 发送。SSE 和 WebSocket 仍没有专用视图。[Postman GraphQL](https://learning.postman.com/docs/use/send-requests/protocols/graphql/graphql-overview/) [SSE 响应](https://learning.postman.com/latest-v-12/docs/use/send-requests/response-data/responses) | 分离查询和变量。对持续连接提供逐条显示、暂停、停止、断开回收以及内存上限。 |
-| 2 | 大文件、逐请求超时、HAR、更多语言的代码片段和跨版本集合更新仍有差距。 | 按实际使用频度分别投入。大文件流式传输需要资源上限和取消测试，集合更新要预览冲突和明确保留的本地修改。 |
+| 1 | 大文件上传下载目前受内存上限约束。导出代码目前以 cURL 为主。 | 流式写入临时文件，展示进度和字节数，支持取消和失败清理，通过校验后再另存。为常用语言生成可复现请求，默认不带凭据，验证实际请求字节。 |
+| 2 | 现有集合按追加方式导入。HAR 只读请求，不导出。 | 预览接口定义的新增、修改、删除和本地冲突，保留本机参数、授权边界和场景引用。导出前可逐字段检查脱敏内容。 |
+| 3 | GraphQL 目前提供根字段浏览和常用语法检查，实时协议仅保留本页会话。 | 支持基于 Schema 的类型提示、订阅与取消。保存可复用的握手定义和消息示例，明确区分凭据、历史与再次发送。 |
+| 4 | 尚无 gRPC、MQTT 等专用调试页。 | 先做本机消息定义、常见收发模式和断开测试，依据真实联调频率安排更多协议。 |
 
 数据库、API 调试与工具箱仍是独立入口。公网上的获准服务与内网使用同样的请求流程。当前对标范围不含团队管理、云端同步、服务托管和任意脚本执行。

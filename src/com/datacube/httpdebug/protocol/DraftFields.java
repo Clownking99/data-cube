@@ -46,6 +46,11 @@ public final class DraftFields {
         if (raw.isEmpty()) return;
         switch (type) {
             case JSON -> visit(JsonMessage.parse(raw));
+            case GRAPHQL -> {
+                var message=GraphQl.read(raw);
+                GraphQlDocument.review(message.query());
+                if (!message.variables().isEmpty()) visit(JsonMessage.parse(message.variables()));
+            }
             case FORM -> FormBody.parse(raw).forEach(f -> {
                 FlowValue.businessField(f.name());
                 review(f.value());

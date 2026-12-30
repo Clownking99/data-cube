@@ -64,6 +64,11 @@ public final class VariableReferences {
             }
             return FormBody.join(fields);
         }
+        if (type==RequestRecipe.BodyType.GRAPHQL && present(raw)) {
+            var graph=GraphQl.read(raw);
+            String inputs=body(RequestRecipe.BodyType.JSON,graph.variables(),BodySlots.NONE,find);
+            return GraphQl.compose(graph.query(),graph.operationName(),inputs);
+        }
         if (type != RequestRecipe.BodyType.JSON || !present(raw)) return raw;
         JsonMessage.parse(raw);
         int start = 0;

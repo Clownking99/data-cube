@@ -91,6 +91,10 @@ class ApiCollectionWorkflowTest {
     private static <T> void set(Node page,String id,T value) { ((ComboBox<T>)find(page,id,ComboBox.class)).setValue(value); }
 
     private void approveSave(OpsPage page,String name,boolean relative) throws Exception {
+        approveSave(page,name,relative,false);
+    }
+
+    private void approveSave(OpsPage page,String name,boolean relative,boolean graphQl) throws Exception {
         long until=System.nanoTime()+TimeUnit.SECONDS.toNanos(10);
         while (System.nanoTime()<until) {
             if (call(() -> {
@@ -99,6 +103,14 @@ class ApiCollectionWorkflowTest {
                             || d.lookup("#collection-save-name")==null) continue;
                     try {
                         assertFalse(field(d,"collection-save-content").getText().contains("credential-marker"));
+                        if (graphQl) {
+                            var content=field(d,"collection-save-content").getText();
+                            assertTrue(content.contains(GraphQl.SAMPLE));
+                            assertTrue(content.contains("\nVariables\n"));
+                        }
+                        var note=find(d,"collection-save-notice",Label.class);
+                        assertEquals(graphQl,note.getText().contains("3.2.21"));
+                        assertTrue(note.getText().contains("明文"));
                         var unbound=find(d,"collection-save-relative",CheckBox.class);
                         assertFalse(unbound.isSelected());
                         if (relative) {
@@ -118,6 +130,28 @@ class ApiCollectionWorkflowTest {
             Thread.sleep(20);
         }
         fail(call(() -> "save prompt missing "+page.notice.getText()));
+    }
+
+    @Test void graphQlDraftShowsRollbackImpactAndReopensWithTheSameOperationAndVariables() throws Exception {
+        var page=idle(call(() -> { owner.graphQl(); return active(ApiRequestPane.class); }));
+        fx(() -> {
+            field(page,"api-path").setText("https://api.example.test/graphql");
+            set(page,"api-risk",Risk.QUERY);
+            click(page,"api-graphql-example");
+            click(page,"api-quick-collect");
+        });
+        approveSave(page,"订单详情",true,true);
+        idle(page);
+        var entry=CollectionStore.open(file).book().groups().getFirst().requests().getFirst();
+        assertEquals(BodyType.GRAPHQL,entry.draft().type());
+        assertTrue(entry.draft().overview().endsWith(entry.draft().body()));
+        var reopened=idle(call(() -> { owner.openSaved("我的请求",entry); return active(ApiRequestPane.class); }));
+        fx(() -> {
+            assertEquals("/graphql",field(reopened,"api-path").getText());
+            assertEquals("GetOrder",find(reopened,"api-graphql-operation",ComboBox.class).getValue());
+            assertEquals(GraphQl.SAMPLE,field(reopened,"api-graphql-query").getText());
+            assertTrue(field(reopened,"api-graphql-variables").getText().contains("FLOW-42"));
+        });
     }
 
     @Test void saveFromDraftPersistsReferencesAndRulesWithoutCredentialsAndReopensFromSearch() throws Exception {

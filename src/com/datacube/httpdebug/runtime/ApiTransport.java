@@ -33,10 +33,11 @@ import static com.datacube.httpdebug.workspace.ServiceBinding.Risk;
 /** Single-use approvals. A call owns its client and waits for release off the JavaFX thread. */
 public final class ApiTransport {
     private static final Semaphore SLOTS = new Semaphore(4);
+    public static final int DEFAULT_SECONDS=20, MAX_SECONDS=120;
     private final Duration timeout;
     private final int limit;
 
-    public ApiTransport() { this(Duration.ofSeconds(20), JsonMessage.RESPONSE_BYTES); }
+    public ApiTransport() { this(Duration.ofSeconds(DEFAULT_SECONDS), JsonMessage.RESPONSE_BYTES); }
 
     ApiTransport(Duration timeout, int limit) {
         if (timeout.isNegative() || timeout.isZero() || timeout.compareTo(Duration.ofSeconds(20)) > 0
@@ -85,6 +86,7 @@ public final class ApiTransport {
             }
             this.approvedDigest = approvedDigest;
             service.destination(request);
+            request.checkImpact(risk==Risk.WRITE);
             if (auth.cookies().enabled() && (!service.tls() || service.environment() == Environment.PRODUCTION
                     || !auth.cookies().covers(service.baseUrl(),request.target()))) {
                 throw new IllegalArgumentException("Cookie 仅限本页选定的 HTTPS 联调或预发布服务及匹配路径");
@@ -117,9 +119,27 @@ public final class ApiTransport {
     }
 
     Call start(Ticket ticket, AuthorizationSink authorization) {
+        return start(ticket,authorization,null,timeout);
+    }
+
+    public Call startEvents(Ticket ticket,SseChannel channel) {
+        channel.claim(ticket.service,ticket.request,ticket.plan);
+        return start(ticket,null,channel,timeout);
+    }
+
+    /** Only a reviewed, manual business request can override the normal wait. Login and scenario calls keep their limits. */
+    public Call startRequest(Ticket ticket,SseChannel events,int seconds) {
+        if (seconds<1 || seconds>MAX_SECONDS || ticket.service.environment()==Environment.PRODUCTION && seconds!=DEFAULT_SECONDS) {
+            throw new IllegalArgumentException("本页请求等待时间无效，生产查询固定为 20 秒。");
+        }
+        if (events!=null) events.claim(ticket.service,ticket.request,ticket.plan);
+        return start(ticket,null,events,Duration.ofSeconds(seconds));
+    }
+
+    private Call start(Ticket ticket,AuthorizationSink authorization,SseChannel events,Duration budget) {
         if (!ticket.consumed.compareAndSet(false, true)) throw new IllegalStateException("此请求已使用，请重新核对");
         if (!SLOTS.tryAcquire()) throw new IllegalStateException("已有 4 个请求在执行，请稍后再试");
-        var call = new Call(authorization);
+        var call = new Call(authorization,events,budget);
         try {
             Thread.ofVirtual().name("datacube-api-request").start(() -> {
                 try { call.run(ticket); }
@@ -148,6 +168,8 @@ public final class ApiTransport {
         private Future<ExchangeResult> response;
 
         private final AuthorizationSink authorization;
+        private final SseChannel events;
+        private final Duration budget;
         private volatile CookieSession.Updates cookieUpdates;
         private volatile ResponsePlan.Report report;
 
@@ -175,7 +197,11 @@ public final class ApiTransport {
             };
         }
 
-        private Call(AuthorizationSink authorization) { this.authorization = authorization; }
+        private Call(AuthorizationSink authorization,SseChannel events,Duration budget) {
+            this.budget=budget;
+            this.authorization = authorization;
+            this.events = events;
+        }
 
         public CompletableFuture<ExchangeResult> completion() { return done.copy(); }
         public boolean dispatched() { return dispatched; }
@@ -186,7 +212,7 @@ public final class ApiTransport {
             if (worker != null) worker.interrupt();
         }
 
-        private long remaining() { return timeout.toNanos() - (System.nanoTime() - start); }
+        private long remaining() { return budget.toNanos() - (System.nanoTime() - start); }
         private synchronized ExchangeTiming timing() {
             return new ExchangeTiming(dispatchNanos,headersNanos,System.nanoTime()-start);
         }
@@ -197,14 +223,15 @@ public final class ApiTransport {
             return new ExchangeResult(started,time.millis(),time.receivedHeaders() ? status : 0,state,
                     time.dispatched(),true,RequestRecipe.Business.UNKNOWN,
                     authorization != null || !time.dispatched() || requestAtFailure == null ? null
-                            : ExchangeResult.Snapshot.from(requestAtFailure), "", "", 0,authorization == null ? time : null);
+                            : ExchangeResult.Snapshot.from(requestAtFailure), events==null?"":events.headers(),
+                    "",events==null?0:events.bytes(),authorization == null ? time : null);
         }
 
         private ExchangeResult send(Ticket t, ExecutorService executor)
                 throws IOException, GeneralSecurityException, InterruptedException, ExecutionException, TimeoutException {
             if (cancelled) return failure(State.CANCELLED);
             if (!t.valid()) return failure(State.CHANGED);
-            client = ServiceTrust.client(t.service, timeout);
+            client = ServiceTrust.client(t.service, events==null || events.idle().compareTo(budget)<0 ? budget : events.idle());
             if (cancelled) return failure(State.CANCELLED);
             if (remaining() <= 0) return failure(State.TIMEOUT);
             frozen = t.request.freeze(t.service.prefix(), Instant.now(), UUID.randomUUID().toString(), t.auth);
@@ -228,7 +255,20 @@ public final class ApiTransport {
             }
             if (!frozen.target().equals(request.getPath())) return failure(State.INVALID);
             response = executor.submit(() -> exchange(t));
-            return response.get(Math.max(1,remaining()),TimeUnit.NANOSECONDS);
+            if (events==null) return response.get(Math.max(1,remaining()),TimeUnit.NANOSECONDS);
+            // Bound both a stalled connection and a continuously active one. Never depend on a UI heartbeat.
+            while (true) {
+                long wait=events.remaining(start,budget.toNanos());
+                if (wait<=0) throw new TimeoutException();
+                try {
+                    return response.get(Math.min(wait,TimeUnit.SECONDS.toNanos(1)),TimeUnit.NANOSECONDS);
+                } catch (TimeoutException tick) {
+                    if (cancelled) return failure(State.CANCELLED);
+                    if (!t.current.getAsBoolean() || t.auth.expiresAt()!=null && !Instant.now().isBefore(t.auth.expiresAt())) {
+                        return failure(State.CHANGED);
+                    }
+                }
+            }
         }
 
         private ExchangeResult exchange(Ticket t) throws IOException {
@@ -252,6 +292,15 @@ public final class ApiTransport {
                 var headers = ResponseBody.headers(reply);
                 var session = Optional.ofNullable(context.getSSLSession());
                 boolean accepted = ExchangeResult.headersWithinBudget(headers);
+                if (events!=null && accepted && SseChannel.stream(status,headers)) {
+                    var entity=reply.getEntity();
+                    var state=events.read(headers,entity==null?null:entity.getContent());
+                    fullyRead=state==State.RESPONSE;
+                    if (!fullyRead) request.cancel();
+                    var time=timing();
+                    return new ExchangeResult(started,time.millis(),status,state,true,true,RequestRecipe.Business.UNKNOWN,
+                            ExchangeResult.Snapshot.from(frozen),events.headers(),"",events.bytes(),time);
+                }
                 ResponseBody body = accepted ? ResponseBody.read(reply,limit) : new ResponseBody(new byte[0],true);
                 var time = timing();
                 fullyRead = accepted && !body.truncated();
@@ -264,6 +313,7 @@ public final class ApiTransport {
                 }
                 body.checkLength(headers,frozen.method(),status);
                 var analysis = ExchangeResult.analyze(started,time,status,headers,body,frozen,session,t.plan);
+                if (events!=null) return analysis.result(); // Show a regular error response, never extract from a stream.
                 report = analysis.report();
                 if (fullyRead && status >= 200 && !ResponseContent.partial(status,headers)
                         && t.auth.cookies().enabled() && !cancelled && t.current.getAsBoolean()) {
@@ -316,6 +366,7 @@ public final class ApiTransport {
             if (!released) result = new ExchangeResult(result.started(), result.millis(), result.httpStatus(),
                     result.state(), result.dispatched(), false, result.business(), result.sent(),
                     result.responseHeaders(), result.text(), result.bodyBytes(),result.timing());
+            if (events!=null) events.finish(result);
             done.complete(result);
         }
 

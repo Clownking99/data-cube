@@ -51,7 +51,7 @@ public record RequestRecipe(String method, String target, String body, List<Head
 
     /** One owner for entity metadata, independent of user-supplied business headers. */
     public enum BodyType {
-        JSON("application/json"), FORM("application/x-www-form-urlencoded"),
+        JSON("application/json"), GRAPHQL("application/json"), FORM("application/x-www-form-urlencoded"),
         TEXT("text/plain; charset=UTF-8"), XML("application/xml; charset=UTF-8"),
         MULTIPART("multipart/form-data"), BINARY(UploadBody.OCTET_STREAM),
         SOAP11("text/xml; charset=UTF-8"), SOAP12("application/soap+xml; charset=UTF-8");
@@ -64,6 +64,7 @@ public record RequestRecipe(String method, String target, String body, List<Head
         public String label() {
             return switch (this) {
                 case JSON -> "JSON";
+                case GRAPHQL -> "GraphQL";
                 case FORM -> "URL 表单";
                 case TEXT -> "纯文本";
                 case XML -> "XML";
@@ -81,6 +82,7 @@ public record RequestRecipe(String method, String target, String body, List<Head
                     if (!body.isEmpty()) throw new IllegalArgumentException("上传不能同时附带文本草稿");
                 }
                 case JSON -> { if (!body.isEmpty()) JsonMessage.parse(body); }
+                case GRAPHQL -> GraphQl.read(body);
                 case FORM -> {
                     if (FormBody.parse(body).isEmpty()) throw new IllegalArgumentException("请至少启用一个表单字段");
                 }
@@ -187,6 +189,7 @@ public record RequestRecipe(String method, String target, String body, List<Head
         if (bodyType.opaque() ? upload == null || upload.type() != bodyType : upload != null) {
             throw new IllegalArgumentException("正文格式与上传材料不匹配");
         }
+        if (bodyType==BodyType.GRAPHQL && action!=RequestMethod.POST) throw new IllegalArgumentException("GraphQL 请求请选择 POST");
         if (bodyType.soap()) {
             if (action!=RequestMethod.POST) throw new IllegalArgumentException("SOAP 请求请选择 POST");
             SoapMessage.checkAction(bodyType,soapAction);
@@ -216,6 +219,10 @@ public record RequestRecipe(String method, String target, String body, List<Head
 
     public RequestMethod action() { return RequestMethod.parse(method); }
 
+    public void checkImpact(boolean write) {
+        if (bodyType==BodyType.GRAPHQL) GraphQl.read(body).requireRisk(write);
+    }
+
     public String authDescription() { return auth.description(authName); }
 
     public boolean requiresTls() {
@@ -223,7 +230,7 @@ public record RequestRecipe(String method, String target, String body, List<Head
     }
 
     public record Frozen(String method, String target, Map<String, String> headers, byte[] body,
-                         SignatureRule.Material material, ResponseRule response, Instant createdAt, boolean opaque) {
+                         SignatureRule.Material material, ResponseRule response, Instant createdAt, boolean opaque, boolean graphQl) {
         public Frozen {
             headers = Map.copyOf(headers);
             body = body.clone();
@@ -254,6 +261,9 @@ public record RequestRecipe(String method, String target, String body, List<Head
             fields.add("Content-Type",bodyType.contentType()+parameter);
             if (bodyType==BodyType.SOAP11) fields.add("SOAPAction","\""+soapAction+"\"");
         }
+        if (bodyType==BodyType.GRAPHQL && headers.stream().noneMatch(h -> h.name().equalsIgnoreCase("Accept"))) {
+            fields.add("Accept",GraphQl.ACCEPT);
+        }
         for (Header entry : headers) fields.business(entry.name(), entry.value());
         byte[] bytes = renderedBytes(time,nonce);
         SignatureRule.Material material = upload == null
@@ -278,7 +288,7 @@ public record RequestRecipe(String method, String target, String body, List<Head
             if (auth == Auth.BEARER) fields.add("Authorization", "Bearer " + token);
             else fields.add(authName, token);
         }
-        return new Frozen(method, actual, fields.snapshot(), bytes, material, response, time,upload != null);
+        return new Frozen(method, actual, fields.snapshot(), bytes, material, response, time,upload != null,bodyType==BodyType.GRAPHQL);
     }
 
     @Override public String toString() { return method + " · 请求草稿"; }

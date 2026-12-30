@@ -2,6 +2,7 @@ package com.datacube.fx;
 
 import com.datacube.httpdebug.protocol.*;
 import com.datacube.httpdebug.runtime.TokenExchange;
+import com.datacube.httpdebug.runtime.ApiTransport;
 import com.datacube.httpdebug.runtime.ResponsePlan;
 import com.datacube.httpdebug.workspace.VariableStore;
 import com.datacube.httpdebug.workspace.ApiTemplate;
@@ -25,6 +26,7 @@ final class ApiRequestForm {
     private final BooleanBinding allowsBody = Bindings.createBooleanBinding(() -> action().allowsBody(),method.valueProperty());
     private Risk priorRisk = Risk.UNKNOWN;
     final TextField target = input("api-path","/path?name=value");
+    private final TextField waitSeconds=input("api-request-timeout","20");
     final ComboBox<Risk> risk = choice("api-risk",Risk.UNKNOWN,Risk.values(),Object::toString);
     final TabPane editor;
     private final ComboBox<Auth> auth = choice("api-auth",Auth.NONE,
@@ -114,6 +116,16 @@ final class ApiRequestForm {
                     ? label("此版本未声明业务成功条件，收到响应后仍需人工核实。")
                     : field("成功条件",label(source.response().pointer()+" = "+source.response().expectedJson())),
                     hint("按 JSON 类型匹配。字段缺失时结果未知，HTTP 状态单独显示。"));
+        waitSeconds.setText(Integer.toString(ApiTransport.DEFAULT_SECONDS));
+        waitSeconds.setMaxWidth(65);
+        waitSeconds.setPrefColumnCount(4);
+        waitSeconds.setAccessibleText("本页手动请求超时秒数");
+        var resetWait=button("api-default-timeout","默认",() -> waitSeconds.setText(Integer.toString(ApiTransport.DEFAULT_SECONDS)));
+        resetWait.disableProperty().bind(waitSeconds.disableProperty());
+        var timeoutHint=hint("");
+        timeoutHint.textProperty().bind(Bindings.when(waitSeconds.disableProperty()).then("秒 · 生产查询固定为 20 秒。")
+                .otherwise("秒 · 1 至 120，仅本页。SSE 收到响应头后按空闲时间断开。"));
+        outcome.getChildren().add(1,field("请求超时",row(waitSeconds,resetWait,fill(timeoutHint))));
         dynamicHint.setId("api-body-dynamic");
         show(dynamicHint,false);
         var body = new javafx.scene.layout.VBox(dynamicHint,fill(message.node()));
@@ -185,7 +197,7 @@ final class ApiRequestForm {
         token.disableProperty().bind(auth.valueProperty().isNotEqualTo(Auth.BEARER)
                 .and(auth.valueProperty().isNotEqualTo(Auth.CUSTOM)));
         expiration.disableProperty().bind(token.disableProperty());
-        for (var input : List.<TextInputControl>of(target,business,tokenName,token,secret,expiration,pointer,expected)) {
+        for (var input : List.<TextInputControl>of(target,business,tokenName,token,secret,expiration,pointer,expected,waitSeconds)) {
             input.textProperty().addListener((o,old,v) -> changed.run());
         }
         expiration.focusedProperty().addListener((o,old,focused) -> rescheduleManualExpiry());
@@ -251,7 +263,18 @@ final class ApiRequestForm {
         return panel;
     }
 
+    int waitSeconds() {
+        var value=waitSeconds.getText().strip();
+        if (!value.matches("[0-9]{1,3}") || Integer.parseInt(value)<1 || Integer.parseInt(value)>ApiTransport.MAX_SECONDS) {
+            editor.getSelectionModel().select(3);
+            waitSeconds.requestFocus();
+            throw new IllegalArgumentException("请在「业务判断」填写 1 至 120 秒的请求超时。");
+        }
+        return Integer.parseInt(value);
+    }
+
     void production(boolean production) {
+        waitSeconds.setDisable(production);
         cookies.production(production);
         variables.view().setDisable(production);
         rules.view().setDisable(production);
@@ -378,6 +401,7 @@ final class ApiRequestForm {
     }
 
     void resetPayload() {
+        waitSeconds.setText(Integer.toString(ApiTransport.DEFAULT_SECONDS));
         variables.reset();
         rules.reset();
         forgetTargetValues();
@@ -516,6 +540,13 @@ final class ApiRequestForm {
         if (!draft.inputs().isEmpty()) variables.enable();
     }
 
+    void graphQl() {
+        method.setValue("POST");
+        risk.setValue(Risk.UNKNOWN);
+        message.load(BodyType.GRAPHQL,"","");
+        editor.getSelectionModel().selectFirst();
+    }
+
     void soap(BodyType version,String address,String body,String action) {
         method.setValue("POST");
         risk.setValue(Risk.UNKNOWN);
@@ -547,6 +578,7 @@ final class ApiRequestForm {
                 hasIdentity() ? identity.resolve(source,fields) : fields,auth(),auth() == Auth.CUSTOM ? tokenName.getText() : manual.keyName(),
                 signing.read(),
                 response,slots,parameters,bodyType(),bodyType().opaque() ? message.upload() : null,bodyType().soap() ? message.action() : "");
+        draft.checkImpact(risk.getValue()==Risk.WRITE);
         if (source != null && !source.matches(draft)) {
             throw new IllegalArgumentException("方法、路径、字段类型或头顺序与模板不一致，请核对或新建临时请求");
         }

@@ -1,6 +1,7 @@
 package com.datacube.httpdebug.runtime;
 
 import com.datacube.httpdebug.protocol.SoapMessage;
+import com.datacube.httpdebug.protocol.GraphQl;
 import com.datacube.httpdebug.protocol.RequestRecipe.BodyType;
 import com.datacube.httpdebug.protocol.FlowValue;
 import com.datacube.httpdebug.protocol.VariableReferences;
@@ -153,7 +154,7 @@ public record ResponsePlan(List<Rule> rules, List<Extraction> extractions, Mode 
         @Override public String toString() { return valid ? "SOAP 响应" : "SOAP 异常"; }
     }
     public record Report(List<Finding> findings,List<Candidate> candidates,Business business,boolean mayExtract,
-                         Mode mode,Verdict overall,boolean hasPrimary,SoapStatus soap,JsonContract.Result schema) {
+                         Mode mode,Verdict overall,boolean hasPrimary,SoapStatus soap,JsonContract.Result schema,GraphQl.Response graphQl) {
         public Report {
             findings = List.copyOf(findings);
             candidates = List.copyOf(candidates);
@@ -285,7 +286,8 @@ public record ResponsePlan(List<Rule> rules, List<Extraction> extractions, Mode 
                     BodyType soapVersion,String xml) {
         SoapMessage soap=null;
         SoapStatus envelope=null;
-        if (soapVersion!=null) {
+        var graph=soapVersion==BodyType.GRAPHQL ? GraphQl.inspect(complete?json:null) : null;
+        if (soapVersion!=null && soapVersion.soap()) {
             try {
                 if (xml==null || !complete) throw new IllegalArgumentException("需要完整的 UTF-8 SOAP XML 响应");
                 soap=SoapMessage.response(soapVersion,xml);
@@ -296,7 +298,7 @@ public record ResponsePlan(List<Rule> rules, List<Extraction> extractions, Mode 
         }
         var results = new ArrayList<Finding>();
         boolean hasPrimary = !primary.pointer().isEmpty();
-        boolean success = complete && status>=200 && status<300 && (envelope==null || envelope.valid);
+        boolean success = complete && status>=200 && status<300 && (envelope==null || envelope.valid) && (graph==null || graph.valid());
         var body = complete ? json : null;
         Verdict main = Verdict.PASS;
         if (hasPrimary) {
@@ -348,6 +350,7 @@ public record ResponsePlan(List<Rule> rules, List<Extraction> extractions, Mode 
         var structure=schema==null ? null : schema.validate(body);
         if (structure!=null && structure.verdict()!=Verdict.PASS && overall!=Verdict.FAIL) overall=structure.verdict();
         if (envelope!=null && !envelope.valid) overall=envelope.fault() ? Verdict.FAIL : Verdict.UNKNOWN;
+        if (graph!=null && !graph.valid()) overall=graph.errors()>0 ? Verdict.FAIL : Verdict.UNKNOWN;
         // A changed response shape says nothing conclusive about whether the server performed a write.
         var business = !success || body==null && soap==null || !equality
                 || structure!=null && structure.verdict()!=Verdict.PASS ? Business.UNKNOWN
@@ -376,7 +379,7 @@ public record ResponsePlan(List<Rule> rules, List<Extraction> extractions, Mode 
                 captures.add(new Candidate(rule.name,null,invalid.getMessage()));
             }
         }
-        return new Report(results,captures,business,allowed,mode,overall,hasPrimary,envelope,structure);
+        return new Report(results,captures,business,allowed,mode,overall,hasPrimary,envelope,structure,graph);
     }
 
     private static FlowValue jsonField(JsonNode body,String pointer) {

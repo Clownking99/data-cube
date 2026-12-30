@@ -105,7 +105,7 @@ class ResultRowLocateDialogTest {
                     case "remove" -> table.getItems().removeLast();
                     case "reorder" -> FXCollections.reverse(table.getItems());
                     case "hide" -> table.getColumns().get(1).setVisible(false);
-                    case "columns" -> java.util.Collections.swap(table.getColumns(), 1, 2);
+                    case "columns" -> FxUiTestSupport.swapColumns(table, 1, 2);
                     case "denied" -> allowed.set(false);
                     case "disabled" -> table.setDisable(true);
                     case "closed" -> d.close();

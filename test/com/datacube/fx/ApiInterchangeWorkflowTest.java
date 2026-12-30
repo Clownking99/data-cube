@@ -98,6 +98,10 @@ class ApiInterchangeWorkflowTest {
     }
 
     private void review(boolean accept,String firstName,int size) throws Exception {
+        review(accept,firstName,size,false);
+    }
+
+    private void review(boolean accept,String firstName,int size,boolean graphQl) throws Exception {
         long until=System.nanoTime()+TimeUnit.SECONDS.toNanos(10);
         while (System.nanoTime()<until) {
             if (call(() -> {
@@ -107,6 +111,7 @@ class ApiInterchangeWorkflowTest {
                     try {
                         var select=find(d,"import-review",ComboBox.class);
                         assertEquals(size,select.getItems().size());
+                        assertEquals(graphQl,find(d,"collection-save-notice",Label.class).getText().contains("3.2.21"));
                         assertTrue(select.getValue().toString().contains(firstName));
                         assertFalse(field(d,"import-review-text").getText().contains("example.invalid"));
                         if (accept) click(d,"ops-confirm");
@@ -155,6 +160,55 @@ class ApiInterchangeWorkflowTest {
             assertTrue(field(page,"import-source").getText().isEmpty());
             assertTrue(page.notice.getText().contains("控制字符"),page.notice.getText());
             assertTrue(find(page,"import-pages",TabPane.class).getTabs().getLast().isDisabled());
+        });
+        assertFalse(Files.exists(CollectionStore.location(file)));
+    }
+
+    @Test void bulkApprovalWarnsIfAnyRequestNeedsAGraphQlCapableReader() throws Exception {
+        var page=idle(call(() -> {
+            owner.importRequests("");
+            var p=active(ApiImportPane.class);
+            field(p,"import-source").setText("""
+                    {"info":{"name":"联调","schema":"https://schema.getpostman.com/json/collection/v2.1.0/collection.json"},
+                     "item":[{"name":"普通查询","request":{"url":"/orders","method":"GET"}},
+                             {"name":"字段查询","request":{"url":"/graphql","method":"POST",
+                              "body":{"mode":"graphql","graphql":{"query":"query Get { status }"}}}}]}
+                    """);
+            find(p,"import-values",CheckBox.class).fire();
+            click(p,"import-parse");
+            return p;
+        }));
+        fx(() -> {
+            click(page,"import-all");
+            click(page,"import-save");
+        });
+        review(false,"普通查询",2,true);
+        idle(page);
+        assertFalse(Files.exists(CollectionStore.location(file)));
+    }
+
+    @Test void browserHistoryCanBeFilteredByStatusAndOpenedWithoutAnOriginOrFileWrite() throws Exception {
+        var page=idle(call(() -> {
+            owner.importRequests("");
+            var p=active(ApiImportPane.class);
+            menu(p,"import-examples","import-har");
+            return p;
+        }));
+        fx(() -> {
+            assertTrue(page.notice.getText().contains("HAR 1.2"),page.notice.getText());
+            field(page,"import-search").setText("404");
+            assertEquals(1,find(page,"import-rows",ListView.class).getItems().size());
+            String preview=field(page,"import-preview").getText();
+            assertTrue(preview.contains("/receipts/{{segment4}}"),preview);
+            assertFalse(preview.contains(".invalid"));
+            click(page,"import-open");
+        });
+        var request=idle(call(() -> active(ApiRequestPane.class)));
+        fx(() -> {
+            assertNull(find(request,"api-site-choice",ComboBox.class).getValue());
+            assertEquals("/api/v1/receipts/{{segment4}}",field(request,"api-path").getText());
+            assertEquals("",field(request,"api-temporary").getText());
+            assertTrue(request.notice.getText().contains("未保存"));
         });
         assertFalse(Files.exists(CollectionStore.location(file)));
     }

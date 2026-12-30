@@ -5,6 +5,7 @@ import com.datacube.fx.task.*;
 import com.datacube.service.*;
 import com.datacube.sqleditor.result.ResultFilterState;
 import java.nio.file.Path;
+import java.time.Duration;
 import java.util.List;
 import java.util.concurrent.TimeUnit;
 import javafx.collections.ObservableList;
@@ -56,7 +57,7 @@ class SqlIncrementalResultsTest {
                     FxUiTestSupport.call(() -> { pane.finalizeCloseOnFx(); return null; });
                 } else {
                     if (action.equals("complete")) probe.releaseSecond.countDown();
-                    ((SerialSessionOperationQueue) field(pane, "sessionOperations")).idle().toCompletableFuture().get(5, TimeUnit.SECONDS);
+                    awaitTerminalPublication(pane, probe);
                 }
                 FxUiTestSupport.call(() -> {
                     var chooser = (ComboBox<?>) pane.getNode().lookup("#sql-batch-choice");
@@ -83,7 +84,7 @@ class SqlIncrementalResultsTest {
                 assertEquals(2, probe.executed.get());
                 if (action.equals("complete")) {
                     FxUiTestSupport.call(() -> { pane.setSqlText("select 3"); button(pane, "executeBtn").fire(); return null; });
-                    ((SerialSessionOperationQueue) field(pane, "sessionOperations")).idle().toCompletableFuture().get(5, TimeUnit.SECONDS);
+                    awaitTerminalPublication(pane, probe);
                     FxUiTestSupport.call(() -> {
                         assertEquals(List.of(3), table(pane).getItems().getFirst());
                         assertEquals("", ((ResultFilterState) field(pane, "resultFilterState")).snapshot().searchText());
@@ -99,6 +100,18 @@ class SqlIncrementalResultsTest {
             }
         }
     }
+    private static void awaitTerminalPublication(SqlEditorPane pane, SqlProgressProbe probe) throws Exception {
+        long deadline = System.nanoTime() + TimeUnit.SECONDS.toNanos(5);
+        var queue = (SerialSessionOperationQueue) field(pane, "sessionOperations");
+        queue.idle().toCompletableFuture().get(5, TimeUnit.SECONDS);
+        // idle() signals JDBC completion before the worker posts its terminal callback.
+        // Join that task's virtual thread so the next FX assertion queues behind the callback.
+        Thread worker = probe.executionThread.get();
+        assertNotNull(worker);
+        assertTrue(worker.join(Duration.ofNanos(Math.max(0, deadline - System.nanoTime()))),
+                "SQL worker did not finish publishing its terminal callback");
+    }
+
     private static Button button(SqlEditorPane pane, String name) { return (Button) field(pane, name); }
     private static com.datacube.sqleditor.result.PinnedResultStore pinned(SqlEditorPane pane) {
         return (com.datacube.sqleditor.result.PinnedResultStore) field(field(pane, "pinnedResults"), "store");

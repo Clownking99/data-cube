@@ -222,6 +222,7 @@ public final class ScenarioRun implements AutoCloseable {
     private String failure(ExchangeResult result,ResponsePlan.Report report) {
         if (!result.released()) return "后台资源未释放，已停止";
         if (stopped() || result.state()==ExchangeResult.State.CANCELLED) return "已取消";
+        if (report!=null && report.graphQl()!=null && !report.graphQl().valid()) return report.graphQl().description();
         if (report!=null && report.soap()!=null && !report.soap().valid()) return report.soap().description();
         if (result.httpStatus()!=0 && (result.httpStatus()<200 || result.httpStatus()>=300)) return "HTTP "+result.httpStatus();
         if (report==null || !result.dispatched() || result.httpStatus()==0 || !switch (result.state()) {

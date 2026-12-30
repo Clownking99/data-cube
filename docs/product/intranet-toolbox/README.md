@@ -1,5 +1,7 @@
 # DataCube · 数据库管理、API 调试与工具箱
 
+**协议与浏览器联调**　支持 [GraphQL 编辑、内省和错误定位](usage.md#graphql-查询和变更)、[SSE 逐条接收与拼接](usage.md#sse-事件流) 和 [WebSocket 双向调试](usage.md#websocket-消息)。可以[从 HAR 选择请求](usage.md#从浏览器网络记录开始)，为单个请求标签调整超时。打开[本机演练](../../../scripts/pilot/README.md)第 14 至 16 节，无需准备真实服务。
+
 **鉴权与响应结构**　支持 [OAuth 2.0 客户端凭据、授权码 + PKCE 和手动刷新](usage.md#oauth-20-鉴权)。可[从响应生成 JSON Schema](usage.md#json-schema-结构断言)，离线试验后随本地集合保存。见[本机演练](../../../scripts/pilot/README.md)第 13 节。
 
 **导入接口与导出请求**　从 OpenAPI、Swagger、Postman 集合或 cURL 生成可编辑请求。可以[填写业务变量](usage.md#填写业务变量)，再把请求[导出为 Postman 或 cURL](usage.md#导入接口与导出请求)。参见[主流调试工具功能对照及优先顺序](api-benchmark.md)。

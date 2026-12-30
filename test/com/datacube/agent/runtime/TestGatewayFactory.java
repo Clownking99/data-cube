@@ -44,6 +44,12 @@ public final class TestGatewayFactory implements ToolRouter.Factory {
         Path argfile = directory.resolve("gateway.args");
         var lines = new ArrayList<String>();
         lines.add("-cp \"" + System.getProperty("java.class.path").replace('\\', '/') + "\"");
+        // Each test starts a fresh gateway. Honor the test JVM's CPU limit on small workers.
+        int processors = Runtime.getRuntime().availableProcessors();
+        if (processors <= 2) {
+            lines.add("-XX:ActiveProcessorCount=" + processors);
+            lines.add("-XX:TieredStopAtLevel=1");
+        }
         lines.addAll(extraArguments);
         Files.writeString(argfile, String.join(System.lineSeparator(), lines) + System.lineSeparator());
         arguments.add("@" + argfile);

@@ -101,6 +101,26 @@ class ApiTransportTest {
         return new ApiTransport.Ticket(service, Risk.WRITE, draft(path), Authorization.EMPTY, true, null, () -> true);
     }
 
+    @Test void manualDeadlineIsBoundedToOneRequestAndDoesNotRelaxDispatchOrUnknownWriteChecks() throws Exception {
+        var request=ticket("/slow");
+        for (int bad:List.of(-1,0,121,Integer.MAX_VALUE)) {
+            assertThrows(IllegalArgumentException.class,() -> transport.startRequest(request,null,bad));
+        }
+        assertEquals(0,hits.get());
+        var call=transport.startRequest(request,null,1);
+        assertTrue(started.await(3,TimeUnit.SECONDS));
+        var stopped=call.completion().get(4,TimeUnit.SECONDS);
+        assertEquals(State.TIMEOUT,stopped.state());
+        assertTrue(stopped.unknownEffect());
+        assertTrue(stopped.released());
+        assertThrows(IllegalStateException.class,() -> transport.startRequest(request,null,120));
+        assertEquals(1,hits.get());
+        end.countDown();
+        var next=transport.startRequest(ticket("/ok"),null,120).completion().get(8,TimeUnit.SECONDS);
+        assertEquals(State.RESPONSE,next.state());
+        assertEquals(2,hits.get());
+    }
+
     private ExchangeResult run(String path) throws Exception {
         return transport.start(ticket(path)).completion().get(10, TimeUnit.SECONDS);
     }

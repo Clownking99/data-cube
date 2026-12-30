@@ -42,6 +42,7 @@ class ApiDownloadTest {
     private final List<String> prompts = new ArrayList<>(), names = new ArrayList<>();
     private Path destination;
     private boolean approved = true;
+    private volatile AssertionError approvalFailure;
     private Predicate<Path> replace = ignored -> fail("unexpected overwrite");
     private Runnable onPick = () -> {};
     private volatile byte[] data = new byte[579];
@@ -79,7 +80,11 @@ class ApiDownloadTest {
                     onPick.run();
                     return destination;
                 }
-                public boolean replace(Path target) { return replace.test(target); }
+                public boolean replace(Path target) {
+                    // JUnit does not see assertions thrown by an asynchronous runLater callback.
+                    try { return replace.test(target); }
+                    catch (AssertionError failure) { approvalFailure=failure; return false; }
+                }
             });
             new Scene(new StackPane(p),1140,740);
             p.init();
@@ -100,6 +105,7 @@ class ApiDownloadTest {
         try (var entries=Files.list(dir)) {
             assertTrue(entries.noneMatch(p -> p.getFileName().toString().startsWith(".datacube-export-")));
         }
+        if (approvalFailure!=null) throw approvalFailure;
     }
 
     private static void fx(Runnable task) throws Exception { call(() -> { task.run(); return null; }); }
@@ -229,8 +235,11 @@ class ApiDownloadTest {
         click("send");
         assertTrue(names.isEmpty());
         destination = Files.writeString(dir.resolve("saved.bin"),"old");
-        replace = path -> { assertEquals(destination,path); return false; };
+        var confirmations = new ArrayList<Path>();
+        replace = path -> { confirmations.add(path); return false; };
         click("response-save");
+        // A Windows system temporary directory can be provided through its short (8.3) alias.
+        assertEquals(List.of(destination.toRealPath()),confirmations);
         assertEquals("old",Files.readString(destination));
         replace = path -> {
             try { Files.writeString(path,"changed while confirming"); }

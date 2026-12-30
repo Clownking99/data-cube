@@ -1,5 +1,6 @@
 package com.datacube.fx;
 
+import com.datacube.httpdebug.protocol.RequestRecipe.BodyType;
 import com.datacube.httpdebug.workspace.*;
 import com.datacube.httpdebug.workspace.RequestCollections.*;
 import javafx.geometry.Orientation;
@@ -37,6 +38,13 @@ final class ApiCollectionPane extends OpsPage {
                 hint("只保留本机请求定义。凭据、Cookie 和响应数据不会随请求保存。"))),editor.view());
     }
 
+    static Label saveNotice(String text,boolean graphQl) {
+        var label=hint(graphQl ? "保存 GraphQL 后，3.2.21 将无法读取整个集合文件。若需回退，请先备份。\n"+text : text);
+        label.setId("collection-save-notice");
+        if (graphQl) label.getStyleClass().add("ops-warning");
+        return label;
+    }
+
     static void saveRequest(ApiRequestPane page,OpsWorkbench owner,RequestDraft draft,String group,Entry previous,
                             BooleanSupplier live,BiConsumer<String,Entry> saved) {
         record SaveOptions(CollectionStore source,RequestDraft relative) {}
@@ -50,6 +58,7 @@ final class ApiCollectionPane extends OpsPage {
             var picker=new ComboBox<String>();
             picker.setId("collection-save-group");
             picker.setEditable(true);
+            picker.setTooltip(new Tooltip("选择已有集合，或输入新名称创建集合。"));
             picker.setMaxWidth(Double.MAX_VALUE);
             picker.getItems().setAll(book.groups().stream().map(Group::name).toList());
             var preferred=book.find(owner.collectionGroup()).map(Group::name).orElse(
@@ -65,13 +74,15 @@ final class ApiCollectionPane extends OpsPage {
             show(relative,draft.destination().bound());
             relative.setSelected(!draft.destination().bound() || previous!=null && !previous.draft().destination().bound());
             Runnable refresh=() -> {
-                detail.setText((relative.isSelected()?options.relative():draft).overview());
+                detail.setText((relative.isSelected()?options.relative():draft).editorPreview());
                 detail.positionCaret(0);
             };
             refresh.run();
             relative.selectedProperty().addListener((o,a,b) -> refresh.run());
-            var note=hint("集合文件保存在本机，地址、启用的业务头、正文、断言及提取规则为明文。请先移除敏感内容。只保存鉴权方式和字段名，不含凭据、Cookie、变量值或响应。");
-            var form=column(field("选择或新建集合",picker),field("请求名称",name),relative,note,detail);
+            var note=saveNotice("地址、业务头、正文、断言与提取规则以明文保存在本机，请先移除敏感内容。仅保存鉴权方式和字段名，不含凭据、Cookie、会话变量值或响应。",
+                    draft.type()==BodyType.GRAPHQL);
+            var form=column(field("集合名称",picker),field("请求名称",name),relative,note,detail);
+            form.getStyleClass().add("ops-page");
             if (!confirm(page,"保存请求到本机集合",form,"保存请求",name.textProperty().isEmpty(),670)) return;
             var groupName=picker.getEditor().getText().strip();
             var entry=new Entry(name.getText().strip(),relative.isSelected()?options.relative():draft);
@@ -141,7 +152,7 @@ final class ApiCollectionPane extends OpsPage {
         requests.setOnKeyPressed(e -> { if (e.getCode()==KeyCode.ENTER) attempt(() -> open(entry())); });
         requests.getSelectionModel().selectedItemProperty().addListener((o,a,b) -> {
             if (!filling && b!=null) workbench.rememberCollection(selectedName(),b.name());
-            preview.setText(b==null?"":b.draft().overview());
+            preview.setText(b==null?"":b.draft().editorPreview());
             preview.positionCaret(0);
         });
         search.textProperty().addListener((o,a,b) -> filter(""));

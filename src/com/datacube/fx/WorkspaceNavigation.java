@@ -98,7 +98,7 @@ final class WorkspaceNavigation {
         } else if (content instanceof ApiWsdlPane || content instanceof ApiCollectionPane || content instanceof ApiScenarioPane) {
             requests();
             highlight(content instanceof ApiWsdlPane?"ops-wsdl":"ops-scenarios");
-        } else if (content instanceof ApiRequestPane || content instanceof ApiLibraryPane
+        } else if (content instanceof ApiSocketPane || content instanceof ApiRequestPane || content instanceof ApiLibraryPane
                 || content instanceof ApiBundlePane || content instanceof ApiExportPane || content instanceof ApiCurlPane || content instanceof OpsHistoryPane) {
             requests();
         } else {

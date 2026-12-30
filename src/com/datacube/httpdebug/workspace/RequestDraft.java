@@ -88,7 +88,8 @@ public record RequestDraft(Destination destination, ServiceBinding.Risk risk, St
         if (RequestMethod.parse(method).requiresWrite() && risk!=ServiceBinding.Risk.WRITE) {
             throw new IllegalArgumentException(method+" 请标记为可能写入");
         }
-        if (type!=BodyType.JSON && !type.soap() && type!=BodyType.FORM && VariableReferences.present(body)) {
+        if (type==BodyType.GRAPHQL) GraphQl.read(body).requireRisk(risk==ServiceBinding.Risk.WRITE);
+        if (type!=BodyType.JSON && type!=BodyType.GRAPHQL && !type.soap() && type!=BodyType.FORM && VariableReferences.present(body)) {
             throw new IllegalArgumentException("纯文本与普通 XML 不支持变量，请使用 JSON、表单或 SOAP");
         }
     }
@@ -145,7 +146,13 @@ public record RequestDraft(Destination destination, ServiceBinding.Risk risk, St
         return new Prepared(request,plan);
     }
 
-    public String overview() {
+    /** Preserve the literal body for dispatch review and import size accounting. */
+    public String overview() { return describe(false); }
+
+    /** Display the editable document and variables on separate lines in the library. */
+    public String editorPreview() { return describe(true); }
+
+    private String describe(boolean unfoldGraphQl) {
         var text=new StringBuilder(method).append(' ').append(target).append("\n")
                 .append(destination.label()).append("   ·   ").append(risk).append("   ·   ").append(type.label())
                 .append("\n鉴权   ").append(auth.description(authName))
@@ -158,6 +165,8 @@ public record RequestDraft(Destination destination, ServiceBinding.Risk risk, St
         if (!signing.timestampHeader().isEmpty()) text.append("\n时间戳   ").append(signing.timestampHeader())
                 .append("   ").append(signing.unit()).append("   ").append(slots.timestamp());
         if (!signing.nonceHeader().isEmpty()) text.append("\n随机串   ").append(signing.nonceHeader()).append("   ").append(slots.nonce());
+        var graph=type==BodyType.GRAPHQL ? GraphQl.read(body) : null;
+        if (graph!=null) text.append("\n操作   ").append(graph.selected().label());
         if (type.soap()) text.append("\nAction   ").append(action);
         for (var h:headers) text.append("\n").append(h.name()).append("   ").append(h.value());
         if (!checks.primary.pointer().isEmpty()) text.append("\n成功条件   ").append(checks.primary.pointer()).append(" 等于 ").append(checks.primary.expectedJson());
@@ -166,7 +175,10 @@ public record RequestDraft(Destination destination, ServiceBinding.Risk risk, St
                 .append(' ').append(c.operator.label).append(' ').append(c.expected);
         if (checks.schema!=null) text.append("\n结构断言   ").append(checks.schema).append(" · 必过\n").append(checks.schema.source());
         for (var row:checks.captures) text.append("\n提取   ").append(row.source().label).append("  ").append(row.field()).append(" → ").append(row.name());
-        if (!body.isEmpty()) text.append("\n\n").append(body);
+        if (unfoldGraphQl && graph!=null) {
+            text.append("\n\n").append(graph.query());
+            if (!graph.variables().isBlank()) text.append("\n\nVariables\n").append(graph.variables());
+        } else if (!body.isEmpty()) text.append("\n\n").append(body);
         return text.toString();
     }
 

@@ -59,7 +59,15 @@ public final class RequestExport {
             auth(node.putObject("auth"),draft);
             if (!draft.body().isEmpty()) {
                 var data=node.putObject("body");
-                if (draft.type()==BodyType.FORM) {
+                if (draft.type()==BodyType.GRAPHQL) {
+                    var message=GraphQl.read(draft.body());
+                    var graph=data.put("mode","graphql").putObject("graphql")
+                            .put("query",message.query()).put("variables",message.variables());
+                    if (!message.operationName().isEmpty()) {
+                        graph.put("operationName",message.operationName());
+                        notes.add("多操作文档请在目标客户端核对 operationName 是否受支持。");
+                    }
+                } else if (draft.type()==BodyType.FORM) {
                     notes.add("表单按名称和值交给目标工具，实际编码可能不同，请重新核对签名。");
                     var array=data.put("mode","urlencoded").putArray("urlencoded");
                     for (var field:FormBody.parse(draft.body())) {
@@ -134,6 +142,12 @@ public final class RequestExport {
                 case FORM -> {
                     for (var part:FormBody.parse(source.body())) copy.encodedField(part);
                 }
+                case GRAPHQL -> {
+                    if (!values) throw new IllegalArgumentException("GraphQL 文档可能含参数原值，请检查原文并勾选「保留业务值」");
+                    var message=GraphQl.read(source.body());
+                    String params=message.variables().isEmpty()?"":copy.sanitize(JsonMessage.parse(message.variables())).toString();
+                    copy.body=GraphQl.compose(message.query(),message.operationName(),params);
+                }
                 case TEXT,XML,SOAP11,SOAP12 -> {
                     if (!values) throw new IllegalArgumentException("文本和 XML 无法按字段替换为示例。请核对原文并勾选「保留业务值」，或单独选择其他请求");
                     copy.body=source.body();
@@ -157,6 +171,9 @@ public final class RequestExport {
         if (!draft.body().isEmpty()) {
             String action=draft.type()==BodyType.SOAP12 && !draft.action().isEmpty()?"; action=\""+draft.action()+"\"":"";
             fields.add(Map.entry("Content-Type",draft.type().contentType()+action));
+            if (draft.type()==BodyType.GRAPHQL && draft.headers().stream().noneMatch(h -> h.name().equalsIgnoreCase("Accept"))) {
+                fields.add(Map.entry("Accept",GraphQl.ACCEPT));
+            }
             if (draft.type()==BodyType.SOAP11) fields.add(Map.entry("SOAPAction","\""+draft.action()+"\""));
         }
         for (var h:draft.headers()) fields.add(Map.entry(h.name(),h.value()));

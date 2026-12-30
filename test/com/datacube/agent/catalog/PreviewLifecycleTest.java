@@ -12,7 +12,17 @@ import static com.datacube.service.PreviewTestFixtures.*;
 import static org.junit.jupiter.api.Assertions.*;
 
 class PreviewLifecycleTest {
-    static void awaitUnknown(AgentCatalogService service)throws Exception {long end=System.nanoTime()+TimeUnit.SECONDS.toNanos(3);while(service.view().settlement()!=com.datacube.agent.runtime.RuntimeData.Settlement.UNKNOWN&&System.nanoTime()<end)LockSupport.parkNanos(1000000);unknown(service);}
+    static void awaitUnknown(AgentCatalogService service) {
+        awaitUnknown(service, () -> true);
+    }
+    private static void awaitUnknown(AgentCatalogService service, java.util.function.BooleanSupplier phase) {
+        long end=System.nanoTime()+TimeUnit.SECONDS.toNanos(3);
+        while (service.view().settlement()!=com.datacube.agent.runtime.RuntimeData.Settlement.UNKNOWN || !phase.getAsBoolean()) {
+            if (System.nanoTime()>=end) fail("Expected pending cleanup and its resource boundary");
+            LockSupport.parkNanos(1_000_000);
+        }
+        unknown(service);
+    }
     @ParameterizedTest @ValueSource(strings={"timeout","interrupt","revoke"})
     void finalPublicationAfterAllResourcesEndedStillRechecksEveryStoppingCondition(String event)throws Exception {
         var f=new PreviewJdbcFixture(DbType.POSTGRESQL);var time=new java.util.concurrent.atomic.AtomicLong();var hook=new java.util.concurrent.atomic.AtomicReference<Runnable>(()->{});
@@ -51,7 +61,24 @@ class PreviewLifecycleTest {
             var p=prepare(service);p.grant().installPreviewPlans(snapshot(plan(p,"p")));var probe=new PreviewToolProbe(service,p.grant());f.hooks.put("reader-return",returned);
             if(mode.equals("blocked-close"))f.hooks.put("reader-close",closing);else f.failure="reader-close";
             try(var call=new Call(()->probe.preview("p"))) {
-                try{returned.await();call.thread.interrupt();returned.close();if(mode.equals("blocked-close"))closing.await();awaitUnknown(service);assertTrue(f.events.contains("reader-close"));assertEquals(0,f.readerCloses.get());assertFalse(call.future.isDone());assertEquals(0,p.grant().retainedPreviewResults());}
+                try {
+                    returned.await();
+                    call.thread.interrupt();
+                    returned.close();
+                    if (mode.equals("blocked-close")) {
+                        closing.await();
+                        awaitUnknown(service);
+                    } else {
+                        // Cancellation can publish UNKNOWN before the reader even returns. After
+                        // reader-close fails the owner parks until an explicit cleanup retry.
+                        awaitUnknown(service, () -> f.events.contains("reader-close")
+                                && call.thread.getState()==Thread.State.TIMED_WAITING);
+                    }
+                    assertTrue(f.events.contains("reader-close"));
+                    assertEquals(0,f.readerCloses.get());
+                    assertFalse(call.future.isDone());
+                    assertEquals(0,p.grant().retainedPreviewResults());
+                }
                 finally{returned.close();closing.close();f.hooks.clear();f.failure="";service.retryCleanup();}call.failed(AgentCatalogService.Code.CANCELLED);
             }assertEquals(1,f.readerCloses.get());settled(service);assertEquals(0,p.grant().reservedPreviewResults());
         }

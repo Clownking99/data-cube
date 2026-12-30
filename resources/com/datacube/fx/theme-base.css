@@ -352,6 +352,30 @@
     -fx-min-height: 36;
     -fx-font-size: 14px;
 }
+.ops-page #api-live .toggle-button {
+    -fx-background-color: -workspace-line, -brand-bg;
+    -fx-background-insets: 0, 1;
+    -fx-background-radius: 5, 4;
+    -fx-padding: 5 10;
+    -fx-text-fill: -brand-fg;
+    -fx-cursor: hand;
+}
+.ops-page #api-live .toggle-button:hover { -fx-background-color: -workspace-line, -workspace-hover; }
+.ops-page #api-live .toggle-button:selected, .ops-page #api-live .toggle-button:focused {
+    -fx-background-color: -brand-accent, -workspace-selected;
+    -fx-text-fill: -brand-accent;
+}
+#api-live-list { -fx-background-color: -brand-bg; -fx-padding: 0; }
+#api-live-list .list-cell { -fx-background-color: -brand-bg; -fx-padding: 4 8; }
+#api-live-list .list-cell:filled { -fx-border-color: -workspace-line; -fx-border-width: 0 0 1 0; }
+#api-live-list .list-cell:filled:hover { -fx-background-color: -workspace-hover; }
+#api-live-list .list-cell:filled:selected { -fx-background-color: -workspace-selected; }
+#api-live-list .list-cell:filled .live-arrival { -fx-text-fill: -workspace-get; -fx-font-weight: bold; }
+#api-live-list .list-cell:filled .live-dispatch { -fx-text-fill: -brand-accent; -fx-font-weight: bold; }
+#api-live-list .list-cell:filled .live-sample { -fx-text-fill: -brand-fg; -fx-font-family: "Consolas"; }
+#api-live-list .list-cell:filled .ops-hint { -fx-font-family: "Consolas"; }
+#ws-state:connected { -fx-text-fill: -workspace-get; -fx-font-weight: bold; }
+#ws-url:disabled, .api-address-bar .api-address:disabled { -fx-opacity: 0.78; }
 #api-send { -fx-background-radius: 5 0 0 5; -fx-padding: 6 11; }
 #api-send-options {
     -fx-min-height: 36;

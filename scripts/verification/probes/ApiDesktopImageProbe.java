@@ -2,6 +2,9 @@ package com.datacube.fx;
 
 import com.datacube.config.AppSettings;
 import com.datacube.httpdebug.protocol.PublicSample;
+import com.datacube.httpdebug.protocol.GraphQl;
+import com.datacube.httpdebug.runtime.LiveFeed;
+import com.datacube.httpdebug.runtime.SocketMessage;
 import com.datacube.httpdebug.runtime.ServiceTrust;
 import com.datacube.httpdebug.runtime.ScenarioData;
 import com.datacube.httpdebug.runtime.JsonContract;
@@ -641,7 +644,27 @@ public final class ApiDesktopImageProbe {
         }
     }
 
+    private static void verifyProtocolSamples() throws Exception {
+        var archive=readOrders("har.json");
+        check(archive.format().equals("HAR 1.2") && archive.rows().size()==3
+                && archive.rows().stream().allMatch(row -> row.supported() && !row.entry().draft().destination().bound())
+                && archive.rows().get(1).entry().draft().target().equals("/api/v1/flow/orders/{{segment5}}?orderId=example")
+                && archive.rows().getLast().name().contains("404"),"linked HAR archive and safe values");
+        var body=GraphQl.read(GraphQl.compose(GraphQl.SAMPLE,"GetOrder",GraphQl.EXAMPLE));
+        var response=GraphQl.inspect(JsonMessage.parse("{\"data\":{\"order\":null},\"errors\":[{\"path\":[\"order\"]}]}"));
+        check(body.selected().name().equals("GetOrder") && !body.selected().mutation()
+                && !response.valid() && response.partial() && response.locations().equals(List.of("/data/order")),
+                "linked GraphQL operation and partial data");
+        var item=new LiveFeed.Item(1,java.time.Instant.EPOCH,false,LiveFeed.Kind.EVENT,"progress","1","{\"delta\":\"A\"}",13);
+        var joined=LiveFeed.join(List.of(item),"/delta");
+        var binary=new SocketMessage(SocketMessage.Mode.BINARY,"00 01 ff");
+        check(joined.text().equals("A") && joined.matched()==1 && binary.length()==3 && binary.preview().equals("0001ff"),
+                "linked event stream join and WebSocket binary");
+        System.out.println("PASS bundled HAR, GraphQL and live message formats");
+    }
+
     private static void verifyInterchange(Path guide) throws Exception {
+        verifyProtocolSamples();
         var open=readOrders("openapi.yaml");
         var postman=readOrders("postman_collection.json");
         check(open.rows().size()==3 && postman.rows().size()==3,"linked document samples");

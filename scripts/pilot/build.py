@@ -47,7 +47,7 @@ def main():
     if out == image or image in out.parents or out.name in ("", ".", "..") or (
             previous and (out == previous.parent or previous.parent in out.parents)):
         raise ValueError("Use a new output directory outside the image")
-    files = [source / x for x in ("build.py", "LocalPilot.java", "PilotWindow.java", "PilotTest.java", "PilotContractTest.java",
+    files = [source / x for x in ("build.py", "LocalPilot.java", "PilotSocket.java", "PilotWindow.java", "PilotTest.java", "PilotContractTest.java",
                                    "CatalogRoundTrip.java", "CatalogBundleCheck.java", "Start-Local-Pilot.cmd",
                                    "README.md", "05-receipt-status.json")]
     files += [examples / x for x in ("01-outbound.json", "02-stock.json", "03-receipt.json", "order-response.schema.json")]
@@ -105,13 +105,13 @@ def main():
 
         compile_cmd = [javac, "--system", runtime, "-encoding", "UTF-8", "-implicit:none", "-proc:none"]
         run(*compile_cmd, "--add-modules", companion_modules + ",javafx.graphics", "-classpath", empty,
-            "-d", app, source / "LocalPilot.java", source / "PilotWindow.java")
+            "-d", app, source / "LocalPilot.java", source / "PilotSocket.java", source / "PilotWindow.java")
         jar = pilot / "pilot.jar"
         resources = {f"examples/{f.name}": f for f in files if f.suffix == ".json"}
         for c in app.rglob("*.class"):
             rel = c.relative_to(app).as_posix()
             if rel not in {"datacube/pilot/LocalPilot.class", "datacube/pilot/PilotWindow.class",
-                           "datacube/pilot/LocalPilot$Lab.class"}:
+                           "datacube/pilot/LocalPilot$Lab.class", "datacube/pilot/PilotSocket.class"}:
                 raise ValueError("Unexpected exercise class")
             resources[rel] = c
         with zipfile.ZipFile(jar, "x") as archive:

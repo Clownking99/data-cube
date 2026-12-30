@@ -26,6 +26,7 @@ final class ApiRequestBody {
     private final FlowPane tools;
     private final VBox panel;
     private ApiFormBodyEditor form;
+    private ApiGraphQlEditor graph;
     private final Runnable wsdl;
     private final EnumMap<BodyType,TextField> actions = new EnumMap<>(BodyType.class);
 
@@ -68,6 +69,10 @@ final class ApiRequestBody {
                     ? new ApiMultipartEditor(page,changed) : new ApiBinaryEditor(page,changed));
             tools.getChildren().addAll(editor.actions());
             panel.getChildren().addAll(fill(editor),editor.facts);
+        } else if (current==BodyType.GRAPHQL) {
+            if (graph==null) graph=new ApiGraphQlEditor(page,changed);
+            tools.getChildren().addAll(graph.actions());
+            panel.getChildren().add(fill(graph.editor()));
         } else if (current.soap()) {
             var message=messages.computeIfAbsent(current,t -> new ApiMessageEditor(page,
                     t==BodyType.SOAP11?"api-soap11-body":"api-soap12-body",changed,
@@ -106,6 +111,7 @@ final class ApiRequestBody {
     BooleanBinding opaque() { return type.valueProperty().isEqualTo(BodyType.MULTIPART).or(type.valueProperty().isEqualTo(BodyType.BINARY)); }
     String raw() {
         if (type().opaque()) return "";
+        if (type()==BodyType.GRAPHQL) return graph.raw();
         return type() == BodyType.FORM ? form.raw() : messages.get(type()).raw();
     }
     UploadBody upload() { return uploads.get(type()).upload(); }
@@ -121,7 +127,8 @@ final class ApiRequestBody {
     void load(BodyType format,String value,String soapAction) {
         if (format.opaque()) throw new IllegalArgumentException("文件或二进制材料请在当前标签重新选择");
         type.setValue(format);
-        if (format==BodyType.FORM) form.load(value);
+        if (format==BodyType.GRAPHQL) graph.load(value);
+        else if (format==BodyType.FORM) form.load(value);
         else messages.get(format).load(value);
         if (format.soap()) actions.get(format).setText(soapAction);
     }
@@ -135,6 +142,7 @@ final class ApiRequestBody {
         loadJson("");
         clearUploads();
         if (form != null) form.reset();
+        if (graph!=null) graph.load("");
         actions.values().forEach(TextField::clear);
         for (var entry : messages.entrySet()) if (entry.getKey() != BodyType.JSON) entry.getValue().load("");
     }
@@ -144,6 +152,7 @@ final class ApiRequestBody {
         uploads.clear();
         actions.values().forEach(TextField::clear);
         if (form != null) form.dispose();
+        if (graph!=null) graph.dispose();
         messages.values().forEach(ApiMessageEditor::dispose);
     }
 }

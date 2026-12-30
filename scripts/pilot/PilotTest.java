@@ -10,7 +10,7 @@ public final class PilotTest {
     public static void main(String[] args) throws Exception {
         var pilot = new LocalPilot();
         try (pilot) {
-            if (!pilot.server.getAddress().getAddress().isLoopbackAddress()
+            if (pilot.messages.closed() || !pilot.server.getAddress().getAddress().isLoopbackAddress()
                     || Files.exists(pilot.folder.resolve("pilot.p12"))) throw new AssertionError("profile isolation");
             var child = pilot.desktop();
             var cmd = child.command();
@@ -25,7 +25,7 @@ public final class PilotTest {
             }
             var first = Files.readAllLines(pilot.log);
             var second = Files.readAllLines(pilot.stageLog);
-            if (first.size()!=54 || second.size()!=2 || first.stream().anyMatch(l -> !l.contains("site=演练甲"))
+            if (first.size()!=64 || second.size()!=2 || first.stream().anyMatch(l -> !l.contains("site=演练甲"))
                     || second.stream().anyMatch(l -> !l.contains("site=演练乙"))) throw new AssertionError("mixed sites");
             var lines = java.util.stream.Stream.concat(first.stream(),second.stream()).sorted(
                     java.util.Comparator.comparingInt(s -> Integer.parseInt(s.split(" n=")[1]))).toList();
@@ -39,11 +39,13 @@ public final class PilotTest {
                     "flow-start","soap12","flow-done","flow-start","soap-fault",
                     "flow-start","soap12","flow-done","flow-start","soap-fault",
                     "flow-match","flow-done","flow-mismatch","flow-match","flow-done",
-                    "oauth-rejected","oauth-basic","order-number","order-string","oauth-form","order-string"))) {
+                    "oauth-rejected","oauth-basic","order-number","order-string","oauth-form","order-string",
+                    "flow-match","graph-fields","graph-order","graph-partial","stream","ws-open","ws-watch","ws-binary","ws-ping","ws-close"))) {
                 throw new AssertionError("missing request, automatic retry, or wrong event: "+events);
             }
             if (lines.stream().anyMatch(line -> line.contains("lab-demo") || line.contains("stage-demo")
                     || line.contains("sample") || line.contains("trial") || line.contains("OUT-0268")
+                    || line.contains("orders.v1") || line.contains("已备货") || line.contains("发货单")
                     || line.contains("GetOrder") || line.contains("Envelope") || line.contains("confirmed")
                     || line.contains("FLOW-42") || line.contains("demo-flow-42") || line.contains("orderId")
                     || line.contains("demo_session") || line.contains("dHJpYWw6") || line.contains("api_key")
@@ -53,6 +55,7 @@ public final class PilotTest {
                 throw new AssertionError("request material logged");
             }
         }
-        System.out.println("PASS 56 requests across approved actions, two sites, one lost receipt, form login, seven methods, multipart, binary, hex, download, Basic, API keys and cookies, OAuth, JSON Schema, response checks and variables, WSDL, four sequential runs and two runs from an imported API with CSV or JSON input, no extra sends and closed listener");
+        if (!pilot.messages.closed()) throw new AssertionError("WSS listener retained");
+        System.out.println("PASS 61 HTTP requests and 5 WSS events across approved actions, two sites, one lost receipt, form login, seven methods, multipart, binary, hex, download, Basic, API keys and cookies, OAuth, JSON Schema, HAR, GraphQL, SSE, WebSocket, response checks and variables, WSDL, four sequential runs and two runs from an imported API with CSV or JSON input, no extra sends and closed listener");
     }
 }

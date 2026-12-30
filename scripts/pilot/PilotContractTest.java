@@ -133,7 +133,7 @@ public final class PilotContractTest {
         }
         if (failure.get()!=null) throw new AssertionError("dialog",failure.get());
         check(index.get()==expected.length,"approval count for "+action+" "+fx(() -> page.notice.getText()));
-        settle(page);
+        if (!(page instanceof ApiSocketPane)) settle(page);
     }
 
     private static void credentials(ApiRequestPane p,String token,String key,String headers) throws Exception {
@@ -375,9 +375,199 @@ public final class PilotContractTest {
         exerciseDownload();
         exerciseSession();
         exerciseFlow();
+        closeFinishedRequests();
         exerciseScenarios();
         exerciseDataFiles();
         exerciseOAuthAndSchema();
+        closeFinishedRequests();
+        exerciseHar();
+        exerciseLive();
+    }
+
+    /** Retire finished request editors through real tab guards before opening the next exercise group. */
+    private static void closeFinishedRequests() throws Exception {
+        var retired=fx(() -> tabs.getTabs().stream().filter(t -> t.getContent() instanceof ApiRequestPane).toList());
+        check(!retired.isEmpty(),"no managed requests to release");
+        var broken=new AtomicReference<Throwable>();
+        ListChangeListener<Window> confirmClose=change -> {
+            while (change.next()) for (Window w:change.getAddedSubList()) {
+                if (w.getScene()==null || !(w.getScene().getRoot() instanceof DialogPane d)
+                        || !(d.lookupButton(ButtonType.CANCEL) instanceof Button cancel)) continue;
+                Platform.runLater(() -> {
+                    try {
+                        check(List.of("关闭请求标签","放弃当前请求草稿").contains(d.getHeaderText()),"unexpected close dialog");
+                        var close=ui(d,"ops-confirm",Button.class);
+                        check("关闭标签".equals(close.getText()) && !close.isDefaultButton(),"unsafe close action");
+                        close.fire();
+                    } catch (Throwable error) { broken.compareAndSet(null,error); cancel.fire(); }
+                });
+            }
+        };
+        try {
+            fx(() -> { Window.getWindows().addListener(confirmClose); return null; });
+            for (var tab:retired) {
+                var pane=fx(() -> (ApiRequestPane)tab.getContent());
+                settle(pane);
+                fx(() -> {
+                    check(tab.getOnCloseRequest()!=null,"managed close handler");
+                    javafx.event.Event.fireEvent(tab,new javafx.event.Event(Tab.TAB_CLOSE_REQUEST_EVENT));
+                    return null;
+                });
+                long end=System.nanoTime()+TimeUnit.SECONDS.toNanos(6);
+                while (fx(() -> tabs.getTabs().contains(tab))) {
+                    if (broken.get()!=null) throw new AssertionError("close prompt",broken.get());
+                    check(System.nanoTime()<end,"tab release timed out");
+                    Thread.sleep(20);
+                }
+                check(fx(() -> pane.closed() && pane.getCenter()==null),"request editor still attached");
+            }
+        } finally {
+            fx(() -> { Window.getWindows().removeListener(confirmClose); return null; });
+        }
+        System.out.println("PASS released "+retired.size()+" finished editors through managed close");
+    }
+
+    private static void exerciseHar() throws Exception {
+        var source=fx(() -> {
+            ops.importRequests("");
+            var page=(ApiImportPane)tabs.getSelectionModel().getSelectedItem().getContent();
+            ui(page,"import-examples",MenuButton.class).getItems().stream()
+                    .filter(item -> "import-har".equals(item.getId())).findFirst().orElseThrow().fire();
+            return page;
+        });
+        settle(source);
+        fx(() -> {
+            input(source,"import-search").setText("404");
+            check(ui(source,"import-rows",ListView.class).getItems().size()==1,"missing HTTP status in HAR");
+            tab(source,"import-pages",0);
+            var values=ui(source,"import-values",CheckBox.class);
+            check(!values.isSelected(),"HAR kept values by default");
+            values.fire();
+            ui(source,"import-parse",Button.class).fire();
+            return null;
+        });
+        settle(source);
+        var page=fx(() -> {
+            input(source,"import-search").setText("POST");
+            check(ui(source,"import-rows",ListView.class).getItems().size()==1,"HAR POST");
+            ui(source,"import-open",Button.class).fire();
+            return selected();
+        });
+        settle(page);
+        fx(() -> {
+            check(ui(page,"api-site-choice",ComboBox.class).getValue()==null,"HAR retained a binding");
+            choose(page,"api-site-choice",initial.services().getFirst());
+            check(input(page,"api-path").getText().equals("/api/v1/flow/orders/FLOW-42?orderId=FLOW-42"),"HAR target");
+            choose(page,"api-risk",ServiceBinding.Risk.QUERY);
+            selectTab(page,"api-editor","api-outcome-tab");
+            input(page,"api-success-pointer").setText("/code");
+            input(page,"api-success").setText("0");
+            input(page,"api-request-timeout").setText("60");
+            return null;
+        });
+        act(page,"api-send",new Step("联调",dialog -> check(dialog.lookupAll(".label").stream().anyMatch(node ->
+                node instanceof Label label && label.getText().contains("60 秒")),"timeout missing from approval")));
+        check(fx(() -> result(page).contains("业务通过") && input(page,"api-response").getText().contains("\"matched\":true")),
+                "HAR request did not round trip");
+        System.out.println("PASS HAR status filter, fresh binding, selected values, trace header and per-request timeout");
+    }
+
+    private static void exerciseLive() throws Exception {
+        var graph=fx(() -> { ops.request(null,initial.services().getFirst()); return selected(); });
+        settle(graph);
+        fx(() -> {
+            choose(graph,"api-method","POST");
+            choose(graph,"api-risk",ServiceBinding.Risk.QUERY);
+            input(graph,"api-path").setText("/graphql");
+            selectTab(graph,"api-editor","api-body-tab");
+            choose(graph,"api-body-type",BodyType.GRAPHQL);
+            ui(graph,"api-graphql-introspect",Button.class).fire();
+            return null;
+        });
+        send(graph,"联调","已返回 data");
+        act(graph,"api-graphql-browse",new Step("选择 GraphQL 根字段",dialog -> {
+            check(input(dialog,"api-graphql-stub").getText().contains("order(id: $id)"),"field projection");
+        }));
+        fx(() -> {
+            check("order".equals(ui(graph,"api-graphql-operation",ComboBox.class).getValue()),"operation name");
+            input(graph,"api-graphql-variables").setText("{\"id\":\"FLOW-42\"}");
+            return null;
+        });
+        send(graph,"联调","已返回 data");
+        fx(() -> {
+            check(input(graph,"api-response").getText().contains("\"qty\":7"),"GraphQL data");
+            input(graph,"api-graphql-variables").setText("{\"id\":\"missing\"}");
+            return null;
+        });
+        send(graph,"联调","/data/order");
+        var stream=fx(() -> { ops.request(null,initial.services().getFirst()); return selected(); });
+        settle(stream);
+        fx(() -> {
+            choose(stream,"api-method","GET");
+            choose(stream,"api-risk",ServiceBinding.Risk.QUERY);
+            input(stream,"api-path").setText("/api/v1/events");
+            ui(stream,"api-send-options",MenuButton.class).getItems().stream()
+                    .filter(i -> "api-send-sse".equals(i.getId())).findFirst().orElseThrow().fire();
+            return null;
+        });
+        send(stream,"联调","SSE");
+        fx(() -> {
+            check(ui(stream,"api-live-list",ListView.class).getItems().size()==5,"SSE events");
+            ui(stream,"api-live-join",ToggleButton.class).fire();
+            input(stream,"api-live-pointer").setText("/delta");
+            ui(stream,"api-live-join-now",Button.class).fire();
+            check(input(stream,"api-live-detail").getText().equals("请求已接收，正在核对订单，库存充足，发货单已生成。"),"SSE message");
+            check(ui(stream,"api-live-info",Label.class).getText().contains("跳过 1"),"SSE skipped sentinel");
+            return null;
+        });
+        var ws=fx(() -> {
+            ops.socket();
+            return (ApiSocketPane)tabs.getSelectionModel().getSelectedItem().getContent();
+        });
+        settle(ws);
+        fx(() -> {
+            choose(ws,"ws-site",initial.services().get(2));
+            input(ws,"ws-url").setText("/orders");
+            tab(ws,"ws-editor",1);
+            input(ws,"ws-protocols").setText("orders.v1");
+            return null;
+        });
+        act(ws,"ws-connect",new Step("确认建立 WebSocket"));
+        waitFrames(ws,1,"ready");
+        watch(ws,com.datacube.httpdebug.runtime.SocketMessage.Mode.JSON,"{\"action\":\"watch\",\"id\":\"FLOW-42\"}",3,"已备货");
+        watch(ws,com.datacube.httpdebug.runtime.SocketMessage.Mode.BINARY,"00 01 ff",5,"486900ff");
+        watch(ws,com.datacube.httpdebug.runtime.SocketMessage.Mode.PING,"0f",7,"0f");
+        fx(() -> { ui(ws,"ws-disconnect",Button.class).fire(); return null; });
+        settle(ws);
+        check(fx(() -> ws.notice.getText().contains("1000") && !ui(ws,"ws-connect",Button.class).isDisabled()),"WS release");
+        System.out.println("PASS GraphQL fields, typed variables, partial errors, SSE join and WSS JSON, binary, Ping/Pong and release");
+    }
+
+    private static void watch(ApiSocketPane page,com.datacube.httpdebug.runtime.SocketMessage.Mode mode,
+                              String data,int count,String expected) throws Exception {
+        fx(() -> {
+            choose(page,"ws-mode",mode);
+            input(page,"ws-message").setText(data);
+            return null;
+        });
+        act(page,"ws-send",new Step("确认发送一条"));
+        waitFrames(page,count,expected);
+    }
+
+    private static void waitFrames(ApiSocketPane page,int count,String expected) throws Exception {
+        long end=System.nanoTime()+TimeUnit.SECONDS.toNanos(12);
+        while (System.nanoTime()<end) {
+            if (fx(() -> {
+                var list=ui(page,"api-live-list",ListView.class);
+                return list.getItems().size()==count && !ui(page,"ws-send",Button.class).isDisabled()
+                        && list.getItems().stream().anyMatch(item -> {
+                            var frame=(com.datacube.httpdebug.runtime.LiveFeed.Item)item;
+                            return !frame.outbound() && frame.data().contains(expected);
+                        });
+            })) return;
+            Thread.sleep(35);
+        }
+        throw new AssertionError("WS did not reach expected count "+count+" · "+fx(() -> page.notice.getText()));
     }
 
     private static void exerciseOAuthAndSchema() throws Exception {
@@ -1077,9 +1267,11 @@ public final class PilotContractTest {
                 return null;
             });
             initial = ops.load().snapshot();
-            check(initial.services().size()==2 && initial.templates().size()==4
+            check(initial.services().size()==3 && initial.templates().size()==4
                     && initial.services().getFirst().service().environment()==ServiceBinding.Environment.TEST
-                    && initial.services().getLast().service().environment()==ServiceBinding.Environment.STAGING
+                    && initial.services().get(1).service().environment()==ServiceBinding.Environment.STAGING
+                    && initial.services().get(2).service().environment()==ServiceBinding.Environment.TEST
+                    && initial.services().get(2).service().service().equals("消息练习")
                     && initial.services().stream().allMatch(s -> s.queries().isEmpty()),"workspace binding");
             readAndAuthenticate();
             reconcile();

@@ -185,14 +185,19 @@ final class PostmanReader {
                 String query=text(gql,"query");
                 if (!draft.values || query.isBlank()) throw new Problem("GraphQL 需要保留查询，请先检查原文再选择保留业务值");
                 var json=JsonMessage.JSON.createObjectNode().put("query",query);
+                if (gql.has("operationName") && !gql.path("operationName").isNull()) {
+                    if (!gql.path("operationName").isString()) throw new Problem("operationName 需要操作名");
+                    if (!text(gql,"operationName").isBlank()) json.put("operationName",text(gql,"operationName"));
+                }
                 var parameters=gql.path("variables");
                 if (parameters.isString() && !parameters.asString().isBlank()) parameters=JsonMessage.parse(parameters.asString());
                 if (parameters.isObject()) json.set("variables",draft.sanitize(parameters));
                 else if (!parameters.isMissingNode() && !parameters.isNull() && !(parameters.isString()&&parameters.asString().isBlank())) {
                     throw new Problem("GraphQL variables 需要 JSON 对象");
                 }
+                draft.type=BodyType.GRAPHQL;
                 draft.body=json.toString();
-                draft.notes.add("已转换为普通 JSON 请求，请核对 GraphQL 查询和变量");
+                draft.notes.add("已载入 GraphQL 文档，请核对操作和 Variables 变量");
             }
             case "raw" -> {
                 if (!payload.path("raw").isString()) throw new Problem("缺少 raw 字符串正文");

@@ -64,6 +64,11 @@ final class ApiSplitLayout {
 
     void showResponse() { if (requestOnly()) restore(); }
 
+    void focusEvents() {
+        showResponse();
+        if (hidden==null && split.getOrientation()==Orientation.VERTICAL) focus(false);
+    }
+
     void requireResponse(boolean required) {
         if (required) showResponse();
         edit.setDisable(required);

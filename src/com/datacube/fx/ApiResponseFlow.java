@@ -82,7 +82,7 @@ final class ApiResponseFlow {
         name.setText("");
         candidates.setText("");
         results.getChildren().clear();
-        if (header.getChildren().size()>1) header.getChildren().remove(1);
+        if (header.getChildren().size()>1) header.getChildren().remove(1,header.getChildren().size());
         pane.setVvalue(0);
         counts.setText("尚未收到响应");
         soapStatus.setText("");
@@ -133,11 +133,30 @@ final class ApiResponseFlow {
         int failed=next.count(Verdict.FAIL);
         int unknown=next.count(Verdict.UNKNOWN);
         boolean any = next.mode()==Mode.ANY && next.findings().size()>(next.hasPrimary() ? 1 : 0);
-        if (soap && !next.soap().valid()) tab.setText("断言与提取 "+next.overall().label);
+        if (soap && !next.soap().valid() || next.graphQl()!=null && !next.graphQl().valid()) tab.setText("断言与提取 "+next.overall().label);
         else if (total>0) tab.setText("断言与提取 "+(any ? next.overall().label : passed+"/"+total));
         counts.setText(total==0 ? "本次未设置断言" : "通过 "+passed+"    ·    未通过 "+failed+"    ·    无法判断 "+unknown
                 +(any ? "    ·    附加断言满足任一，综合"+next.overall().label : ""));
         // Even a short response pane should show a blocking schema issue before passing checks.
+        if (next.graphQl()!=null) {
+            var graph=next.graphQl();
+            var status=label(graph.description());
+            status.setId("api-graphql-response");
+            status.getStyleClass().add(graph.valid()?"api-check-pass":"ops-warning");
+            header.getChildren().add(status);
+            for (int i=0;i<graph.locations().size();i++) {
+                int index=i;
+                var path=graph.locations().get(i);
+                var row=row(fill(label("错误 "+(i+1)+"  ·  "+path)));
+                if (result.content()!=null && !result.content().partial() && result.bodyBytes()<=JsonMessage.DISPLAY_BYTES) {
+                    row.getChildren().add(button("api-graphql-error-"+i,"定位错误",()->viewer.locate("/errors/"+index)));
+                    if (graph.partial() && path.startsWith("/data/")) {
+                        row.getChildren().add(button("api-graphql-field-"+i,"定位字段",()->viewer.locate(path)));
+                    }
+                }
+                results.getChildren().add(row);
+            }
+        }
         if (next.schema()!=null) showSchema(next.schema(),result);
         int index=0;
         for (var finding : next.findings()) {
@@ -208,7 +227,7 @@ final class ApiResponseFlow {
         boolean available = current.getAsBoolean();
         show(save,available && next.canSave());
         show(manual,available && entity!=null);
-        message.setText(next.soap()!=null && !next.soap().valid() ? "本次未提取变量。可在「响应正文」核对原始报文。"
+        message.setText(next.soap()!=null && !next.soap().valid() || next.graphQl()!=null && !next.graphQl().valid() ? "本次未提取变量。可在「响应正文」核对原始报文。"
                 : !next.mayExtract() ? "仅完整 2xx 响应且断言条件满足时可以提取。"
                 : !available ? "写入结果待核对。请查明处理状态，解锁后再提取。"
                 : !next.candidates().isEmpty() && !next.canSave() ? "有字段无法提取，整批未保存。"

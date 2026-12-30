@@ -69,6 +69,7 @@ public final class LocalPilot implements AutoCloseable {
             new Lab("/stage","STAGING","演练乙","stage-demo",new AtomicBoolean()));
     final Path folder, home, log, stageLog;
     final HttpsServer server;
+    final PilotSocket messages;
     private int counter;
 
     LocalPilot() throws Exception {
@@ -83,13 +84,17 @@ public final class LocalPilot implements AutoCloseable {
         var ca = folder.resolve("local-demo.cer");
         var tls = certificate(ca);
         server = HttpsServer.create(new InetSocketAddress("127.0.0.1",0),8);
+        PilotSocket live=null;
         try {
+            live=new PilotSocket(tls,event -> observe(labs.getFirst(),event));
+            messages=live;
             server.setHttpsConfigurator(new HttpsConfigurator(tls));
             server.createContext("/",this::handle);
             workspace(ca);
             server.start();
         } catch (Exception failure) {
             server.stop(0);
+            if (live!=null) live.close();
             throw failure;
         }
     }
@@ -136,6 +141,10 @@ public final class LocalPilot implements AutoCloseable {
                     .put("proxy","").put("caFile",ca.toString()).put("caHash",sha(Files.readAllBytes(ca)))
                     .put("sqlId","").put("redisId","").put("revision",UUID.randomUUID().toString()).putArray("queries");
         }
+        services.addObject().put("site",labs.getFirst().label).put("environment","TEST").put("name","消息练习")
+                .put("url","https://127.0.0.1:"+messages.port()+"/lab").put("proxy","")
+                .put("caFile",ca.toString()).put("caHash",sha(Files.readAllBytes(ca)))
+                .put("sqlId","").put("redisId","").put("revision",UUID.randomUUID().toString()).putArray("queries");
         var templates = root.putArray("templates");
         for (int i=0;i<DOCUMENTS.length;i++) {
             try (var source = LocalPilot.class.getResourceAsStream("/examples/"+DOCUMENTS[i])) {
@@ -269,6 +278,8 @@ public final class LocalPilot implements AutoCloseable {
                     oauth(lab,e,route);
                     return;
                 }
+                if (route.equals("/graphql")) { graph(lab,e); return; }
+                if (route.equals("/api/v1/events")) { events(lab,e); return; }
                 if (route.equals(PREVIEW)) {
                     preview(lab,e);
                     return;
@@ -305,6 +316,72 @@ public final class LocalPilot implements AutoCloseable {
         } catch (Exception ignored) {
             // A broken connection must never cause a retry or log request data.
         }
+    }
+
+    /** Only fixed documents and fixed replies. This is not a GraphQL execution engine. */
+    private void graph(Lab lab,HttpExchange e) throws IOException {
+        byte[] bytes=e.getRequestBody().readNBytes(MAX_BODY+1);
+        if (!"POST".equals(e.getRequestMethod()) || bytes.length>MAX_BODY || !has(e,"Content-Type","application/json")
+                || !has(e,"Accept","application/graphql-response+json, application/json;q=0.9")
+                || e.getRequestHeaders().containsKey("Authorization") || e.getRequestHeaders().containsKey("Cookie")) {
+            reply(lab,e,400,"graph-rejected","{\"code\":400}");
+            return;
+        }
+        String event="graph-invalid",result="{\"errors\":[{\"message\":\"Expected the sample query\"}]}";
+        try {
+            var data=JSON.readTree(bytes);
+            String doc=data.path("query").asString("").replaceAll("\\s","");
+            String name=data.path("operationName").asString("");
+            if (name.equals("DataCubeFields") && doc.startsWith("queryDataCubeFields{__schema{")) {
+                event="graph-fields";
+                result="""
+                        {"data":{"__schema":{"queryType":{"name":"Query"},"mutationType":null,"types":[
+                        {"name":"Query","fields":[{"name":"order","args":[{"name":"id","defaultValue":null,
+                        "type":{"kind":"NON_NULL","name":null,"ofType":{"kind":"SCALAR","name":"ID"}}}],
+                        "type":{"kind":"OBJECT","name":"Order"}}]},
+                        {"name":"Order","fields":[{"name":"id","args":[],"type":{"kind":"SCALAR","name":"ID"}},
+                        {"name":"qty","args":[],"type":{"kind":"SCALAR","name":"Int"}}]}]}}}
+                        """;
+            } else if (List.of("GetOrder","order").contains(name)
+                    && doc.equals("query"+name+"($id:ID!){order(id:$id){idqty}}")) {
+                if ("FLOW-42".equals(data.path("variables").path("id").asString(""))) {
+                    event="graph-order";
+                    result="{\"data\":{\"order\":{\"id\":\"FLOW-42\",\"qty\":7}}}";
+                } else {
+                    event="graph-partial";
+                    result="{\"data\":{\"order\":null},\"errors\":[{\"message\":\"Order unavailable\",\"path\":[\"order\"]}]}";
+                }
+            }
+        } catch (tools.jackson.core.JacksonException ignored) {}
+        observe(lab,event);
+        byte[] body=result.getBytes(UTF_8);
+        e.getResponseHeaders().set("Content-Type","application/graphql-response+json; charset=utf-8");
+        e.getResponseHeaders().set("Cache-Control","no-store");
+        e.sendResponseHeaders(200,body.length);
+        e.getResponseBody().write(body);
+    }
+
+    private void events(Lab lab,HttpExchange e) throws Exception {
+        if (!"GET".equals(e.getRequestMethod()) || e.getRequestBody().read()!=-1
+                || !has(e,"Accept","text/event-stream") || e.getRequestHeaders().containsKey("Authorization")
+                || e.getRequestHeaders().containsKey("Cookie")) {
+            reply(lab,e,400,"stream-rejected","{\"code\":400}");
+            return;
+        }
+        observe(lab,"stream");
+        e.getResponseHeaders().set("Content-Type","text/event-stream; charset=utf-8");
+        e.getResponseHeaders().set("Cache-Control","no-store");
+        e.sendResponseHeaders(200,0);
+        var out=e.getResponseBody();
+        out.write(": connected\nretry: 3000\n\n".getBytes(UTF_8));
+        int n=40;
+        for (String part:List.of("请求已接收，","正在核对订单，","库存充足，","发货单已生成。")) {
+            String event="id: "+(++n)+"\nevent: progress\ndata: {\"delta\":\""+part+"\",\"orderId\":\"FLOW-42\"}\n\n";
+            out.write(event.getBytes(UTF_8));
+            out.flush();
+            Thread.sleep(430);
+        }
+        out.write("event: done\ndata: [DONE]\n\n".getBytes(UTF_8));
     }
 
     /** Fixed receipt only. No body parsing, side effects or reflection of supplied fields. */
@@ -635,7 +712,7 @@ public final class LocalPilot implements AutoCloseable {
         e.getResponseBody().write(data);
     }
 
-    @Override public void close() { server.stop(0); }
+    @Override public void close() { messages.close(); server.stop(0); }
 
     public static void main(String[] args) {
         if (args.length!=0) throw new IllegalArgumentException("演练入口不接收参数");
@@ -646,6 +723,7 @@ public final class LocalPilot implements AutoCloseable {
             System.out.println("演练乙日志  "+demo.stageLog);
             System.out.println("上传示例文件  "+demo.folder.resolve("upload-demo.bin"));
             System.out.println("演练地址  https://127.0.0.1:"+demo.server.getAddress().getPort()+"/lab");
+            System.out.println("消息练习  wss://127.0.0.1:"+demo.messages.port()+"/lab/orders");
             System.out.println("OAuth 令牌地址  https://127.0.0.1:"+demo.server.getAddress().getPort()+"/lab/oauth/token");
             var app = demo.desktop().start();
             System.out.println("演练窗口进程  "+app.pid());

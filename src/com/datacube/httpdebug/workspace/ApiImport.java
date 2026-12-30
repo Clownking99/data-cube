@@ -30,7 +30,7 @@ public record ApiImport(String format, String title, List<Row> rows, List<String
     public ApiImport {
         rows=List.copyOf(rows);
         notices=List.copyOf(notices);
-        if (rows.isEmpty()) throw new IllegalArgumentException("没有发现可列出的 HTTP 接口，请核对 paths 或 item");
+        if (rows.isEmpty()) throw new IllegalArgumentException("没有发现可列出的 HTTP 接口，请核对 paths、item 或 log.entries");
     }
     public static ApiImport parse(String source,Options options) {
         JsonMessage.utf8(source,LIMIT);
@@ -40,13 +40,14 @@ public record ApiImport(String format, String title, List<Row> rows, List<String
             return CurlRequestReader.parse(start,builder);
         }
         var doc=ApiDocument.read(source);
-        if (!doc.isObject()) throw new IllegalArgumentException("请选择 OpenAPI、Swagger、Postman Collection 文档或粘贴 cURL 命令");
+        if (!doc.isObject()) throw new IllegalArgumentException("请选择 OpenAPI、Swagger、Postman 集合、HAR 文档或粘贴 cURL 命令");
         String version=text(doc,"openapi");
         String schema=text(doc.path("info"),"schema");
         boolean swagger="2.0".equals(text(doc,"swagger"));
-        if (List.of(doc.has("openapi"),doc.has("swagger"),doc.has("item")).stream().filter(Boolean::booleanValue).count()!=1) {
-            throw new IllegalArgumentException("无法确定文档类型，请使用 OpenAPI 3.x、Swagger 2.0 或 Postman Collection 2.x");
+        if (List.of(doc.has("openapi"),doc.has("swagger"),doc.has("item"),doc.has("log")).stream().filter(Boolean::booleanValue).count()!=1) {
+            throw new IllegalArgumentException("无法确定文档类型，请使用 OpenAPI 3.x、Swagger 2.0、Postman Collection 2.x 或 HAR 1.2");
         }
+        if (doc.has("log")) return new HarReader(builder).read(doc.path("log"));
         if (version.matches("3\\.[012]\\.\\d{1,4}") || swagger) {
             new OpenApiReader(doc,swagger,builder).read();
             return builder.finish(swagger?"Swagger 2.0":"OpenAPI "+version,text(doc.path("info"),"title"));

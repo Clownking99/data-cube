@@ -310,6 +310,21 @@ final class OpsWorkbench {
         open("导出请求",() -> new ApiExportPane(title,entries,selected,format));
     }
 
+    void socket() {
+        navigation.requests();
+        open("WebSocket",() -> new ApiSocketPane(this,site.getValue(),null));
+    }
+
+    void events() {
+        navigation.requests();
+        open("SSE",() -> new ApiRequestPane(this,null,site.getValue()).events());
+    }
+
+    void graphQl() {
+        navigation.requests();
+        open("GraphQL",() -> new ApiRequestPane(this,null,site.getValue()).graphQl());
+    }
+
     void wsdl(String document) {
         navigation.requests();
         open("WebService",() -> new ApiWsdlPane(this,document));
@@ -390,12 +405,18 @@ final class OpsWorkbench {
         var saved=navigation.link("ops-scenarios","请求集合与场景",WorkspaceIcon.FOLDER,this::collections);
         var wsdl=navigation.link("ops-wsdl","WebService",WorkspaceIcon.GLOBE,() -> wsdl(""));
         var documents=navigation.link("ops-import-requests","导入接口",WorkspaceIcon.IMPORT,() -> importRequests(""));
-        documents.setTooltip(new Tooltip("OpenAPI、Swagger、Postman 集合和 cURL"));
+        documents.setTooltip(new Tooltip("OpenAPI、Swagger、Postman 集合、HAR 和 cURL"));
+        var socket=button("ops-websocket","WebSocket",this::socket);
+        socket.setTooltip(new Tooltip("新建 WS 或 WSS 会话，调试文本、JSON 和二进制消息"));
+        var events=button("ops-sse","SSE",this::events);
+        events.setTooltip(new Tooltip("接收 Server-Sent Events，支持 GET 和 POST"));
+        var graph=button("ops-graphql","GraphQL",this::graphQl);
+        graph.setTooltip(new Tooltip("新建 GraphQL 请求，编辑文档和变量"));
         var collection = browser.node();
         var hosts = button("ops-hosts","环境管理",() -> library(true));
         var manage = button("ops-collection","模板管理",() -> library(false));
         var history = navigation.link("ops-history-open","请求记录",WorkspaceIcon.HISTORY,this::history);
-        var apiList = column(header,saved,documents,wsdl,new Separator(),fill(collection),history,new Separator(),site,wrap(hosts,manage));
+        var apiList = column(header,saved,documents,wsdl,wrap(graph,events,socket),new Separator(),fill(collection),history,new Separator(),site,wrap(hosts,manage));
         apiList.getStyleClass().add("workspace-resources");
 
         var toolsList = scroll(column(title("调试工具"),

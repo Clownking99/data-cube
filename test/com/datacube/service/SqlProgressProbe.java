@@ -13,11 +13,13 @@ import java.util.concurrent.CountDownLatch;
 import java.util.concurrent.TimeUnit;
 import java.util.concurrent.atomic.AtomicBoolean;
 import java.util.concurrent.atomic.AtomicInteger;
+import java.util.concurrent.atomic.AtomicReference;
 
 /** Real PG runner/session above synthetic JDBC only; no network or persisted connections. */
 public final class SqlProgressProbe implements AutoCloseable {
     public final CountDownLatch secondStarted = new CountDownLatch(1), releaseSecond = new CountDownLatch(1);
     public final AtomicInteger executed = new AtomicInteger();
+    public final AtomicReference<Thread> executionThread = new AtomicReference<>();
     public final ConnConfig config = new ConnConfig("progress", "synthetic progress", DbType.POSTGRESQL,
             "synthetic.invalid", 1, "synthetic", "synthetic", "", Map.of("environment", "TEST"));
     public final ConnectionManager manager;
@@ -52,6 +54,7 @@ public final class SqlProgressProbe implements AutoCloseable {
         return proxy(Statement.class, (p, m, a) -> switch (m.getName()) {
             case "execute" -> {
                 if (((String) a[0]).startsWith("SET ")) yield false;
+                executionThread.set(Thread.currentThread());
                 int n = executed.incrementAndGet(); number.set(n);
                 if (n == 2) {
                     secondStarted.countDown();

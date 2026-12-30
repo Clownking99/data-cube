@@ -2,6 +2,7 @@ package com.datacube.fx;
 
 import com.datacube.httpdebug.protocol.*;
 import com.datacube.httpdebug.runtime.ApiTransport;
+import com.datacube.httpdebug.runtime.SseChannel;
 import com.datacube.httpdebug.runtime.ExchangeResult;
 import com.datacube.httpdebug.runtime.ResponsePlan;
 import com.datacube.httpdebug.runtime.TokenExchange;
@@ -100,6 +101,19 @@ final class ApiRequestPane extends OpsPage {
     private String lastSummary = "";
     private ReleaseCheck.Observation observed;
     private ApiResponseComparison comparison;
+    private boolean openGraphQl;
+    private boolean eventMode;
+    private final TextField idle=input("api-sse-idle","秒");
+    private ApiLiveView live;
+    private Tab eventTab;
+
+    ApiRequestPane events() { eventMode=true; return this; }
+
+    ApiRequestPane graphQl() { openGraphQl=true; return this; }
+
+    com.datacube.httpdebug.runtime.ResponseContent graphQlSource() {
+        return closed() || viewer==null || template!=null ? null : viewer.content();
+    }
 
     ApiRequestPane(OpsWorkbench owner, ApiTemplate template, Registration initial) {
         this(owner,template,initial,null);
@@ -281,14 +295,48 @@ final class ApiRequestPane extends OpsPage {
         form.target.getStyleClass().add("api-address");
         var download = button("api-send-download","发送并下载…",() -> attempt(() -> send(true)));
         download.disableProperty().bind(send.disabledProperty().or(form.method.valueProperty().isEqualTo("HEAD")));
-        var options = SqlActionMenus.menu("","api-send-options",download);
-        options.setAccessibleText("发送并下载");
-        options.setTooltip(new Tooltip("发送并下载 · 最多 4 MiB，收到完整响应后选择保存位置"));
+        idle.setText(Integer.toString(SseChannel.DEFAULT_IDLE));
+        idle.setPrefColumnCount(3);
+        idle.setMaxWidth(56);
+        idle.setTooltip(new Tooltip("SSE 空闲断开时间，1 至 600 秒。只接收本次连接，不自动重连。"));
+        idle.textProperty().addListener((o,a,b) -> dirty());
+        idle.disableProperty().bind(busyProperty());
+        var wait=row(hint("空闲"),idle,hint("秒"));
+        wait.setSpacing(3);
+        var toggle=button("api-send-sse","",() -> {});
+        Runnable mode=() -> {
+            show(wait,eventMode);
+            send.setText(eventMode?"接收 SSE":"发送");
+            toggle.setText(eventMode?"切回普通响应":"切换到 SSE 事件流");
+        };
+        toggle.setOnAction(e -> attempt(() -> {
+            placement.showRequest();
+            eventMode=!eventMode;
+            mode.run();
+            updateTitle();
+            dirty();
+            status(eventMode?"SSE · 核对后点「接收 SSE」。仅本标签启用，保存请求不保存接收方式。":"已切回普通 HTTP 响应。");
+        }));
+        mode.run();
+        var unsupported=form.method.valueProperty().isNotEqualTo("GET").and(form.method.valueProperty().isNotEqualTo("POST"));
+        toggle.disableProperty().bind(send.disabledProperty().or(unsupported));
+        unsupported.addListener((o,a,b) -> {
+            if (eventMode && b && !busy() && !closed()) {
+                eventMode=false;
+                mode.run();
+                updateTitle();
+                warning("SSE 只支持 GET 和 POST，已切回普通响应。");
+            }
+        });
+        var options = template==null ? SqlActionMenus.menu("","api-send-options",toggle,download)
+                : SqlActionMenus.menu("","api-send-options",download);
+        options.setAccessibleText("更多发送方式");
+        options.setTooltip(new Tooltip(template==null?"切换 SSE 事件流，或发送并下载完整响应":"发送并下载 · 最多 4 MiB"));
         options.disableProperty().bind(download.disabledProperty());
         var actions = row(send,options);
         actions.setSpacing(1);
         actions.setMinWidth(Region.USE_PREF_SIZE);
-        var heading = row(template == null ? form.method : badge,fill(form.target),review,actions,cancel);
+        var heading = row(template == null ? form.method : badge,fill(form.target),wait,review,actions,cancel);
         heading.getStyleClass().add("api-address-bar");
         var space = fill(new Region());
         space.maxWidthProperty().bind(javafx.beans.binding.Bindings.when(
@@ -326,7 +374,8 @@ final class ApiRequestPane extends OpsPage {
             if (event.getCode() == KeyCode.F && event.isShortcutDown() && !event.isAltDown() && !event.isShiftDown()) {
                 event.consume();
                 placement.showResponse();
-                viewer.find();
+                if (live!=null && resultTabs.getSelectionModel().getSelectedItem()==eventTab) live.find();
+                else viewer.find();
             }
             if (event.getCode() == KeyCode.ENTER && event.isShortcutDown() && !event.isAltDown()
                     && !event.isShiftDown() && !viewer.inSearch(event.getTarget())) {
@@ -334,7 +383,12 @@ final class ApiRequestPane extends OpsPage {
                 if (!send.isDisabled()) send.fire();
             }
         });
-        busyProperty().addListener((o,was,busy) -> controls());
+        busyProperty().addListener((o,was,busy) -> {
+            boolean streaming=busy && live!=null && operation!=null;
+            show(review,!streaming);
+            show(actions,!streaming);
+            controls();
+        });
         for (var node : List.<Node>of(form.editor,form.method,form.target,review,temporary)) {
             if (!node.isDisable()) node.disableProperty().bind(busyProperty());
         }
@@ -359,6 +413,20 @@ final class ApiRequestPane extends OpsPage {
             }
             if (savedEntry!=null) {
                 restoreEntry();
+                return;
+            }
+            if (eventMode) {
+                form.method.setValue("GET");
+                form.risk.setValue(Risk.QUERY);
+                modified=false;
+                status("SSE · 填写 GET 或 POST 地址，按需配置鉴权。只连接一次，切回普通响应请用发送下拉菜单。");
+                return;
+            }
+            if (openGraphQl) {
+                form.graphQl();
+                if (bound!=null) form.target.setText("/graphql");
+                modified=false;
+                status("填写 GraphQL 地址、文档和变量。内省查询需另行确认发送。");
                 return;
             }
             if (blankSoap!=null) {
@@ -424,7 +492,7 @@ final class ApiRequestPane extends OpsPage {
         detach.setText(lockedOrigin != null ? "换址…" : "解绑");
         temporary.setEditable(lockedOrigin == null && !uncertain);
         detach.setDisable(busy() || uncertain);
-        cancel.setText(calculating() ? "取消读取" : "取消等待");
+        cancel.setText(calculating() ? "取消读取" : live!=null && operation!=null ? "停止 SSE" : "取消等待");
         show(cancel,(operation != null || login != null || authorizing!=null || calculating()) && busy());
         form.oauth.lock(blocked || uncertain || bound!=null && bound.service().environment()==Environment.PRODUCTION);
         show(resolve,uncertain && !busy());
@@ -634,6 +702,7 @@ final class ApiRequestPane extends OpsPage {
     private void resetPayload() {
         var previousType=form.bodyType();
         form.resetPayload();
+        if (previousType==RequestRecipe.BodyType.GRAPHQL && template==null && savedEntry==null) form.graphQl();
         if (previousType.soap() && template==null && curl==null && derivedFrom==null) {
             form.soap(previousType,"","","");
         }
@@ -677,7 +746,7 @@ final class ApiRequestPane extends OpsPage {
     private void updateTitle() {
         if (tab == null) return;
         String name = retrievingDocument ? "获取接口文档" : retrievingWsdl ? "获取 WSDL" : savedEntry!=null ? savedEntry.name() : blankSoap!=null ? "WebService" : template != null ? template.name()+" v"+template.version()
-                : curl != null ? "cURL 草稿" : derivedFrom != null ? derivedFrom.name()+" · 新版草稿" : "新建请求";
+                : curl != null ? "cURL 草稿" : derivedFrom != null ? derivedFrom.name()+" · 新版草稿" : eventMode ? "SSE" : openGraphQl ? "GraphQL" : "新建请求";
         String target = bound == null ? "API" : bound.service().environment()+" · "+bound.service().site();
         tab.setText(target+" · "+name);
         tab.setTooltip(new Tooltip((bound == null ? "临时联调" : bound.service().caption())+"\n"+name));
@@ -718,7 +787,32 @@ final class ApiRequestPane extends OpsPage {
         } finally { filling = false; }
     }
 
+    private void clearEvents() {
+        if (live==null) return;
+        live.dispose();
+        live=null;
+        resultTabs.getTabs().remove(eventTab);
+        eventTab=null;
+    }
+
+    private void showEvents(SseChannel channel) {
+        placement.focusEvents();
+        summary.setText("SSE · 正在连接");
+        live=new ApiLiveView(this,channel.feed(),() -> {
+            if (channel.opened() && operation!=null) {
+                summary.setText("SSE · HTTP 200 · "+channel.bytes()+" B");
+                if (!headers.getText().equals(channel.headers())) headers.setText(channel.headers());
+            }
+        },null);
+        eventTab=tab("事件流",live.node());
+        eventTab.setId("api-events-tab");
+        resultTabs.getTabs().add(eventTab);
+        resultTabs.getSelectionModel().select(eventTab);
+        live.start();
+    }
+
     private void forgetResults() {
+        clearEvents();
         if (placement != null && !closed()) placement.restore();
         handoff.textProperty().unbind();
         comparison = null;
@@ -870,12 +964,19 @@ final class ApiRequestPane extends OpsPage {
                 +(form.auth() == RequestRecipe.Auth.NONE ? "" : "\n授权来源  "+form.tokenSource());
     }
 
+    private RequestRecipe prepareEvents(RequestRecipe request,ResponsePlan plan) {
+        if (template!=null || plan.active()) throw new IllegalArgumentException("SSE 仅用于独立请求，请先停用单个响应的断言和提取。");
+        if (bound!=null && bound.service().environment()==Environment.PRODUCTION) throw new IllegalArgumentException("生产环境禁止 SSE 调试。");
+        return SseChannel.prepare(request);
+    }
+
     private void inspect() {
         placement.showRequest();
         var address = address();
         var use = form.variables.begin();
         var plan = form.plan(use);
-        var request = form.read(address,use);
+        var draft = form.read(address,use);
+        var request = eventMode ? prepareEvents(draft,plan) : draft;
         boolean offline = bound == null && address.origin().isEmpty() && temporary.getText().isBlank();
         var destination = offline ? null : service(address);
         String prefix = offline ? "" : destination.prefix();
@@ -893,7 +994,12 @@ final class ApiRequestPane extends OpsPage {
         var address = address();
         var use = form.variables.begin();
         var plan = form.plan(use);
-        var request = form.read(address,use);
+        var draft = form.read(address,use);
+        boolean stream=eventMode && !download;
+        var request=stream?prepareEvents(draft,plan):draft;
+        if (stream && !idle.getText().matches("[0-9]{1,3}")) throw new IllegalArgumentException("SSE 空闲超时请填 1 至 600 秒");
+        var channel=stream?new SseChannel(Integer.parseInt(idle.getText())):null;
+        int seconds=form.waitSeconds();
         var service = service(address);
         service.destination(request);
         var creds = form.authorization(service,request);
@@ -909,18 +1015,18 @@ final class ApiRequestPane extends OpsPage {
         }
         var approved = permit;
         preview(request,service.prefix(),creds,use,plan,inspected ->
-                confirmSend(address,request,creds,service,registration,risk,approved,inspected,download,use,plan));
+                confirmSend(address,request,creds,service,registration,risk,approved,inspected,download,use,plan,channel,seconds));
     }
 
     private void confirmSend(RequestAddress address, RequestRecipe request, RequestRecipe.Authorization creds,
                              ServiceBinding service, Registration registration, Risk risk,
                              ApiWorkspace.QueryPermit permit, Review inspected, boolean download,
-                             VariableStore.Use use, ResponsePlan plan) {
+                             VariableStore.Use use, ResponsePlan plan, SseChannel channel, int seconds) {
         owner.workspace().checkDestination(registration,service,request);
         var target = service.destination(request);
         long rev = revision;
         String cookieDetail = creds.cookies().enabled()
-                ? "\nCookie  本页发送 "+creds.cookies().count()+" 项 · 接收此服务的有效更新" : "";
+                ? "\nCookie  本页发送 "+creds.cookies().count()+(channel==null?" 项 · 接收此服务的有效更新":" 项 · 本次不接收更新") : "";
         String details = service.caption() + " · " + risk + "\n" + request.method() + " " + target
                 + "\n路由  " + (service.proxy().isEmpty() ? "直连" : service.proxy())
                 + "\n信任  " + (service.caFile().isEmpty() ? "JDK 默认" : "本站 CA · " + service.caSha256().substring(0,12))
@@ -930,11 +1036,16 @@ final class ApiRequestPane extends OpsPage {
                 + cookieDetail + describeFlow(use,plan)
                 + (inspected.contentType().isEmpty() ? "" : "\nContent-Type  "+inspected.contentType())
                 + (request.upload() == null ? "" : "\n"+request.upload().confirmation()+"\n正文 SHA-256  "+inspected.digest())
+                + (request.bodyType()==RequestRecipe.BodyType.GRAPHQL ?
+                    "\nGraphQL  "+GraphQl.read(request.body()).selected().label() : "")
                 + form.identitySource()
                 + request.slots().describe(request.signing())
                 + (request.slots().active() ? "\n以上动态字段在派发时重新生成，与对应的请求头取同一个值。" : "")
                 + (request.auth() == RequestRecipe.Auth.NONE ? "" : "\n授权来源  "+form.tokenSource())
                 + "\n协议  " + (template == null ? "临时请求" : template.label())
+                + (channel==null?"\n等待上限  ":"\nSSE 握手等待  ")+seconds+" 秒 · 连接最多 5 秒"
+                + (channel==null?"":"\nSSE  单次连接 · 空闲 "+idle.getText()+" 秒 · 最长 30 分钟 · 上限 16 MiB"
+                    +"\nAccept  text/event-stream · 不重连，不保存消息，不接收 Cookie 更新。")
                 + (download ? "\n发送并下载  完整响应上限 4 MiB。收到后再选择保存位置，取消保存不会撤销请求。" : "")
                 + (request.action() == RequestMethod.DELETE ? "\n删除请求，请再次核对目标路径和参数。" : "")
                 + (!service.tls() ? "\n\n明文 HTTP，仅可使用无敏感数据的合成请求。确认表示报文、Query 和请求头均满足此条件。" : "")
@@ -969,10 +1080,15 @@ final class ApiRequestPane extends OpsPage {
                 ? " · "+form.tokenSource()+" · "+(creds.expiresAt() == null ? "有效期未知" : "到期 "+creds.expiresAt()) : "")
                 +(creds.cookies().enabled() ? "\nCookie  "+creds.cookies().count()+" 项 · 本页" : "");
         boolean matchesQuery = queryLink != null && bound == initial && risk == Risk.QUERY && queryLink.matches(request);
-        var call = owner.transport.start(ticket);
+        var call = owner.transport.startRequest(ticket,channel,seconds);
+        if (channel!=null) {
+            forgetResults();
+            placement.showResponse();
+        } else clearEvents();
         flow.clear();
         form.rules.schema.clearResult();
         operation = call;
+        if (channel!=null) showEvents(channel);
         linkedReply = false;
         if (registration == null) lockedOrigin = address.origin();
         submitted = rev;
@@ -987,8 +1103,22 @@ final class ApiRequestPane extends OpsPage {
             return result;
         });
         boolean uploaded = request.upload()!=null;
-        track("发送中 · 取消等待不代表远端停止",completion,operation::cancel,result -> {
+        track(channel==null?"发送中 · 取消等待不代表远端停止":"SSE · 仅本次连接。可暂停显示或还原上下布局。停止后不会重连。",
+                completion,operation::cancel,result -> {
             display(result,service,risk,rev,saved.get(),authorization,matchesQuery,uploaded);
+            if (channel!=null) {
+                if (rev!=revision || registration!=bound || live==null) { clearEvents(); return; }
+                live.finish();
+                if (channel.opened()) {
+                    resultTabs.getSelectionModel().select(eventTab);
+                    lastSummary=channel.feed().snapshot().status()+" · SSE · "+channel.bytes()+" B";
+                    summary.setText(lastSummary);
+                    if (!blocked && !uncertain) status("事件仅留在本页。清屏、下一次发送或关闭标签会清除事件。");
+                } else if (!blocked && !uncertain) {
+                    warning("未建立 SSE。请核对 HTTP 状态、响应头和正文，需要 200 和 text/event-stream。");
+                }
+                return;
+            }
             var report = call.takeReport();
             if (rev==revision && registration==bound) {
                 flow.display(report,environment==Environment.PRODUCTION ? null : new VariableStore.Scope(service,registration),result);
@@ -1002,6 +1132,16 @@ final class ApiRequestPane extends OpsPage {
                         if (!uncertain) warning("SOAP 响应未通过核对，已停止提取。请在「断言与提取」查看原因。");
                     }
                 }
+                if (report!=null && report.graphQl()!=null) {
+                    var graph=report.graphQl();
+                    lastSummary=graph.description()+" · "+lastSummary;
+                    summary.setText(lastSummary);
+                    summary.setTooltip(new Tooltip(lastSummary));
+                    if (!graph.valid()) {
+                        summary.getStyleClass().add("api-rejected");
+                        if (!uncertain) warning("GraphQL 响应未通过，已停止提取。请在「断言与提取」查看错误位置。");
+                    }
+                }
                 if (report!=null && report.schema()!=null && report.schema().verdict()!=ResponsePlan.Verdict.PASS) {
                     lastSummary="JSON Schema "+report.schema().verdict().label+" · "+lastSummary;
                     summary.setText(lastSummary);
@@ -1013,12 +1153,14 @@ final class ApiRequestPane extends OpsPage {
                         warning("已停止提取 · "+(reason.length()>100 ? reason.substring(0,98)+"…" : reason));
                     }
                 }
-                if (report!=null && (plan.active() || report.soap()!=null && !report.soap().valid())
+                if (report!=null && (plan.active() || report.soap()!=null && !report.soap().valid()
+                        || report.graphQl()!=null && !report.graphQl().valid())
                         && !blocked && !uncertain) resultTabs.getSelectionModel().select(flow.view());
             }
             var updates = call.takeCookieUpdates();
             if (rev == revision && registration == bound && form.cookies.receive(updates)) clearInspection();
             if (download && (report==null || (report.soap()==null || report.soap().valid())
+                    && (report.graphQl()==null || report.graphQl().valid())
                     && (report.schema()==null || report.schema().verdict()==ResponsePlan.Verdict.PASS))) offerDownload(result);
         });
     }

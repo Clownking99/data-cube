@@ -30,6 +30,10 @@ record ResponseBody(byte[] value, boolean truncated) {
     /** Range responses can be inspected as fragments, but conflicting or short framing is a failed read. */
     void checkLength(HttpHeaders headers, String method, int status) throws IOException {
         if (truncated || "HEAD".equals(method) || status < 200 || status == 204 || status == 304) return;
+        checkSize(headers,value.length);
+    }
+
+    static void checkSize(HttpHeaders headers,int bytes) throws IOException {
         var lengths = headers.allValues("Content-Length");
         var transfers = headers.allValues("Transfer-Encoding");
         if (!transfers.isEmpty() && (transfers.size() != 1 || !"chunked".equalsIgnoreCase(transfers.getFirst())
@@ -37,7 +41,7 @@ record ResponseBody(byte[] value, boolean truncated) {
         if (lengths.isEmpty()) return;
         try {
             if (lengths.size() != 1 || !lengths.getFirst().matches("[0-9]+")
-                    || Long.parseLong(lengths.getFirst()) != value.length) throw new IOException("响应长度不一致");
+                    || Long.parseLong(lengths.getFirst()) != bytes) throw new IOException("响应长度不一致");
         } catch (NumberFormatException invalid) { throw new IOException("响应长度无效"); }
     }
 }

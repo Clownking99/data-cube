@@ -187,7 +187,8 @@ final class ImportDraft {
         if (type==BodyType.FORM) body=FormBody.join(form);
         var verb=RequestMethod.parse(method);
         if (!verb.allowsBody() && !body.isEmpty()) throw new Problem("此方法不支持携带请求正文");
-        var risk=verb.requiresWrite()?ServiceBinding.Risk.WRITE:
+        var risk=verb.requiresWrite() || type==BodyType.GRAPHQL && GraphQl.read(body).selected().mutation()
+                ?ServiceBinding.Risk.WRITE:
                 verb.metadata()?ServiceBinding.Risk.QUERY:ServiceBinding.Risk.UNKNOWN;
         return new RequestDraft(RequestDraft.Destination.UNBOUND,risk,method,target,headers,type,body,action,
                 auth,authName,SignatureRule.none(),BodySlots.NONE,RequestDraft.Checks.NONE);

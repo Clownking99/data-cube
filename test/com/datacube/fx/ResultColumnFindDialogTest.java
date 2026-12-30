@@ -80,7 +80,7 @@ class ResultColumnFindDialogTest {
                 switch (state) {
                     case "replace" -> table.getColumns().set(2, replacement);
                     case "remove" -> table.getColumns().remove(old);
-                    case "reorder" -> java.util.Collections.swap(table.getColumns(), 1, 2);
+                    case "reorder" -> FxUiTestSupport.swapColumns(table, 1, 2);
                     case "denied" -> allowed.set(false);
                     case "table-disabled" -> table.setDisable(true);
                     case "disposed" -> dialog.close();

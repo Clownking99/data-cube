@@ -83,7 +83,7 @@ public record ExchangeResult(Instant started, long millis, int httpStatus, State
         return true;
     }
 
-    private static String displayHeaders(HttpHeaders headers) {
+    static String displayHeaders(HttpHeaders headers) {
         Set<String> visible = Set.of("content-type", "content-length", "content-encoding", "date", "retry-after");
         return headers.map().entrySet().stream().map(e -> {
             String name = e.getKey().toLowerCase(Locale.ROOT);
@@ -152,7 +152,8 @@ public record ExchangeResult(Instant started, long millis, int httpStatus, State
         boolean allowedHeaders = payload.state != State.HEADERS;
         var content = ResponseContent.capture(status,headers,body,payload);
         boolean complete = allowedHeaders && !body.truncated() && !ResponseContent.partial(status,headers);
-        var version = frozen.opaque() ? null : com.datacube.httpdebug.protocol.SoapMessage.requestType(frozen.contentType());
+        var version = frozen.graphQl() ? RequestRecipe.BodyType.GRAPHQL
+                : frozen.opaque() ? null : com.datacube.httpdebug.protocol.SoapMessage.requestType(frozen.contentType());
         boolean xml = version!=null && content!=null && !content.encoded() && !content.binary()
                 && (content.mediaType().endsWith("+xml") || content.mediaType().equals("text/xml")
                     || content.mediaType().equals("application/xml"));

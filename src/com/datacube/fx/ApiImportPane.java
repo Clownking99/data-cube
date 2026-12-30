@@ -1,6 +1,7 @@
 package com.datacube.fx;
 
 import com.datacube.httpdebug.protocol.JsonMessage;
+import com.datacube.httpdebug.protocol.RequestRecipe.BodyType;
 import com.datacube.httpdebug.workspace.*;
 import com.datacube.httpdebug.workspace.ApiImport.Row;
 import javafx.geometry.Insets;
@@ -20,7 +21,7 @@ import static com.datacube.fx.OpsUi.*;
 final class ApiImportPane extends OpsPage {
     static final String TAB_TITLE="导入 · 接口文档";
     private final OpsWorkbench workbench;
-    private final TextArea source=text("import-source","拖入一份本机文件，或粘贴 OpenAPI、Swagger、Postman 集合或一条 cURL 命令",14);
+    private final TextArea source=text("import-source","拖入一份本机文件，或粘贴 OpenAPI、Swagger、Postman 集合、HAR 或一条 cURL 命令",14);
     private final TextArea details=view("import-preview","选中接口后在这里核对地址、正文和变量",10);
     private final TextField search=input("import-search","搜索名称、方法或路径");
     private final ComboBox<String> folders=new ComboBox<>();
@@ -71,6 +72,7 @@ final class ApiImportPane extends OpsPage {
         var samples=SqlActionMenus.menu("载入示例","import-examples",
                 button("import-openapi","OpenAPI · 订单接口",() -> attempt(() -> sample("openapi.yaml"))),
                 button("import-postman","Postman · 订单集合",() -> attempt(() -> sample("postman_collection.json"))),
+                button("import-har","HAR · 浏览器请求",() -> attempt(() -> sample("har.json"))),
                 button("import-curl","cURL · 查询订单",() -> attempt(() -> replace(() -> ApiCurlPane.EXAMPLE))));
         var top=wrap(title("导入接口"),file,fetch,samples,button("import-clear","清空",source::clear));
         top.setPadding(new Insets(8,10,3,10));
@@ -78,9 +80,9 @@ final class ApiImportPane extends OpsPage {
         setTop(top);
         var parse=primary("import-parse","解析文档",() -> attempt(this::parse));
         parse.disableProperty().bind(source.textProperty().isEmpty());
-        var hint=hint("OpenAPI 3.0–3.2 / Swagger 2.0（JSON、YAML）  ·  Postman v2.0 / v2.1  ·  cURL（128 KiB）");
+        var hint=hint("OpenAPI 3.0–3.2 / Swagger 2.0（JSON、YAML）  ·  Postman v2.0 / v2.1  ·  HAR 1.2  ·  cURL（128 KiB）");
         var options=wrap(values,prefix,optional);
-        values.setTooltip(new Tooltip("勾选后保留可识别的示例或业务参数。请先移除原文中的秘密和客户数据。"));
+        values.setTooltip(new Tooltip("勾选后保留可识别的示例或业务参数。导入 HAR 前请先清理原文中的凭据和客户数据。"));
         prefix.setTooltip(new Tooltip("OpenAPI 和 Swagger 可拼入服务器地址中的路径。若登记的服务已含相同前缀，请取消。"));
         optional.setTooltip(new Tooltip("取消后将省略 OpenAPI 中非必填的参数和已声明结构中的可选字段。未声明结构的示例保留原有字段。"));
         var input=column(hint,fill(source),options,
@@ -266,7 +268,7 @@ final class ApiImportPane extends OpsPage {
         summary.setText(item==null?"请求预览":item.name());
         summary.setWrapText(false);
         var draft=item!=null && item.supported()?item.entry().draft():null;
-        boolean format=draft!=null && draft.type()==com.datacube.httpdebug.protocol.RequestRecipe.BodyType.JSON
+        boolean format=draft!=null && draft.type()==BodyType.JSON
                 && !draft.body().isEmpty() && draft.body().length()<=16384;
         show(pretty,format);
         if (item==null) { details.clear();tips.setText("");tips.setTooltip(null);return; }
@@ -274,7 +276,7 @@ final class ApiImportPane extends OpsPage {
         tips.setText(draft==null?"此项不能选中。可修改原文后重新解析，或单独新建请求。"
                 :note.isEmpty()?"草稿未绑定服务。发送前请核对业务值和操作影响。":note);
         tips.setTooltip(draft==null || note.isEmpty()?null:new Tooltip(note));
-        String content=draft==null?"需手动处理\n\n"+note:draft.overview();
+        String content=draft==null?"需手动处理\n\n"+note:draft.editorPreview();
         if (format && pretty.isSelected()) {
             content=content.substring(0,content.length()-draft.body().length())+JsonMessage.format(draft.body(),true);
         }
@@ -321,13 +323,14 @@ final class ApiImportPane extends OpsPage {
             list.getItems().setAll(plan.added());
             var text=view("import-review-text","",9);
             list.valueProperty().addListener((o,a,b) -> {
-                if (b!=null) { text.setText(b.draft().overview());text.positionCaret(0); }
+                if (b!=null) { text.setText(b.draft().editorPreview());text.positionCaret(0); }
             });
             list.getSelectionModel().selectFirst();
             String changes=(plan.append()?"追加到":"新建")+"「"+plan.group().name()+"」   ·   "+plan.added().size()+" 个请求";
             if (plan.renamed()>0) changes+="   ·   "+plan.renamed()+" 个同名请求已自动编号";
             var panel=column(title(changes),hint("不会替换原请求或修改已保存的场景。可逐项切换预览。"),list,text,
-                    hint("路径和业务内容以明文保存在本机。请先检查敏感信息。导入后需要重新选择服务、核对影响并补充鉴权。"));
+                    ApiCollectionPane.saveNotice("路径和业务内容以明文保存在本机。请先检查敏感信息。导入后需要重新选择服务、核对影响并补充鉴权。",
+                            plan.added().stream().anyMatch(entry -> entry.draft().type()==BodyType.GRAPHQL)));
             panel.getStyleClass().add("ops-page");
             if (!confirm(this,"保存所选接口",panel,"确认保存",null,670) || closed() || doc!=catalog || store!=sourceStore) return;
             background("正在保存到本机集合…",() -> sourceStore.save(plan.book()),updated -> {

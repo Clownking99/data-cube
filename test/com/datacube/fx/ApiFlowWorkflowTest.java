@@ -281,6 +281,229 @@ class ApiFlowWorkflowTest {
         });
     }
 
+    @Test void timeoutAppearsInTheExactApprovalAndCannotBeChangedDuringConfirmation() throws Exception {
+        open(null);
+        var next=owner.workspace().register(new ServiceBinding("Demo",ServiceBinding.Environment.TEST,"New",
+                "https://second.invalid","","","","",""),null);
+        fx(() -> {
+            owner.refresh();
+            tab("outcome");
+            assertEquals("20",input("request-timeout").getText());
+            for (var value:List.of("-1","0","1.5","121","", "1000")) {
+                input("request-timeout").setText(value);
+                fire("send");
+                assertTrue(prompts.isEmpty());
+            }
+            input("request-timeout").setText("90");
+            approve=true;
+            duringConfirmation=() -> input("request-timeout").setText("7");
+            fire("send");
+            assertTrue(prompts.getFirst().contains("等待上限  90 秒"));
+            assertFalse(page.busy());
+            assertTrue(page.notice.getText().contains("变化"));
+            choose("site-choice",next);
+            assertEquals("20",input("request-timeout").getText());
+        });
+    }
+
+    private void eventsMode() {
+        find("send-options",MenuButton.class).getItems().stream().filter(i -> i.getId().equals("api-send-sse"))
+                .findFirst().orElseThrow().fire();
+        layout();
+    }
+
+    private void awaitEvents(java.util.function.BooleanSupplier ready) throws Exception {
+        long end=System.nanoTime()+TimeUnit.SECONDS.toNanos(10);
+        while (System.nanoTime()<end) {
+            if (call(() -> { layout(); return ready.getAsBoolean(); })) return;
+            Thread.sleep(30);
+        }
+        fail("No live update before EOF");
+    }
+
+    @Test void liveEventsArriveBeforeEofCanBePausedFilteredJoinedAndCancelledWithoutReplay() throws Exception {
+        var server=com.sun.net.httpserver.HttpServer.create(new java.net.InetSocketAddress("127.0.0.1",0),0);
+        var hits=new CopyOnWriteArrayList<String>();
+        var second=new java.util.concurrent.CountDownLatch(1);
+        var release=new java.util.concurrent.CountDownLatch(1);
+        server.createContext("/",e -> {
+            try (e) {
+                hits.add(e.getRequestHeaders().getFirst("Accept"));
+                if (hits.size()==1) {
+                    e.getResponseHeaders().add("Content-Type","text/event-stream; charset=utf-8");
+                    e.getResponseHeaders().add("Set-Cookie","hidden=private");
+                    e.sendResponseHeaders(200,0);
+                    var out=e.getResponseBody();
+                    out.write("id: n1\nevent: delta\ndata: {\"x\":\"一\"}\n\n".getBytes(UTF_8));
+                    out.flush();
+                    if (second.await(25,TimeUnit.SECONDS)) {
+                        out.write("id: n2\nevent: delta\ndata: {\"x\":\"二\"}\n\ndata: [DONE]\n\n".getBytes(UTF_8));
+                        out.flush();
+                        release.await(25,TimeUnit.SECONDS);
+                    }
+                } else {
+                    e.getResponseHeaders().add("Content-Type","application/json");
+                    byte[] body="{\"reason\":\"bad route\"}".getBytes(UTF_8);
+                    e.sendResponseHeaders(404,body.length);
+                    e.getResponseBody().write(body);
+                }
+            } catch (InterruptedException ex) { Thread.currentThread().interrupt(); }
+        });
+        server.start();
+        try {
+            open(null);
+            fx(() -> {
+                input("path").setText("http://127.0.0.1:"+server.getAddress().getPort()+"/events");
+                eventsMode();
+                assertEquals("接收 SSE",button("send").getText());
+                choose("method","HEAD");
+                assertTrue(find("send-options",MenuButton.class).isDisabled());
+                assertEquals("发送",button("send").getText());
+                choose("method","GET");
+                eventsMode();
+                input("sse-idle").setText("0");
+                fire("send");
+                assertTrue(prompts.isEmpty());
+                input("sse-idle").setText("60");
+                fire("send");
+                assertEquals(1,prompts.size());
+                assertTrue(prompts.getFirst().contains("text/event-stream"));
+                assertTrue(hits.isEmpty());
+                approve=true;
+                fire("send");
+                assertTrue(page.busy());
+            });
+            awaitEvents(() -> input("live-detail").getText().contains("一"));
+            fx(() -> {
+                assertTrue(page.busy());
+                assertEquals("停止 SSE",button("cancel").getText());
+                assertFalse(input("response-headers").getText().contains("private"));
+                find("live-pause",ToggleButton.class).fire();
+                second.countDown();
+            });
+            awaitEvents(() -> label("live-stats").contains("收 3"));
+            fx(() -> {
+                assertEquals(1,find("live-list",ListView.class).getItems().size());
+                find("live-pause",ToggleButton.class).fire();
+                assertEquals("[DONE]",input("live-detail").getText());
+                input("live-filter").setText("delta");
+                assertEquals(2,find("live-list",ListView.class).getItems().size());
+                find("live-join",ToggleButton.class).fire();
+                input("live-pointer").setText("/x");
+                fire("live-join-now");
+                assertEquals("一二",input("live-detail").getText());
+                assertTrue(page.busy());
+                fire("cancel");
+            });
+            idle();
+            release.countDown();
+            fx(() -> {
+                assertEquals(List.of("text/event-stream"),hits);
+                assertEquals("一二",input("live-detail").getText());
+                assertFalse(input("handoff").getText().contains("一二"));
+                fire("live-clear");
+                assertTrue(input("live-detail").getText().isEmpty());
+                fire("send");
+            });
+            idle();
+            fx(() -> {
+                assertTrue(input("response").getText().contains("bad route"));
+                assertEquals(0,find("results",TabPane.class).getSelectionModel().getSelectedIndex());
+                eventsMode();
+                assertEquals("发送",button("send").getText());
+                fire("send");
+            });
+            idle();
+            fx(() -> assertFalse(find("results",TabPane.class).getTabs().stream().anyMatch(t -> "api-events-tab".equals(t.getId()))));
+            assertEquals(3,hits.size());
+            assertNotEquals("text/event-stream",hits.getLast());
+        } finally {
+            second.countDown(); release.countDown(); server.stop(0);
+        }
+    }
+
+    @Test void graphQlExampleShowsTheActualOperationEvenAfterTheSelectorHasBeenLaidOut() throws Exception {
+        open(null);
+        fx(() -> {
+            choose("method","POST");
+            tab("body");
+            choose("body-type",com.datacube.httpdebug.protocol.RequestRecipe.BodyType.GRAPHQL);
+            layout();
+            fire("graphql-example");
+            layout();
+            var selector=find("graphql-operation",ComboBox.class);
+            assertEquals("GetOrder",selector.getValue());
+            assertTrue(selector.lookupAll(".list-cell").stream().anyMatch(node ->
+                    node instanceof ListCell<?> cell && cell.isVisible() && "GetOrder".equals(cell.getText())));
+            assertTrue(prompts.isEmpty());
+        });
+    }
+
+    @Test void graphQlRequiresAnOperationAndHandlesPartialDataBeforeOfferingCaptures() throws Exception {
+        var server=com.sun.net.httpserver.HttpServer.create(new java.net.InetSocketAddress("127.0.0.1",0),0);
+        var hits=new CopyOnWriteArrayList<String>();
+        server.createContext("/",e->{
+            try(e) {
+                hits.add(new String(e.getRequestBody().readAllBytes(),UTF_8));
+                var data=(hits.size()==1 ? "{\"data\":{\"id\":21},\"errors\":[{\"message\":\"example\",\"path\":[\"id\"]}]}"
+                        : "{\"data\":{\"id\":21}}").getBytes(UTF_8);
+                e.getResponseHeaders().add("Content-Type","application/graphql-response+json");
+                e.sendResponseHeaders(200,data.length);
+                e.getResponseBody().write(data);
+            }
+        });
+        server.start();
+        try {
+            open(null);
+            approve=true;
+            fx(()->{
+                choose("method","POST");
+                choose("risk",ServiceBinding.Risk.QUERY);
+                input("path").setText("http://127.0.0.1:"+server.getAddress().getPort()+"/graphql");
+                tab("outcome");
+                capture(0,Source.JSON,"/data/id","id");
+                check("schema-enabled").fire();
+                input("schema-source").setText("{\"type\":\"object\"}");
+                tab("body");
+                choose("body-type",com.datacube.httpdebug.protocol.RequestRecipe.BodyType.GRAPHQL);
+                layout();
+                input("graphql-query").setText("query Q($x:Int!) { id(x:$x) } mutation M { save }");
+                fire("send");
+                assertTrue(prompts.isEmpty());
+                choose("graphql-operation","M");
+                fire("send");
+                assertTrue(prompts.isEmpty());
+                choose("graphql-operation","Q");
+                fire("graphql-inputs");
+                assertTrue(input("graphql-variables").getText().contains("\"x\""));
+                input("graphql-variables").setText("{\"x\":99}");
+                fire("send");
+            });
+            idle();
+            assertEquals(1,hits.size());
+            assertTrue(prompts.getFirst().contains("query Q"));
+            assertTrue(hits.getFirst().contains("\"operationName\":\"Q\""));
+            assertTrue(hits.getFirst().contains("\"x\":99"));
+            fx(()->{
+                result();
+                assertTrue(label("graphql-response").contains("部分数据"));
+                assertNotNull(page.lookup("#api-graphql-error-0"));
+                assertNotNull(page.lookup("#api-graphql-field-0"));
+                assertFalse(button("capture-save").isVisible());
+                fire("send");
+            });
+            idle();
+            fx(()->{
+                result();
+                assertEquals(1,page.lookupAll("#api-graphql-response").size());
+                assertEquals(1,page.lookupAll("#api-schema-verdict").size());
+                assertNull(page.lookup("#api-graphql-error-0"));
+                assertTrue(button("capture-save").isVisible());
+            });
+            assertEquals(2,hits.size());
+        } finally { server.stop(0); }
+    }
+
     @Test void schemaBlocksBeforeDispatchAndAllowsLocalIterationWithoutReplayingTheRequest() throws Exception {
         var server=com.sun.net.httpserver.HttpServer.create(new java.net.InetSocketAddress("127.0.0.1",0),0);
         var hits=new java.util.concurrent.atomic.AtomicInteger();
