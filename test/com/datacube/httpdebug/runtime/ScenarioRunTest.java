@@ -129,6 +129,24 @@ class ScenarioRunTest {
         return run.finish(step);
     }
 
+    @Test void schemaFailureStopsTheSavedChainEvenWhenOtherConditionsPass() throws Exception {
+        var base=first("/start",Risk.QUERY).draft().checks();
+        var checks=new Checks(base.primary(),Mode.ANY,base.rules(),base.captures(),
+                JsonContract.compile("{\"properties\":{\"qty\":{\"type\":\"string\"}}}"));
+        var start=new Entry("起点",new RequestDraft(Destination.UNBOUND,Risk.QUERY,"POST","/start",List.of(),
+                BodyType.JSON,"{}","",Auth.NONE,"",SignatureRule.none(),BodySlots.NONE,checks));
+        try (var run=run(start,detail())) {
+            var step=next(run);
+            assertFalse(step.passed());
+            assertEquals(Verdict.FAIL,step.report().schema().verdict());
+            assertEquals("/qty",step.report().schema().issues().getFirst().pointer());
+            assertTrue(step.outputs().isEmpty());
+            assertTrue(run.stopped());
+            assertTrue(run.names().isEmpty());
+            assertEquals(1,calls.size());
+        }
+    }
+
     @ParameterizedTest @ValueSource(strings={"/soap11","/soap12"})
     void executesTypedHttpAndSoapInOneIsolatedRun(String path) throws Exception {
         var done=new Entry("校验",new RequestDraft(Destination.UNBOUND,Risk.QUERY,"GET","/done?id={{confirmed}}",List.of(),BodyType.JSON,

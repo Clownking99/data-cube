@@ -145,6 +145,7 @@ public final class RequestExport {
             notes.add("未计算签名、时间戳或随机串。正文为编辑前的字段定义。");
         }
         if (!source.inputs().isEmpty()) notes.add("变量仅保留引用，发送前请检查替换后的值和 JSON 类型。");
+        if (source.checks().schema()!=null) notes.add("JSON Schema 响应断言仅保留在本地集合，导出不含校验规则。");
         notes.addAll(copy.notes);
         var result=copy.finish();
         result.inputs();

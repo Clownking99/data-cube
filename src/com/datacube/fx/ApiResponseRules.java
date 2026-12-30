@@ -12,6 +12,7 @@ import static com.datacube.httpdebug.runtime.ResponsePlan.*;
 
 /** Extra assertions and named extraction rules belong to the editable draft, never to a portable protocol. */
 final class ApiResponseRules {
+    final ApiSchemaEditor schema;
     private final Runnable changed;
     private final List<Entry> checks = new ArrayList<>(), captures = new ArrayList<>();
     private final VBox rows = new VBox(6), fields = new VBox(6);
@@ -20,7 +21,8 @@ final class ApiResponseRules {
     private final ComboBox<Mode> mode = choice("api-check-mode",Mode.ALL,Mode.values(),v -> v.label);
     private final VBox panel;
 
-    ApiResponseRules(Runnable changed) {
+    ApiResponseRules(OpsPage page,Runnable changed) {
+        schema=new ApiSchemaEditor(page,changed);
         this.changed = changed;
         mode.setAccessibleText("附加断言组合方式");
         mode.setPrefWidth(124);
@@ -28,6 +30,7 @@ final class ApiResponseRules {
         panel = new VBox(7,
                 row(fill(title("响应断言")),mode,check),rows,
                 hint("组合只作用于启用的附加断言。上方成功条件如已填写，始终要通过。状态可填 2xx，JSON 字符串用双引号。"),
+                schema.view(),
                 row(fill(title("提取到变量")),capture),fields,
                 hint("可提取 JSON、响应头或 SOAP 字段。SOAP 路径从 Body 下一级开始，如 /GetResponse/id。收到完整的 2xx 响应且断言通过后，在「断言与提取」核对并保存。"));
         panel.getStyleClass().add("api-flow-rules");
@@ -35,10 +38,11 @@ final class ApiResponseRules {
     }
 
     VBox view() { return panel; }
-    boolean configured() { return !checks.isEmpty() || !captures.isEmpty(); }
+    boolean configured() { return schema.configured() || !checks.isEmpty() || !captures.isEmpty(); }
 
     void reset() {
         checks.clear();
+        schema.load(null);
         mode.setValue(Mode.ALL);
         captures.clear();
         refresh();
@@ -80,12 +84,13 @@ final class ApiResponseRules {
         for (var item : captures) if (item.enabled.isSelected()) {
             extractions.add(new Extraction(item.source.getValue(),item.location.getText(),item.value.getText()));
         }
-        return new RequestDraft.Checks(primary,mode.getValue(),rules,extractions);
+        return new RequestDraft.Checks(primary,mode.getValue(),rules,extractions,schema.snapshot());
     }
 
     void load(RequestDraft.Checks saved) {
         reset();
         mode.setValue(saved.mode());
+        schema.load(saved.schema());
         for (var rule:saved.rules()) {
             var entry=new Entry(false);
             entry.source.setValue(rule.source());

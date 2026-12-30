@@ -187,20 +187,21 @@ public final class TokenExchange {
     }
 
     /** Never construct a business snapshot or retain the login response body, headers or exception text. */
-    static final class Sink {
+    static final class Sink implements ApiTransport.AuthorizationSink {
         private final Profile profile;
         private Issued issued;
         private boolean closed;
 
         Sink(Profile profile) { this.profile = profile; }
 
-        ExchangeResult read(Instant started, long elapsed, int status, HttpHeaders headers, ResponseBody body) {
+        @Override public ExchangeResult read(Instant started, long elapsed, int status, HttpHeaders headers, ResponseBody body) {
             State state;
             Business result = Business.UNKNOWN;
             try {
                 var payload = ExchangeResult.decode(headers,body);
                 state = payload.state();
-                if (status == 200 && state == State.RESPONSE && headers.firstValue("Content-Type").orElse("")
+                if (status == 200 && state == State.RESPONSE && !ResponseContent.partial(status,headers)
+                        && headers.firstValue("Content-Type").orElse("")
                         .toLowerCase(java.util.Locale.ROOT).startsWith("application/")) {
                     var candidate = profile.extract(payload.json(),started,Instant.now());
                     synchronized (this) {

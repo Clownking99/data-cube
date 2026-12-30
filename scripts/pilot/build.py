@@ -50,14 +50,15 @@ def main():
     files = [source / x for x in ("build.py", "LocalPilot.java", "PilotWindow.java", "PilotTest.java", "PilotContractTest.java",
                                    "CatalogRoundTrip.java", "CatalogBundleCheck.java", "Start-Local-Pilot.cmd",
                                    "README.md", "05-receipt-status.json")]
-    files += [examples / x for x in ("01-outbound.json", "02-stock.json", "03-receipt.json")]
+    files += [examples / x for x in ("01-outbound.json", "02-stock.json", "03-receipt.json", "order-response.schema.json")]
 
     def snapshot():
         return {f.relative_to(source.parents[1]).as_posix(): digest(admitted(f)) for f in files}
 
     inputs = snapshot()
     tracked = [image / "DataCube.exe", image / "app/DataCube.cfg", runtime / "lib/modules", java,
-               runtime / "bin/keytool.exe", runtime / "bin/javaw.exe", image / "guide/examples/orders.csv"]
+               runtime / "bin/keytool.exe", runtime / "bin/javaw.exe", image / "guide/examples/orders.csv",
+               image / "guide/examples/order-response.schema.json"]
     def image_state():
         return {x.relative_to(image).as_posix(): digest(admitted(x)) for x in tracked}
 

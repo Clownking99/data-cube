@@ -10,6 +10,7 @@
  */
 module com.datacube {
     requires javafx.controls;   // GUI（无 FXML/Preferences，声明最小）
+    requires java.desktop;      // OAuth opens only the reviewed HTTPS authorization URL in the system browser.
     requires java.sql;          // JDBC / DriverManager
     requires java.xml;          // Offline WSDL and SOAP parsing
     requires java.logging;      // java.util.logging.Logger
@@ -19,6 +20,7 @@ module com.datacube {
     requires org.apache.httpcomponents.core5.httpcore5;
     requires tools.jackson.databind; // Bounded Agent JSON tree parsing; no polymorphic binding or module discovery.
     requires tools.jackson.core;
+    requires com.networknt.schema; // Offline response assertions, no external schema loading.
     requires org.snakeyaml.engine; // Local API descriptions, events only.
     requires org.fxmisc.richtext; // SQL 编辑器语法高亮（CodeArea，自动模块，由 jlink forceMerge 合并）
     requires org.fxmisc.flowless; // CodeArea 滚动容器 VirtualizedScrollPane（自动模块）

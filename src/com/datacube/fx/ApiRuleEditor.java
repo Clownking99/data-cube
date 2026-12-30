@@ -37,15 +37,16 @@ final class ApiRuleEditor {
     private final TextField timestamp = input("api-time-header","不生成则留空");
     private final TextField nonce = input("api-nonce-header","不生成则留空");
     private final TextField signature = input("api-sign-header","如 X-Signature");
-    private final Node rules = column(field("字段顺序",parts),
+    private final javafx.scene.layout.VBox rules = column(field("字段顺序",parts),
             hint("支持 method、path、query、target、timestamp、nonce、body、body-sha256、header:业务头名。路径包含服务前缀，target 还含 Query。"),
             field("分隔符",separator),field("密钥格式",format),field("输出格式",output),field("签名头",signature));
     private final Node root;
     private boolean filling;
 
     ApiRuleEditor(Runnable onChange) {
+        show(rules,false);
         root = column(field("签名算法",algorithm),field("时间戳头",timestamp),field("单位",unit),field("随机串头",nonce),
-                hint("发送时重新取时，随机串使用 UUID。可只生成动态头。"),rules);
+                hint("发送时重新取时，随机串使用 UUID。可只生成动态头。"),deferHiddenFields(rules));
         algorithm.valueProperty().addListener((obs,old,value) -> {
             show(rules,value != Algorithm.NONE);
             if (!filling && value != Algorithm.NONE && parts.getText().isBlank()) {
@@ -59,7 +60,6 @@ final class ApiRuleEditor {
         for (TextInputControl text : List.of(parts,timestamp,nonce,signature)) {
             text.textProperty().addListener((obs,o,n) -> onChange.run());
         }
-        show(rules,false);
     }
 
     Node node() { return root; }

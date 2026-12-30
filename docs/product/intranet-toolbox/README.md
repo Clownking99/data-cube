@@ -1,5 +1,7 @@
 # DataCube · 数据库管理、API 调试与工具箱
 
+**鉴权与响应结构**　支持 [OAuth 2.0 客户端凭据、授权码 + PKCE 和手动刷新](usage.md#oauth-20-鉴权)。可[从响应生成 JSON Schema](usage.md#json-schema-结构断言)，离线试验后随本地集合保存。见[本机演练](../../../scripts/pilot/README.md)第 13 节。
+
 **导入接口与导出请求**　从 OpenAPI、Swagger、Postman 集合或 cURL 生成可编辑请求。可以[填写业务变量](usage.md#填写业务变量)，再把请求[导出为 Postman 或 cURL](usage.md#导入接口与导出请求)。参见[主流调试工具功能对照及优先顺序](api-benchmark.md)。
 
 **请求集合与场景**　将请求保存到本机集合，按业务顺序编排步骤。[运行时核对清单](usage.md#请求集合与场景)，可[载入多组 JSON 或 CSV](usage.md#用多组数据运行同一场景)，在同组各步骤间传递业务变量，按组和步骤定位失败点。打开[本机演练](../../../scripts/pilot/README.md)可直接运行预置的正常、异常两个场景。

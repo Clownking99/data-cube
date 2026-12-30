@@ -28,6 +28,7 @@ class ApiAuthWorkflowTest {
     private OpsWorkbench owner;
     private final List<String> prompts = new ArrayList<>();
     private boolean approve;
+    private com.datacube.httpdebug.runtime.OAuthExchange.Browser browser=url -> { throw new java.io.IOException(); };
     private Runnable duringConfirmation = () -> {};
 
     private void open(ServiceBinding service) throws Exception {
@@ -42,7 +43,7 @@ class ApiAuthWorkflowTest {
                 prompts.add(title+"\n"+detail);
                 duringConfirmation.run();
                 return approve;
-            },()->true);
+            },()->true,null,browser);
             new Scene(new StackPane(p),920,620);
             p.init();
             return p;
@@ -104,6 +105,235 @@ class ApiAuthWorkflowTest {
         input("cookie-value").setText(value);
         fire("cookie-save");
         assertTrue(input("cookie-value").getText().isEmpty(),page.notice.getText());
+    }
+
+    @Test void oauthNeedsASeparateApprovalPerExchangeAndNeverLeaksIntoHistoryOrAnotherOrigin() throws Exception {
+        var fixture=ApiTestTlsPeer.create(dir,true);
+        var server=fixture.server();
+        String base="https://127.0.0.1:"+server.getAddress().getPort();
+        record Wire(String target,String auth,String cookies,String body) {}
+        var observed=new CopyOnWriteArrayList<Wire>();
+        server.createContext("/",exchange -> {
+            try (exchange) {
+                String path=exchange.getRequestURI().getPath();
+                var headers=exchange.getRequestHeaders();
+                observed.add(new Wire(path,headers.getFirst("Authorization"),headers.getFirst("Cookie"),
+                        new String(exchange.getRequestBody().readAllBytes(),UTF_8)));
+                boolean token=path.equals("/token");
+                String reply=token ? "{\"access_token\":\"demoAccess"+observed.size()
+                        +"\",\"token_type\":\"Bearer\",\"expires_in\":600,\"refresh_token\":\"demoRefresh\"}" : "{\"code\":0}";
+                byte[] bytes=reply.getBytes(UTF_8);
+                exchange.getResponseHeaders().set("Content-Type","application/json");
+                if (token) exchange.getResponseHeaders().add("Set-Cookie","sid=fromSecret; Secure; Path=/");
+                exchange.sendResponseHeaders(200,bytes.length);
+                exchange.getResponseBody().write(bytes);
+            }
+        });
+        server.start();
+        try {
+            open(new ServiceBinding("Demo",ServiceBinding.Environment.TEST,"Session",base+"/api","",
+                    fixture.cert().toString(),fixture.trust().fingerprint(),"",""));
+            fx(() -> {
+                tab("auth");
+                assertNull(page.lookup("#api-oauth-secret"));
+                check("oauth-enable").fire();
+                assertEquals(Auth.BEARER,find("auth",ComboBox.class).getValue());
+                assertTrue(check("oauth-enable").isSelected());
+                input("oauth-token-url").setText(base+"/token");
+                input("oauth-client-id").setText("native");
+                input("oauth-secret").setText("demoSecret");
+                assertInstanceOf(PasswordField.class,input("oauth-secret"));
+                fire("oauth-fetch");
+                assertFalse(page.busy());
+                assertEquals(1,prompts.size());
+                assertTrue(prompts.getFirst().contains(base+"/api"));
+                assertTrue(prompts.getFirst().contains(base+"/token"));
+                assertTrue(observed.isEmpty());
+                approve=true;
+                fire("oauth-fetch");
+            });
+            idle();
+            fx(() -> {
+                assertTrue(label("oauth-state").contains("Bearer 已就绪"),page.notice.getText());
+                assertTrue(button("oauth-refresh").isVisible());
+                assertTrue(input("token").getText().isBlank());
+                assertTrue(input("sent").getText().isBlank());
+                assertEquals(1,observed.size());
+                assertEquals("/token",observed.getFirst().target());
+                assertTrue(observed.getFirst().auth().startsWith("Basic "));
+                fire("oauth-refresh");
+            });
+            idle();
+            fx(() -> {
+                assertEquals(2,observed.size());
+                assertTrue(observed.getLast().body().contains("refresh_token=demoRefresh"));
+                assertNull(observed.getLast().cookies());
+                tab("cookie");
+                check("cookie-enable").fire();
+                fire("send");
+            });
+            idle();
+            fx(() -> {
+                assertEquals(3,observed.size(),page.notice.getText());
+                assertEquals(new Wire("/api/login","Bearer demoAccess2",null,""),observed.getLast());
+                assertTrue(input("sent").getText().contains("OAuth 2.0"));
+                for (String secret:List.of("demoAccess","demoRefresh","demoSecret","fromSecret")) {
+                    assertFalse(input("sent").getText().contains(secret));
+                    assertFalse(prompts.toString().contains(secret));
+                    assertFalse(input("response-headers").getText().contains(secret));
+                    assertFalse(page.notice.getText().contains(secret));
+                }
+                tab("auth");
+                input("oauth-token-url").setText("https://other.invalid/token");
+                input("oauth-secret").undo();
+                assertTrue(input("oauth-secret").getText().isEmpty());
+                assertFalse(button("oauth-refresh").isVisible());
+                fire("send");
+                assertTrue(page.notice.getText().contains("OAuth"));
+                input("oauth-secret").setText("newValue");
+                choose("auth",Auth.BASIC);
+                assertFalse(check("oauth-enable").isSelected());
+                assertTrue(input("oauth-secret").getText().isEmpty());
+                assertTrue(input("oauth-client-id").getText().isEmpty());
+                assertEquals(3,observed.size());
+            });
+            for (String secret:List.of("demoAccess","demoRefresh","demoSecret","fromSecret")) {
+                assertFalse(Files.readString(dir.resolve("services.json")).contains(secret));
+            }
+        } finally { server.stop(0); }
+    }
+
+    @Test void expiryRequiresManualRefreshAndA401NeverReplaysTheBusinessRequest() throws Exception {
+        var fixture=ApiTestTlsPeer.create(dir,true);
+        var server=fixture.server();
+        String base="https://127.0.0.1:"+server.getAddress().getPort();
+        var requests=new CopyOnWriteArrayList<String>();
+        server.createContext("/",exchange -> {
+            try (exchange) {
+                boolean token=exchange.getRequestURI().getPath().equals("/token");
+                String body=new String(exchange.getRequestBody().readAllBytes(),UTF_8);
+                boolean renew=body.contains("refresh_token=demoRefresh");
+                requests.add(token ? (renew ? "refresh" : "grant") : exchange.getRequestHeaders().getFirst("Authorization"));
+                String reply=token ? "{\"token_type\":\"Bearer\",\"access_token\":\""+(renew ? "renewed" : "short")
+                        +"\",\"refresh_token\":\"demoRefresh\",\"expires_in\":"+(renew ? 3600 : 3)+"}"
+                        : "{\"error\":\"invalid_token\"}";
+                byte[] bytes=reply.getBytes(UTF_8);
+                exchange.getResponseHeaders().add("Content-Type","application/json");
+                exchange.sendResponseHeaders(token ? 200 : 401,bytes.length);
+                exchange.getResponseBody().write(bytes);
+            }
+        });
+        server.start();
+        try {
+            open(new ServiceBinding("Demo",ServiceBinding.Environment.TEST,"Orders",base+"/api","",
+                    fixture.cert().toString(),fixture.trust().fingerprint(),"",""));
+            approve=true;
+            fx(() -> {
+                tab("auth");
+                check("oauth-enable").fire();
+                input("oauth-token-url").setText(base+"/token");
+                input("oauth-client-id").setText("local");
+                input("oauth-secret").setText("test");
+                fire("oauth-fetch");
+            });
+            idle();
+            long deadline=System.nanoTime()+TimeUnit.SECONDS.toNanos(9);
+            while (System.nanoTime()<deadline && !call(() -> label("oauth-state").contains("已过期"))) Thread.sleep(40);
+            fx(() -> {
+                assertTrue(label("oauth-state").contains("已过期"),label("oauth-state"));
+                assertTrue(button("oauth-refresh").isVisible());
+                fire("send");
+                assertEquals(1,prompts.size());
+                assertEquals(List.of("grant"),requests);
+                approve=false;
+                fire("oauth-refresh");
+                assertEquals(2,prompts.size());
+                assertTrue(button("oauth-refresh").isVisible());
+                approve=true;
+                fire("oauth-refresh");
+            });
+            idle();
+            fx(() -> {
+                assertEquals(List.of("grant","refresh"),requests);
+                assertTrue(label("oauth-state").contains("已就绪"));
+                fire("send");
+            });
+            idle();
+            fx(() -> {
+                assertTrue(label("result").contains("401"),label("result"));
+                assertEquals(4,prompts.size());
+                assertEquals(List.of("grant","refresh","Bearer renewed"),requests);
+            });
+        } finally { server.stop(0); }
+    }
+
+    @Test void directOAuthBrowserWaitIsCancellableAndATargetChangeWipesEditableCredentials() throws Exception {
+        var opened=new java.util.concurrent.CompletableFuture<java.net.URI>();
+        browser=opened::complete;
+        open(null);
+        approve=true;
+        fx(() -> {
+            tab("auth");
+            check("oauth-enable").fire();
+            choose("oauth-grant",com.datacube.httpdebug.runtime.OAuthProfile.Grant.AUTHORIZATION_CODE);
+            assertEquals(com.datacube.httpdebug.runtime.OAuthProfile.ClientAuth.PUBLIC,find("oauth-client-auth",ComboBox.class).getValue());
+            input("oauth-client-id").setText("desktop");
+            input("oauth-token-url").setText("https://id.invalid/token");
+            input("oauth-authorize-url").setText("https://id.invalid/auth");
+            assertTrue(input("oauth-redirect").getText().startsWith("http://127.0.0.1:53682/oauth/callback/"));
+            for (String bad:List.of("1023","65536","0456","9000@other.invalid","9000/")) {
+                input("oauth-port").setText(bad);
+                assertEquals("",input("oauth-redirect").getText());
+                assertTrue(button("oauth-copy").isDisabled());
+            }
+            input("oauth-port").setText("0");
+            assertTrue(button("oauth-copy").isDisabled());
+            assertTrue(input("oauth-redirect").getText().startsWith("http://127.0.0.1:{port}/"));
+            fire("oauth-fetch");
+            assertTrue(page.busy(),page.notice.getText());
+            assertTrue(button("cancel").isVisible());
+        });
+        var url=opened.get(6,TimeUnit.SECONDS);
+        assertTrue(url.toASCIIString().contains("code_challenge_method=S256"));
+        assertFalse(prompts.getFirst().contains("state="));
+        fx(() -> fire("cancel"));
+        idle();
+        fx(() -> {
+            assertTrue(label("oauth-state").contains("取消"));
+            choose("oauth-client-auth",com.datacube.httpdebug.runtime.OAuthProfile.ClientAuth.BASIC);
+            input("oauth-secret").setText("secret");
+            input("path").setText("https://other.invalid/changed");
+            assertFalse(check("oauth-enable").isSelected());
+            for (var field:List.of("oauth-token-url","oauth-secret","oauth-client-id","oauth-authorize-url")) {
+                input(field).undo();
+                assertTrue(input(field).getText().isEmpty(),field);
+            }
+            assertEquals(1,prompts.size());
+        });
+    }
+
+    @Test void oauthApprovalCannotSurviveEditingAndClearCredentialsResetsTheWholeConfiguration() throws Exception {
+        open(null);
+        approve=true;
+        fx(() -> {
+            tab("auth");
+            check("oauth-enable").fire();
+            input("oauth-token-url").setText("https://id.invalid/token");
+            input("oauth-client-id").setText("local");
+            input("oauth-secret").setText("synthetic");
+            duringConfirmation=() -> input("oauth-scope").setText("updated");
+            fire("oauth-fetch");
+            assertTrue(page.notice.getText().contains("变化"));
+            assertFalse(page.busy());
+            fire("forget-auth");
+            assertFalse(check("oauth-enable").isSelected());
+            assertTrue(input("oauth-secret").getText().isEmpty());
+            assertTrue(input("oauth-scope").getText().isEmpty());
+            check("oauth-enable").fire();
+            input("oauth-client-id").setText("changed");
+            check("oauth-enable").fire();
+            assertTrue(input("oauth-client-id").getText().isEmpty());
+        });
     }
 
     @Test void directUrlChangesWipeTheEntireSessionAndDoNotRecoverValuesWithUndo() throws Exception {

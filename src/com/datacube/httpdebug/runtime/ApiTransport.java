@@ -112,7 +112,11 @@ public final class ApiTransport {
         return start(ticket,null);
     }
 
-    Call start(Ticket ticket, TokenExchange.Sink authorization) {
+    interface AuthorizationSink {
+        ExchangeResult read(Instant started,long elapsed,int status,java.net.http.HttpHeaders headers,ResponseBody body);
+    }
+
+    Call start(Ticket ticket, AuthorizationSink authorization) {
         if (!ticket.consumed.compareAndSet(false, true)) throw new IllegalStateException("此请求已使用，请重新核对");
         if (!SLOTS.tryAcquire()) throw new IllegalStateException("已有 4 个请求在执行，请稍后再试");
         var call = new Call(authorization);
@@ -143,7 +147,7 @@ public final class ApiTransport {
         private HttpUriRequestBase request;
         private Future<ExchangeResult> response;
 
-        private final TokenExchange.Sink authorization;
+        private final AuthorizationSink authorization;
         private volatile CookieSession.Updates cookieUpdates;
         private volatile ResponsePlan.Report report;
 
@@ -171,7 +175,7 @@ public final class ApiTransport {
             };
         }
 
-        private Call(TokenExchange.Sink authorization) { this.authorization = authorization; }
+        private Call(AuthorizationSink authorization) { this.authorization = authorization; }
 
         public CompletableFuture<ExchangeResult> completion() { return done.copy(); }
         public boolean dispatched() { return dispatched; }
@@ -252,7 +256,12 @@ public final class ApiTransport {
                 var time = timing();
                 fullyRead = accepted && !body.truncated();
                 if (!fullyRead) request.cancel();
-                if (authorization != null) return authorization.read(started,time.millis(),status,headers,body);
+                if (authorization != null) {
+                    try {
+                        body.checkLength(headers,frozen.method(),status);
+                        return authorization.read(started,time.millis(),status,headers,body);
+                    } finally { java.util.Arrays.fill(body.value(),(byte)0); }
+                }
                 body.checkLength(headers,frozen.method(),status);
                 var analysis = ExchangeResult.analyze(started,time,status,headers,body,frozen,session,t.plan);
                 report = analysis.report();

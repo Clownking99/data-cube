@@ -173,6 +173,7 @@ dependencies {
     implementation 'tools.jackson.core:jackson-databind:3.1.4'
     // The existing verified engine is also used directly for event-only OpenAPI YAML decoding.
     implementation 'org.snakeyaml:snakeyaml-engine:3.0.1'
+    implementation 'com.networknt:json-schema-validator:3.0.6'
     // A2.4 official MCP SDK (tools gateway only; no database access in the child).
     implementation 'io.modelcontextprotocol.sdk:mcp:2.0.1'
     // Per-client retry, redirect and authentication controls for the operator's API requests.
@@ -228,7 +229,7 @@ def apiGuideFiles = [
     'examples/01-outbound.json', 'examples/02-stock.json', 'examples/03-receipt.json',
     'examples/04-outbound-vector.json', 'examples/practice-bundle.json',
     'examples/practice-handoff.txt', 'examples/sample-log.txt', 'examples/sample-gateway.txt',
-    'examples/before.json', 'examples/after.json', 'examples/orders.csv'
+    'examples/before.json', 'examples/after.json', 'examples/orders.csv', 'examples/order-response.schema.json'
 ]
 tasks.named('jpackageImage') {
     if (!System.getProperty('os.name').startsWith('Windows')) return

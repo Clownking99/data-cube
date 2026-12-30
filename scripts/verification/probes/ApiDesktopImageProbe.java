@@ -4,6 +4,9 @@ import com.datacube.config.AppSettings;
 import com.datacube.httpdebug.protocol.PublicSample;
 import com.datacube.httpdebug.runtime.ServiceTrust;
 import com.datacube.httpdebug.runtime.ScenarioData;
+import com.datacube.httpdebug.runtime.JsonContract;
+import com.datacube.httpdebug.runtime.ResponsePlan.Verdict;
+import com.datacube.httpdebug.protocol.JsonMessage;
 import com.datacube.httpdebug.tools.LocalEvidence;
 import com.datacube.httpdebug.workspace.*;
 import com.sun.net.httpserver.HttpsConfigurator;
@@ -683,6 +686,17 @@ public final class ApiDesktopImageProbe {
         System.out.println("PASS bundled OpenAPI YAML, Postman collection, typed manual inputs, CSV scenario data and cURL data exchange");
     }
 
+    private static void verifyResponseSchema(Path guide) throws Exception {
+        var contract=JsonContract.compile(TemplateFile.loadLocal(guide.resolve("examples/order-response.schema.json"),JsonContract.MAX_BYTES));
+        String order="{\"code\":0,\"data\":{\"orderId\":\"FLOW-42\",\"qty\":7,\"active\":true}}";
+        check(contract.validate(JsonMessage.parse(order)).verdict()==Verdict.PASS,"linked response schema success");
+        var bad=contract.validate(JsonMessage.parse(order.replace("7","\"7\"")));
+        check(bad.verdict()==Verdict.FAIL && bad.issues().getFirst().pointer().equals("/data/qty")
+                && bad.issues().getFirst().keyword().equals("type"),"linked response schema path");
+        check(java.awt.Desktop.class.getModule().getName().equals("java.desktop"),"OAuth system browser module");
+        System.out.println("PASS bundled response schema, local reference and typed error path, OAuth desktop module");
+    }
+
     private static void verifyExamples(Path guide,Path home) throws Exception {
         var folder = guide.resolve("examples");
         var other = new ApiWorkspace(home.resolve("offline/workspace.json"));
@@ -710,6 +724,7 @@ public final class ApiDesktopImageProbe {
         check(!Files.exists(home.resolve(".datacube")),"empty test profile required");
         verifyExamples(Path.of(args[0]),home);
         verifyInterchange(Path.of(args[0]));
+        verifyResponseSchema(Path.of(args[0]));
         var peer = fixture(Path.of(System.getProperty("java.io.tmpdir")));
         try {
             Platform.startup(() -> Platform.setImplicitExit(false));

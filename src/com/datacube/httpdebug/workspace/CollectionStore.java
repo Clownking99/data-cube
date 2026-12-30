@@ -1,6 +1,7 @@
 package com.datacube.httpdebug.workspace;
 
 import com.datacube.httpdebug.protocol.*;
+import com.datacube.httpdebug.runtime.JsonContract;
 import com.datacube.httpdebug.runtime.ResponsePlan.*;
 import tools.jackson.databind.JsonNode;
 import tools.jackson.databind.node.ObjectNode;
@@ -110,6 +111,7 @@ public final class CollectionStore {
         var checks=d.checks();
         out.put("successPointer",checks.primary().pointer()).put("successJson",checks.primary().expectedJson())
                 .put("mode",checks.mode().name());
+        if (checks.schema()!=null) out.put("jsonSchema",checks.schema().source());
         var tests=out.putArray("checks");
         checks.rules().forEach(c -> tests.addObject().put("source",c.source().name()).put("field",c.field())
                 .put("operator",c.operator().name()).put("expected",c.expected()));
@@ -121,16 +123,19 @@ public final class CollectionStore {
         try {
             var root=JsonMessage.parse(text,LIMIT);
             if (!FORMAT.equals(value(root,"format"))) throw new IllegalArgumentException();
+            // A saved request can occur in multiple scenario snapshots. Share only within this decode.
+            Map<String,JsonContract> contracts=new HashMap<>();
+            Function<JsonNode,Entry> readEntry=e -> entry(e,contracts);
             var data=new RequestCollections(rows(root,"groups",64,g -> new Group(value(g,"name"),
-                    rows(g,"requests",256,CollectionStore::entry),
-                    rows(g,"scenarios",128,s -> new Scenario(value(s,"name"),rows(s,"steps",MAX_STEPS,CollectionStore::entry))))));
+                    rows(g,"requests",256,readEntry),
+                    rows(g,"scenarios",128,s -> new Scenario(value(s,"name"),rows(s,"steps",MAX_STEPS,readEntry))))));
             // Reject unknown fields at every depth, including any attempted credential material.
             if (!root.equals(JsonMessage.parse(encode(data),LIMIT))) throw new IllegalArgumentException();
             return data;
         } catch (RuntimeException invalid) { throw new IllegalArgumentException("请求集合内容或版本不兼容"); }
     }
 
-    private static Entry entry(JsonNode e) {
+    private static Entry entry(JsonNode e,Map<String,JsonContract> contracts) {
         var sign=e.get("signing");
         var signature=new SignatureRule(SignatureRule.Algorithm.valueOf(value(sign,"algorithm")),list(sign,"parts"),
                 SignatureRule.Unit.valueOf(value(sign,"unit")),SignatureRule.Separator.valueOf(value(sign,"separator")),
@@ -139,7 +144,8 @@ public final class CollectionStore {
         var checks=new Checks(new ResponseRule(value(e,"successPointer"),value(e,"successJson")),Mode.valueOf(value(e,"mode")),
                 rows(e,"checks",16,t -> new Check(Source.valueOf(value(t,"source")),value(t,"field"),
                         Operator.valueOf(value(t,"operator")),value(t,"expected"))),
-                rows(e,"captures",8,t -> new Extraction(Source.valueOf(value(t,"source")),value(t,"field"),value(t,"name"))));
+                rows(e,"captures",8,t -> new Extraction(Source.valueOf(value(t,"source")),value(t,"field"),value(t,"name"))),
+                e.has("jsonSchema") ? contracts.computeIfAbsent(value(e,"jsonSchema"),JsonContract::compile) : null);
         return new Entry(value(e,"name"),new RequestDraft(new Destination(value(e,"site"),value(e,"base")),
                 ServiceBinding.Risk.valueOf(value(e,"risk")),value(e,"method"),value(e,"target"),
                 rows(e,"headers",64,h -> new Header(value(h,"name"),value(h,"value"))),

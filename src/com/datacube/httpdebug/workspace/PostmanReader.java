@@ -80,7 +80,7 @@ final class PostmanReader {
             }
             case "oauth2" -> {
                 draft.authorization(Auth.BEARER,"");
-                draft.notes.add("未执行 OAuth 流程，请核对令牌类型");
+                draft.notes.add("未执行 OAuth 流程，请核对令牌类型。可在鉴权页启用 OAuth 2.0 并手动配置地址与范围");
             }
             default -> throw new Problem("此鉴权方式需要手工配置");
         }

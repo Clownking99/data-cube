@@ -377,6 +377,82 @@ public final class PilotContractTest {
         exerciseFlow();
         exerciseScenarios();
         exerciseDataFiles();
+        exerciseOAuthAndSchema();
+    }
+
+    private static void exerciseOAuthAndSchema() throws Exception {
+        var page=flowDraft("GET","/api/v1/order");
+        var guide=Path.of(System.getProperty("java.home")).resolveSibling("guide/examples/order-response.schema.json");
+        var schema=Files.readString(guide);
+        fx(() -> {
+            ui(page,"api-schema-enabled",CheckBox.class).fire();
+            input(page,"api-schema-source").setText(schema);
+            ui(page,"api-capture-add",Button.class).fire();
+            input(page,"api-capture-0-field").setText("/data/orderId");
+            input(page,"api-capture-0-value").setText("receivedOrder");
+            selectTab(page,"api-editor","api-auth-tab");
+            ui(page,"api-oauth-enable",CheckBox.class).fire();
+            input(page,"api-oauth-token-url").setText(initial.services().getFirst().service().baseUrl()+"/oauth/token");
+            input(page,"api-oauth-client-id").setText("trial");
+            input(page,"api-oauth-scope").setText("orders.read");
+            input(page,"api-oauth-secret").setText("wrong");
+            return null;
+        });
+        act(page,"api-oauth-fetch",new Step("确认授权"));
+        fx(() -> {
+            check(ui(page,"api-oauth-state",Label.class).getText().contains("invalid_client"),"OAuth denial");
+            input(page,"api-oauth-secret").setText("sample");
+            return null;
+        });
+        act(page,"api-oauth-fetch",new Step("确认授权"));
+        fx(() -> {
+            check(ui(page,"api-oauth-state",Label.class).getText().contains("Bearer 已就绪"),"OAuth Basic approval");
+            check(input(page,"api-token").getText().isEmpty() && input(page,"api-response").getText().isEmpty()
+                    && input(page,"api-sent").getText().isEmpty(),"OAuth response or receipt leaked");
+            return null;
+        });
+        act(page,"api-send",new Step("联调"));
+        fx(() -> {
+            check(ui(page,"api-check-counts",Label.class).getText().contains("通过 2"),"primary and schema");
+            check(ui(page,"api-capture-save",Button.class).isVisible(),"schema accepted order fields");
+            check(!input(page,"api-sent").getText().contains("lab-demo") && !input(page,"api-sent").getText().contains("sample"),
+                    "OAuth token or secret leaked");
+            input(page,"api-path").setText("/api/v1/order-as-text");
+            return null;
+        });
+        act(page,"api-send",new Step("联调"));
+        fx(() -> {
+            check(result(page).contains("JSON Schema 未通过") && result(page).contains("200")
+                    && ui(page,"api-schema-issue-0",Label.class).getText().startsWith("/data/qty · type"),"missing typed drift");
+            check(!ui(page,"api-capture-save",Button.class).isVisible(),"schema failure unlocked extraction");
+            selectTab(page,"api-editor","api-outcome-tab");
+            input(page,"api-schema-source").clear();
+            return null;
+        });
+        act(page,"api-schema-infer");
+        act(page,"api-schema-validate");
+        fx(() -> {
+            check(input(page,"api-schema-source").getText().contains("required")
+                    && !input(page,"api-schema-source").getText().contains("FLOW-42")
+                    && ui(page,"api-schema-status",Label.class).getText().contains("本地试验 · 通过")
+                    && !ui(page,"api-capture-save",Button.class).isVisible(),"local schema adjustment changed receipt");
+            selectTab(page,"api-editor","api-auth-tab");
+            choose(page,"api-oauth-client-auth",com.datacube.httpdebug.runtime.OAuthProfile.ClientAuth.FORM);
+            check(input(page,"api-oauth-secret").getText().isEmpty(),"OAuth method change kept secret");
+            input(page,"api-oauth-secret").setText("sample");
+            return null;
+        });
+        act(page,"api-oauth-fetch",new Step("确认授权"));
+        act(page,"api-send",new Step("联调"));
+        fx(() -> {
+            check(ui(page,"api-capture-save",Button.class).isVisible(),"manual resend with revised schema");
+            selectTab(page,"api-editor","api-auth-tab");
+            ui(page,"api-forget-auth",Button.class).fire();
+            check(input(page,"api-oauth-secret").getText().isEmpty() && !ui(page,"api-oauth-enable",CheckBox.class).isSelected(),
+                    "OAuth not cleared");
+            return null;
+        });
+        System.out.println("PASS OAuth client rejection, Basic and form grants, isolated Bearer, schema mismatch, local inference and explicit resend");
     }
 
     private static void selectTab(ApiRequestPane page,String group,String id) {

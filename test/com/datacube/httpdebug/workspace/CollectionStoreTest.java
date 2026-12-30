@@ -31,6 +31,31 @@ class CollectionStoreTest {
     private static Entry start() { return entry("查订单","/start","{}",output); }
     private static Entry detail() { return entry("明细","/order/{{id}}?order={{id}}","{\"id\":\"{{id}}\"}",match); }
 
+    @Test void optionalSchemaRoundTripsRequestsAndStepsWithLegacyRecordsUnchanged() throws Exception {
+        var prior=new RequestCollections(List.of(new Group("旧集合",List.of(start()),List.of())));
+        var original=CollectionStore.encode(prior);
+        assertFalse(original.contains("jsonSchema"));
+        assertEquals(original,CollectionStore.encode(CollectionStore.decode(original)));
+        var schema=com.datacube.httpdebug.runtime.JsonContract.compile("""
+                {"type":"object","required":["code"],"properties":{"code":{"type":"integer"}}}
+                """);
+        var verified=entry("检查结构","/test","{}",new Checks(ResponseRule.NONE,Mode.ANY,List.of(),List.of(),schema));
+        var book=new RequestCollections(List.of(new Group("测试",List.of(verified),List.of(new Scenario("流程",List.of(verified))))));
+        CollectionStore.open(file()).save(book);
+        var reopened=CollectionStore.open(file()).book();
+        assertEquals(book,reopened);
+        var draft=reopened.groups().getFirst().scenarios().getFirst().steps().getFirst().draft();
+        assertEquals(schema,draft.resolve(n -> null).plan().schema());
+        assertTrue(draft.overview().contains("JSON Schema"));
+        var secret=com.datacube.httpdebug.runtime.JsonContract.compile("""
+                {"properties":{"password":{"const":"do-not-store"}}}
+                """);
+        assertThrows(IllegalArgumentException.class,() -> entry("敏感","/test","{}",
+                new Checks(ResponseRule.NONE,Mode.ALL,List.of(),List.of(),secret)));
+        assertThrows(IllegalArgumentException.class,() -> CollectionStore.decode(CollectionStore.encode(book)
+                .replace("jsonSchema","unknownAssertion")));
+    }
+
     @Test void preservesUnresolvedReferencesAndIndependentScenariosAcrossCloseAndReplace() throws Exception {
         var first=start();
         var second=detail();

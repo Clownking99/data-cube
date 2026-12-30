@@ -184,6 +184,23 @@ final class OpsUi {
         return box;
     }
 
+    /** Keep unused form controls out of the scene graph until needed. Hidden controls still get skins and CSS. */
+    static VBox deferHiddenFields(VBox group) {
+        if (group.isVisible()) return group;
+        var fields = java.util.List.copyOf(group.getChildren());
+        group.getChildren().clear();
+        group.visibleProperty().addListener(new javafx.beans.value.ChangeListener<Boolean>() {
+            @Override public void changed(javafx.beans.value.ObservableValue<? extends Boolean> visible,
+                                          Boolean previous, Boolean current) {
+                if (current) {
+                    visible.removeListener(this);
+                    group.getChildren().setAll(fields);
+                }
+            }
+        });
+        return group;
+    }
+
     static <T extends Node> T fill(T node) {
         HBox.setHgrow(node, Priority.ALWAYS);
         VBox.setVgrow(node, Priority.ALWAYS);

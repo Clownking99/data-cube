@@ -53,7 +53,7 @@ final class ApiManualAuth {
         var api = new VBox(8,field("添加到",place),risk,field("Key 名称",name),field("Key 值",key));
         api.visibleProperty().bind(auth.valueProperty().isEqualTo(Auth.API_KEY));
         api.managedProperty().bind(api.visibleProperty());
-        panel.getChildren().addAll(basic,api);
+        panel.getChildren().addAll(deferHiddenFields(basic),deferHiddenFields(api));
     }
 
     Auth type() {

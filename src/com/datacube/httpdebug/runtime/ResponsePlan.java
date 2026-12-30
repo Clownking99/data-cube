@@ -13,12 +13,16 @@ import java.net.http.HttpHeaders;
 import java.util.*;
 
 /** Draft-only response rules, evaluated once on the full bounded response, before the preview is clipped. */
-public record ResponsePlan(List<Rule> rules, List<Extraction> extractions, Mode mode) {
+public record ResponsePlan(List<Rule> rules, List<Extraction> extractions, Mode mode, JsonContract schema) {
     public static final ResponsePlan NONE = new ResponsePlan(List.of(),List.of());
     public static final int MAX_RULES = 16, MAX_EXTRACTIONS = 8;
 
     public ResponsePlan(List<Rule> rules,List<Extraction> extractions) {
         this(rules,extractions,Mode.ALL);
+    }
+
+    public ResponsePlan(List<Rule> rules,List<Extraction> extractions,Mode mode) {
+        this(rules,extractions,mode,null);
     }
 
     public enum Mode {
@@ -149,14 +153,17 @@ public record ResponsePlan(List<Rule> rules, List<Extraction> extractions, Mode 
         @Override public String toString() { return valid ? "SOAP 响应" : "SOAP 异常"; }
     }
     public record Report(List<Finding> findings,List<Candidate> candidates,Business business,boolean mayExtract,
-                         Mode mode,Verdict overall,boolean hasPrimary,SoapStatus soap) {
+                         Mode mode,Verdict overall,boolean hasPrimary,SoapStatus soap,JsonContract.Result schema) {
         public Report {
             findings = List.copyOf(findings);
             candidates = List.copyOf(candidates);
         }
-        public int count(Verdict verdict) { return (int)findings.stream().filter(x -> x.verdict()==verdict).count(); }
+        public int total() { return findings.size()+(schema==null ? 0 : 1); }
+        public int count(Verdict verdict) {
+            return (int)findings.stream().filter(x -> x.verdict()==verdict).count()+(schema!=null && schema.verdict()==verdict ? 1 : 0);
+        }
         public boolean canSave() { return mayExtract && !candidates.isEmpty() && candidates.stream().allMatch(c -> c.value()!=null); }
-        @Override public String toString() { return "响应断言 "+findings.size()+" 项，提取 "+candidates.size()+" 项"; }
+        @Override public String toString() { return "响应断言 "+total()+" 项，提取 "+candidates.size()+" 项"; }
     }
 
     public ResponsePlan {
@@ -171,9 +178,10 @@ public record ResponsePlan(List<Rule> rules, List<Extraction> extractions, Mode 
         }
     }
 
-    public boolean active() { return !rules.isEmpty() || !extractions.isEmpty(); }
+    public boolean active() { return schema!=null || !rules.isEmpty() || !extractions.isEmpty(); }
 
     public void validateType(BodyType type) {
+        if (schema!=null && type.soap()) throw new IllegalArgumentException("SOAP 响应不能使用 JSON Schema 断言");
         if (rules.stream().anyMatch(r -> r.source==Source.SOAP && !type.soap() || r.source==Source.JSON && type.soap())
                 || extractions.stream().anyMatch(e -> e.source==Source.SOAP && !type.soap() || e.source==Source.JSON && type.soap())) {
             throw new IllegalArgumentException("请为 SOAP 请求配置 SOAP 字段，其他请求使用 JSON 字段");
@@ -181,7 +189,7 @@ public record ResponsePlan(List<Rule> rules, List<Extraction> extractions, Mode 
     }
 
     public void validateMethod(String method) {
-        if ("HEAD".equals(method) && (rules.stream().anyMatch(r -> r.source==Source.JSON)
+        if ("HEAD".equals(method) && (schema!=null || rules.stream().anyMatch(r -> r.source==Source.JSON)
                 || extractions.stream().anyMatch(e -> e.source==Source.JSON))) {
             throw new IllegalArgumentException("HEAD 没有响应正文，请停用 JSON 断言和提取");
         }
@@ -337,8 +345,12 @@ public record ResponsePlan(List<Rule> rules, List<Extraction> extractions, Mode 
         var extra = mode.evaluate(results.subList(hasPrimary ? 1 : 0,results.size()));
         var overall = main==Verdict.FAIL || extra==Verdict.FAIL ? Verdict.FAIL
                 : main==Verdict.UNKNOWN || extra==Verdict.UNKNOWN ? Verdict.UNKNOWN : Verdict.PASS;
+        var structure=schema==null ? null : schema.validate(body);
+        if (structure!=null && structure.verdict()!=Verdict.PASS && overall!=Verdict.FAIL) overall=structure.verdict();
         if (envelope!=null && !envelope.valid) overall=envelope.fault() ? Verdict.FAIL : Verdict.UNKNOWN;
-        var business = !success || body==null && soap==null || !equality ? Business.UNKNOWN
+        // A changed response shape says nothing conclusive about whether the server performed a write.
+        var business = !success || body==null && soap==null || !equality
+                || structure!=null && structure.verdict()!=Verdict.PASS ? Business.UNKNOWN
                 : overall==Verdict.FAIL ? Business.REJECTED
                 : overall==Verdict.PASS && verified ? Business.ACCEPTED : Business.UNKNOWN;
         boolean allowed = success && overall==Verdict.PASS;
@@ -364,7 +376,7 @@ public record ResponsePlan(List<Rule> rules, List<Extraction> extractions, Mode 
                 captures.add(new Candidate(rule.name,null,invalid.getMessage()));
             }
         }
-        return new Report(results,captures,business,allowed,mode,overall,hasPrimary,envelope);
+        return new Report(results,captures,business,allowed,mode,overall,hasPrimary,envelope,structure);
     }
 
     private static FlowValue jsonField(JsonNode body,String pointer) {
@@ -382,5 +394,5 @@ public record ResponsePlan(List<Rule> rules, List<Extraction> extractions, Mode 
         return jsonField(JsonMessage.parse(JsonMessage.decode(content.fileBytes()),JsonMessage.RESPONSE_BYTES),pointer);
     }
 
-    @Override public String toString() { return "断言 "+rules.size()+" 条"+(rules.size()>1 ? "（"+mode.label+"）" : "")+"，提取 "+extractions.size()+" 条"; }
+    @Override public String toString() { return "断言 "+rules.size()+" 条"+(rules.size()>1 ? "（"+mode.label+"）" : "")+(schema==null ? "" : "，"+schema+" 必过")+"，提取 "+extractions.size()+" 条"; }
 }

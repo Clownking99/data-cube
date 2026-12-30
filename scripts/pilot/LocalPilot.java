@@ -152,8 +152,12 @@ public final class LocalPilot implements AutoCloseable {
     }
 
     /** Public, preconfigured examples in the throwaway lab only. Starting the lab never runs them. */
-    private static ObjectNode practiceCollection() {
+    private static ObjectNode practiceCollection() throws IOException {
         var first=step("查订单","/api/v1/flow/start",false);
+        try (var sample=LocalPilot.class.getResourceAsStream("/examples/order-response.schema.json")) {
+            if (sample==null) throw new IOException("演练结构断言缺失");
+            first.put("jsonSchema",new String(sample.readNBytes(65536),UTF_8));
+        }
         first.withArray("captures").addObject().put("source","JSON").put("field","/data/orderId").put("name","orderId");
         first.withArray("captures").addObject().put("source","JSON").put("field","/data/qty").put("name","qty");
         var middle=step("核对数量","/api/v1/service12",true);
@@ -261,6 +265,10 @@ public final class LocalPilot implements AutoCloseable {
             for (Lab lab : labs) {
                 if (!target.startsWith(lab.prefix+"/")) continue;
                 String route = target.substring(lab.prefix.length());
+                if (route.equals("/oauth/token") || route.equals("/api/v1/order") || route.equals("/api/v1/order-as-text")) {
+                    oauth(lab,e,route);
+                    return;
+                }
                 if (route.equals(PREVIEW)) {
                     preview(lab,e);
                     return;
@@ -526,6 +534,31 @@ public final class LocalPilot implements AutoCloseable {
         e.getResponseBody().write(data);
     }
 
+    /** Public client credentials fixture only. No supplied credentials or request content are reflected. */
+    private void oauth(Lab lab,HttpExchange e,String route) throws IOException {
+        String bearer=lab.token+"-oauth";
+        byte[] body=e.getRequestBody().readNBytes(MAX_BODY+1);
+        if (route.equals("/oauth/token")) {
+            String expected="grant_type=client_credentials&scope=orders.read";
+            boolean basic=has(e,"Authorization","Basic dHJpYWw6c2FtcGxl") && Arrays.equals(body,expected.getBytes(UTF_8));
+            boolean form=!e.getRequestHeaders().containsKey("Authorization") &&
+                    Arrays.equals(body,(expected+"&client_id=trial&client_secret=sample").getBytes(UTF_8));
+            if ((basic || form) && e.getRequestMethod().equals("POST")
+                    && has(e,"Content-Type","application/x-www-form-urlencoded") && !e.getRequestHeaders().containsKey("Cookie")) {
+                reply(lab,e,200,basic?"oauth-basic":"oauth-form","{\"token_type\":\"Bearer\",\"access_token\":\""
+                        +bearer+"\",\"scope\":\"orders.read\",\"expires_in\":600}");
+            } else reply(lab,e,401,"oauth-rejected","{\"error\":\"invalid_client\"}");
+            return;
+        }
+        if (!e.getRequestMethod().equals("GET") || body.length!=0 || !has(e,"Authorization","Bearer "+bearer)) {
+            reply(lab,e,401,"order-denied","{\"code\":401}");
+            return;
+        }
+        boolean typed=route.equals("/api/v1/order");
+        reply(lab,e,200,typed?"order-number":"order-string","{\"code\":0,\"data\":{\"orderId\":\"FLOW-42\",\"qty\":"
+                +(typed?"7":"\"7\"")+",\"active\":true}}");
+    }
+
     private void dispatch(Lab lab,HttpExchange e,String route,byte[] bytes) throws Exception {
         if (route.equals(AUTH)) {
             boolean form = has(e,"Content-Type","application/x-www-form-urlencoded")
@@ -613,6 +646,7 @@ public final class LocalPilot implements AutoCloseable {
             System.out.println("演练乙日志  "+demo.stageLog);
             System.out.println("上传示例文件  "+demo.folder.resolve("upload-demo.bin"));
             System.out.println("演练地址  https://127.0.0.1:"+demo.server.getAddress().getPort()+"/lab");
+            System.out.println("OAuth 令牌地址  https://127.0.0.1:"+demo.server.getAddress().getPort()+"/lab/oauth/token");
             var app = demo.desktop().start();
             System.out.println("演练窗口进程  "+app.pid());
             if (app.waitFor()!=0) throw new IOException("桌面端未正常退出");

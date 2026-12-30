@@ -281,6 +281,80 @@ class ApiFlowWorkflowTest {
         });
     }
 
+    @Test void schemaBlocksBeforeDispatchAndAllowsLocalIterationWithoutReplayingTheRequest() throws Exception {
+        var server=com.sun.net.httpserver.HttpServer.create(new java.net.InetSocketAddress("127.0.0.1",0),0);
+        var hits=new java.util.concurrent.atomic.AtomicInteger();
+        server.createContext("/",exchange -> {
+            try (exchange) {
+                hits.incrementAndGet();
+                var data="{\"id\":\"example-098\",\"active\":true}".getBytes(UTF_8);
+                exchange.getResponseHeaders().add("Content-Type","application/json");
+                exchange.sendResponseHeaders(200,data.length);
+                exchange.getResponseBody().write(data);
+            }
+        });
+        server.start();
+        try {
+            open(null);
+            approve=true;
+            fx(() -> {
+                input("path").setText("http://127.0.0.1:"+server.getAddress().getPort()+"/first");
+                tab("outcome");
+                capture(0,Source.JSON,"/id","orderId");
+                addCheck(0,Source.STATUS,"",Operator.EQ,"2xx");
+                assertNull(page.lookup("#api-schema-source"));
+                check("schema-enabled").fire();
+                input("schema-source").setText("{\"$ref\":\"https://example.invalid/private\"}");
+                fire("send");
+                assertTrue(prompts.isEmpty());
+                input("schema-source").setText("{\"properties\":{\"id\":{\"type\":\"integer\"}}}");
+                fire("schema-format");
+                assertTrue(input("schema-source").getText().contains("\n"));
+                fire("send");
+            });
+            idle();
+            fx(() -> {
+                result();
+                assertTrue(label("schema-verdict").contains("未通过"));
+                assertTrue(label("schema-issue-0").contains("/id · type"));
+                assertTrue(label("schema-issue-0").contains("integer"));
+                var detail=find("schema-issue-0",Label.class).getParent();
+                var passed=find("verdict-0",Label.class).getParent();
+                assertSame(detail.getParent(),passed.getParent());
+                assertTrue(detail.getLayoutY()<passed.getLayoutY());
+                assertEquals("通过",label("verdict-0"));
+                assertTrue(page.notice.getText().contains("/id · type"),page.notice.getText());
+                assertFalse(button("capture-save").isVisible());
+                fire("schema-locate-0");
+                tab("outcome");
+                input("schema-source").clear();
+                fire("schema-infer");
+            });
+            idle();
+            fx(() -> {
+                assertTrue(input("schema-source").getText().contains("required"));
+                assertFalse(input("schema-source").getText().contains("example-098"));
+                fire("schema-validate");
+            });
+            idle();
+            fx(() -> {
+                assertTrue(label("schema-status").contains("本地试验 · 通过"));
+                assertEquals(1,hits.get());
+                assertFalse(button("capture-save").isVisible());
+                fire("send");
+            });
+            idle();
+            fx(() -> {
+                result();
+                assertTrue(label("schema-verdict").contains("· 通过"));
+                assertNull(page.lookup("#api-schema-issue-0"));
+                assertEquals(1,page.lookupAll("#api-schema-verdict").size());
+                assertTrue(button("capture-save").isVisible());
+                assertEquals(2,hits.get());
+            });
+        } finally { server.stop(0); }
+    }
+
     @Test void assertionFailurePartialExtractionAndDraftChangesNeverPublish() throws Exception {
         var server = com.sun.net.httpserver.HttpServer.create(new java.net.InetSocketAddress("127.0.0.1",0),0);
         var hits = new java.util.concurrent.atomic.AtomicInteger();

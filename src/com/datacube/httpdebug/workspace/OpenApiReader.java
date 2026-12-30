@@ -288,7 +288,7 @@ final class OpenApiReader {
             }
             case "oauth2","openIdConnect" -> {
                 draft.authorization(Auth.BEARER,"");
-                draft.notes.add("未执行 OAuth 或 OpenID 流程，请核实令牌类型与范围");
+                draft.notes.add("未执行 OAuth 或 OpenID 流程，请核实令牌类型与范围。可在鉴权页手动配置 OAuth 2.0");
             }
             default -> throw new Problem("无法识别所需鉴权，请在请求页单独配置");
         }

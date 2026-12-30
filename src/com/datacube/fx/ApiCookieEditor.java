@@ -57,7 +57,7 @@ final class ApiCookieEditor {
         show(editing,false);
         tools = row(enabled,fill(new javafx.scene.layout.Region()),add,clear);
         tools.setId("api-cookie-tools");
-        pane = scroll(column(tools,state,editing,last,list,help));
+        pane = scroll(column(tools,state,deferHiddenFields(editing),last,list,help));
         tab = tab("Cookie",pane);
         tab.setId("api-cookie-tab");
         expires.setOnFinished(e -> {

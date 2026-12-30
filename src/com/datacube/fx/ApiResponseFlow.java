@@ -5,6 +5,7 @@ import com.datacube.httpdebug.protocol.SoapMessage;
 import com.datacube.httpdebug.runtime.*;
 import com.datacube.httpdebug.workspace.VariableStore.*;
 import javafx.scene.control.*;
+import javafx.scene.layout.HBox;
 import javafx.scene.layout.VBox;
 
 import java.util.List;
@@ -21,6 +22,8 @@ final class ApiResponseFlow {
     private final Supplier<Scope> destination;
     private final BooleanSupplier current;
     private final Label counts = title("");
+    private final HBox header = row(fill(counts));
+    private final ScrollPane pane;
     private final Label message = hint("");
     private final VBox results = new VBox(0);
     private final Label candidates = label("");
@@ -61,9 +64,10 @@ final class ApiResponseFlow {
         manual = new VBox(6,sourceName,row(fill(pointer),name,extract));
         soapStatus.setId("api-soap-response");
         soapStatus.setWrapText(true);
-        var panel = column(soapStatus,counts,results,row(fill(candidates),save),manual,row(fill(message),nextRequest));
+        var panel = column(soapStatus,header,results,row(fill(candidates),save),manual,row(fill(message),nextRequest));
         panel.disableProperty().bind(page.busyProperty());
-        tab = tab("断言与提取",scroll(panel));
+        pane=scroll(panel);
+        tab = tab("断言与提取",pane);
         tab.setId("api-flow-result-tab");
         clear();
     }
@@ -78,6 +82,8 @@ final class ApiResponseFlow {
         name.setText("");
         candidates.setText("");
         results.getChildren().clear();
+        if (header.getChildren().size()>1) header.getChildren().remove(1);
+        pane.setVvalue(0);
         counts.setText("尚未收到响应");
         soapStatus.setText("");
         show(soapStatus,false);
@@ -122,15 +128,17 @@ final class ApiResponseFlow {
         sourceName.setText(soap?"从 SOAP Body 下一级提取 · 不写前缀，重名用 [1]":"从本次 JSON 提取");
         pointer.setAccessibleText(soap?"SOAP 字段路径":"从响应中提取的 JSON 指针");
         pointer.setPromptText(soap?"/GetResponse/id":"/data/id");
-        int total=next.findings().size();
+        int total=next.total();
         int passed=next.count(Verdict.PASS);
         int failed=next.count(Verdict.FAIL);
         int unknown=next.count(Verdict.UNKNOWN);
-        boolean any = next.mode()==Mode.ANY && total>(next.hasPrimary() ? 1 : 0);
+        boolean any = next.mode()==Mode.ANY && next.findings().size()>(next.hasPrimary() ? 1 : 0);
         if (soap && !next.soap().valid()) tab.setText("断言与提取 "+next.overall().label);
         else if (total>0) tab.setText("断言与提取 "+(any ? next.overall().label : passed+"/"+total));
         counts.setText(total==0 ? "本次未设置断言" : "通过 "+passed+"    ·    未通过 "+failed+"    ·    无法判断 "+unknown
                 +(any ? "    ·    附加断言满足任一，综合"+next.overall().label : ""));
+        // Even a short response pane should show a blocking schema issue before passing checks.
+        if (next.schema()!=null) showSchema(next.schema(),result);
         int index=0;
         for (var finding : next.findings()) {
             var badge = label(finding.verdict().label);
@@ -165,6 +173,33 @@ final class ApiResponseFlow {
         }
         if (next.mayExtract() && (soap && next.soap().valid() || result.state()==ExchangeResult.State.RESPONSE)) entity=result.content();
         refreshEligibility();
+    }
+
+    private void showSchema(JsonContract.Result schema,ExchangeResult result) {
+        var title=label("JSON Schema · "+schema.verdict().label+" · "+schema.summary());
+        title.setId("api-schema-verdict");
+        title.getStyleClass().add(switch (schema.verdict()) {
+            case PASS -> "api-check-pass";
+            case FAIL -> "api-check-fail";
+            case UNKNOWN -> "ops-hint";
+        });
+        header.getChildren().add(title);
+        int i=0;
+        for (var issue:schema.issues()) {
+            var problem=label(issue.label());
+            problem.setId("api-schema-issue-"+i);
+            var line=row(fill(problem));
+            var path=issue.pointer();
+            if (issue.keyword().equals("required") && path.contains("/")) path=path.substring(0,path.lastIndexOf('/'));
+            final String pointer=path;
+            if (!pointer.isEmpty() && pointer.length()<=512 && !pointer.chars().anyMatch(Character::isISOControl)
+                    && result.state()==ExchangeResult.State.RESPONSE && result.content()!=null
+                    && !result.content().partial() && result.bodyBytes()<=JsonMessage.DISPLAY_BYTES) {
+                line.getChildren().add(button("api-schema-locate-"+i,"定位",() -> viewer.locate(pointer)));
+            }
+            results.getChildren().add(line);
+            i++;
+        }
     }
 
     void refreshEligibility() {

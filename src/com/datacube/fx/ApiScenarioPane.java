@@ -323,6 +323,10 @@ final class ApiScenarioPane extends OpsPage {
         var report=result.report();
         if (report!=null) {
             if (report.soap()!=null && !result.message().equals(report.soap().description())) text.append("\n").append(report.soap().description());
+            if (report.schema()!=null) {
+                text.append("\nJSON Schema · ").append(report.schema().verdict().label).append(" · ").append(report.schema().summary());
+                for (var issue:report.schema().issues()) text.append("\n    ").append(issue.label());
+            }
             for (var item:report.findings()) text.append("\n").append(item.verdict().label).append("   ").append(item.source().label)
                     .append("   ").append(item.field()).append("   ").append(item.op().label).append(' ').append(item.expected())
                     .append("   ·   ").append(item.reason());

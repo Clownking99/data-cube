@@ -1,6 +1,7 @@
 package com.datacube.httpdebug.workspace;
 
 import com.datacube.httpdebug.protocol.*;
+import com.datacube.httpdebug.runtime.JsonContract;
 import com.datacube.httpdebug.runtime.ResponsePlan;
 
 import java.util.*;
@@ -43,7 +44,10 @@ public record RequestDraft(Destination destination, ServiceBinding.Risk risk, St
         @Override public String toString() { return source.label+" · "+operator.label; }
     }
 
-    public record Checks(ResponseRule primary,Mode mode,List<Check> rules,List<Extraction> captures) {
+    public record Checks(ResponseRule primary,Mode mode,List<Check> rules,List<Extraction> captures,JsonContract schema) {
+        public Checks(ResponseRule primary,Mode mode,List<Check> rules,List<Extraction> captures) {
+            this(primary,mode,rules,captures,null);
+        }
         public static final Checks NONE=new Checks(ResponseRule.NONE,Mode.ALL,List.of(),List.of());
         public Checks {
             Objects.requireNonNull(primary);
@@ -55,7 +59,7 @@ public record RequestDraft(Destination destination, ServiceBinding.Risk risk, St
         }
 
         public ResponsePlan resolve(Function<String,FlowValue> lookup) {
-            return new ResponsePlan(rules.stream().map(item -> item.resolve(lookup)).toList(),captures,mode);
+            return new ResponsePlan(rules.stream().map(item -> item.resolve(lookup)).toList(),captures,mode,schema);
         }
     }
 
@@ -75,6 +79,7 @@ public record RequestDraft(Destination destination, ServiceBinding.Risk risk, St
         DraftFields.review(action);
         if (!checks.primary.pointer().isEmpty()) FlowValue.businessField(checks.primary.pointer());
         DraftFields.review(checks.primary.expectedJson());
+        if (checks.schema!=null) DraftFields.body(BodyType.JSON,checks.schema.source());
         for (var header:headers) {
             FlowValue.businessField(header.name());
             DraftFields.review(header.value());
@@ -117,7 +122,7 @@ public record RequestDraft(Destination destination, ServiceBinding.Risk risk, St
             return !known.containsKey(name) && check.source==Source.JSON && check.operator!=Operator.CONTAINS ?
                     FlowValue.from(JsonMessage.parse("1")) : value;
         }));
-        var plan=new ResponsePlan(rules,checks.captures,checks.mode);
+        var plan=new ResponsePlan(rules,checks.captures,checks.mode,checks.schema);
         var request=prepare(sample,plan).request();
         var fields=new HttpFields();
         for (var h:request.headers()) fields.business(h.name(),h.value());
@@ -159,6 +164,7 @@ public record RequestDraft(Destination destination, ServiceBinding.Risk risk, St
         if (!checks.rules.isEmpty()) text.append("\n断言   ").append(checks.mode.label);
         for (var c:checks.rules) text.append("\n    ").append(c.source.label).append("  ").append(c.field)
                 .append(' ').append(c.operator.label).append(' ').append(c.expected);
+        if (checks.schema!=null) text.append("\n结构断言   ").append(checks.schema).append(" · 必过\n").append(checks.schema.source());
         for (var row:checks.captures) text.append("\n提取   ").append(row.source().label).append("  ").append(row.field()).append(" → ").append(row.name());
         if (!body.isEmpty()) text.append("\n\n").append(body);
         return text.toString();

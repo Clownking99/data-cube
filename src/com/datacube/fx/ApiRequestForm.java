@@ -34,6 +34,7 @@ final class ApiRequestForm {
     });
     private final ApiManualAuth manual;
     final ApiCookieEditor cookies;
+    final ApiOAuthEditor oauth;
     final ApiResponseRules rules;
     final ApiVariables variables;
     private final TextField tokenName = input("api-token-name","如 X-Access-Token");
@@ -68,15 +69,17 @@ final class ApiRequestForm {
 
     ApiRequestForm(OpsPage page, ApiTemplate source, Runnable changed,
                    Runnable configure, Runnable fetch, Runnable revoke, Runnable chooseIdentity,
+                   java.util.function.Consumer<Boolean> authorize,
                    java.util.function.Supplier<ServiceBinding> destination, OpsWorkbench owner,
                    java.util.function.Supplier<VariableStore.Scope> scope) {
         this.page = page;
         this.source = source;
         this.changed = changed;
-        rules = new ApiResponseRules(changed);
+        rules = new ApiResponseRules(page,changed);
         variables = new ApiVariables(page,owner,target,scope,
                 () -> snapshot(RequestAddress.parse(target.getText()),RequestDraft.Destination.UNBOUND).inputs(),changed);
         manual = new ApiManualAuth(auth,changed);
+        oauth = new ApiOAuthEditor(page,owner,auth,changed,this::clearToken,authorize);
         cookies = new ApiCookieEditor(page,changed,destination,this::cookieTarget);
         configureLogin = button("api-login-setup","设置取 Token 规则…",configure);
         getToken = button("api-login-fetch","取 Token…",fetch);
@@ -201,7 +204,7 @@ final class ApiRequestForm {
             var custom = field("授权头",tokenName);
             custom.visibleProperty().bind(auth.valueProperty().isEqualTo(Auth.CUSTOM));
             custom.managedProperty().bind(custom.visibleProperty());
-            items.addAll(field("鉴权方式",auth),custom);
+            items.addAll(field("鉴权方式",row(fill(auth),oauth.enabled)),custom);
             manual.appendTo(panel);
         }
         else {
@@ -213,6 +216,7 @@ final class ApiRequestForm {
             });
             description.setId("api-auth-description");
             items.add(description);
+            if (source.auth()==Auth.BEARER) items.add(oauth.enabled);
         }
         boolean usesToken = source == null || source.auth().token();
         boolean signed = source == null || source.signing().algorithm() != SignatureRule.Algorithm.NONE;
@@ -220,15 +224,22 @@ final class ApiRequestForm {
         var expiresField = field("到期时间",expiration);
         var keyField = field("签名密钥",secret);
         for (var row : List.of(tokenField,expiresField)) {
-            row.visibleProperty().bind(auth.valueProperty().isEqualTo(Auth.BEARER).or(auth.valueProperty().isEqualTo(Auth.CUSTOM)));
+            row.visibleProperty().bind(auth.valueProperty().isEqualTo(Auth.BEARER).or(auth.valueProperty().isEqualTo(Auth.CUSTOM))
+                    .and(oauth.enabled.selectedProperty().not()));
             row.managedProperty().bind(row.visibleProperty());
         }
         var enabled = signing.enabled();
         keyField.visibleProperty().bind(enabled);
         keyField.managedProperty().bind(keyField.visibleProperty());
         enabled.addListener((o,was,active) -> { if (!active) secret.clear(); });
+        if (source==null || source.auth()==Auth.BEARER) items.add(oauth.view());
         items.addAll(tokenField,expiresField);
-        if (source != null && usesToken) items.addAll(wrap(configureLogin,getToken,revokeLogin),loginStatus);
+        if (source != null && usesToken) {
+            var customLogin=new javafx.scene.layout.VBox(6,wrap(configureLogin,getToken,revokeLogin),loginStatus);
+            customLogin.visibleProperty().bind(oauth.enabled.selectedProperty().not());
+            customLogin.managedProperty().bind(customLogin.visibleProperty());
+            items.add(customLogin);
+        }
         items.add(keyField);
         if (usesToken || signed) {
             var forget = button("api-forget-auth","清除会话凭据",this::clearSecrets);
@@ -273,7 +284,10 @@ final class ApiRequestForm {
                         +(grant.profile().bodyType() == BodyType.FORM ? "URL 表单" : "JSON")+" · "+tokenSource());
     }
 
-    String tokenSource() { return issued == null ? "手工填写" : "本页鉴权接口 · 不回显"; }
+    String tokenSource() {
+        if (oauth.selected()) return "OAuth 2.0 · 仅本页 · 不回显";
+        return issued == null ? "手工填写" : "本页鉴权接口 · 不回显";
+    }
     boolean expiring() { return expiring; }
 
     void clearToken() {
@@ -322,7 +336,7 @@ final class ApiRequestForm {
         var now = Instant.now();
         if (!now.isBefore(until)) {
             expiring = true;
-            try { clearToken(); }
+            try { clearToken(); oauth.expired(); }
             finally { expiring = false; }
             if (!page.busy()) page.warning("本页 Token 已到期并清除。请手动更新，不会自动重发。");
         } else {
@@ -333,6 +347,7 @@ final class ApiRequestForm {
     }
 
     private void clearAuthorization() {
+        oauth.reset();
         clearToken();
         manual.clear();
         secret.setText("");
@@ -347,7 +362,7 @@ final class ApiRequestForm {
 
     boolean changeOrigin(boolean splitAddress,RequestDraft definition) {
         variables.reset();
-        boolean hadSecrets = issued != null || !token.getText().isEmpty() || !secret.getText().isEmpty()
+        boolean hadSecrets = oauth.hasSecrets() || issued != null || !token.getText().isEmpty() || !secret.getText().isEmpty()
                 || manual.filled() || cookies.hasState();
         boolean hadUploads = message.clearUploads();
         clearSecrets();
@@ -541,9 +556,17 @@ final class ApiRequestForm {
     Authorization authorization(ServiceBinding service, RequestRecipe request) {
         var plan = cookies.plan(service,request.target());
         if (!request.auth().portable()) return manual.read(secret.getText()).withCookies(plan);
+        if (oauth.selected()) {
+            var session=oauth.session();
+            if (request.auth()!=Auth.BEARER || issued==null || session==null || !session.current()) {
+                throw new IllegalArgumentException("请先在鉴权页取得有效的 OAuth 令牌");
+            }
+            session.checkRequest(service,request);
+        }
         Instant until = expires();
         if (until != null && !Instant.now().isBefore(until)) {
             clearToken();
+            oauth.expired();
             throw new IllegalArgumentException("Token 已过期并清除，请手动更新");
         }
         return new Authorization(issued != null ? issued.value() : token.getText(),secret.getText(),until).withCookies(plan);
