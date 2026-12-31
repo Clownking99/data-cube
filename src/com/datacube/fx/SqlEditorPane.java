@@ -135,7 +135,7 @@ public final class SqlEditorPane implements AutoCloseable {
     private final Label completionNotice = new Label();
 
     private final VBox root = new VBox(8);
-    private final VBox workspaceContent = new VBox(8);
+    private final VBox workspaceContent = new VBox(3);
     private CodeArea editorArea;
     private SqlFindBar findBar;
     private SqlPanelLayout panelLayout;
@@ -173,7 +173,7 @@ public final class SqlEditorPane implements AutoCloseable {
     private TableView<ObservableList<Object>> resultTable;
     private QueryResult displayedResult;
     private TextArea planArea;
-    private TitledPane resultPane;
+    private BorderPane resultPane;
     private Label statusLabel;
     private TextField schemaField;
     private final Button executeCurrentBtn = new Button();
@@ -1049,14 +1049,27 @@ public final class SqlEditorPane implements AutoCloseable {
 
     private void build() {
         root.getStyleClass().add("workspace-sql");
-        workspaceContent.setPadding(new Insets(10, 14, 8, 14));
-        workspaceContent.setMinWidth(0);
+        workspaceContent.setPadding(new Insets(5, 9, 3, 9));
         root.setStyle("-fx-font-family: 'Microsoft YaHei', 'Segoe UI', sans-serif; -fx-font-size: 13px;");
-        panelLayout = new SqlPanelLayout(editor(), resultContainer(),
+        var editor = editor();
+        var results = resultContainer();
+        panelLayout = new SqlPanelLayout(editor, results,
                 () -> !draftEditingBlocked() && !admission.closing() && !resourcesClosing.get()
                         && !tasks.isClosed() && !uiFinalized.get() && !root.isDisabled()
                         && (fileController == null || !fileController.isBusy()),
                 () -> { autoComplete.hide(); goToLineBar.hide(false); findBar.hide(false); });
+        results.getChildren().addFirst(resultHeader());
+        var sideBySide = panelLayout.node().orientationProperty().isEqualTo(javafx.geometry.Orientation.HORIZONTAL);
+        editor.minWidthProperty().bind(javafx.beans.binding.Bindings.when(sideBySide).then(330).otherwise(0));
+        results.minWidthProperty().bind(javafx.beans.binding.Bindings.when(sideBySide).then(410).otherwise(0));
+        // Allow the outer viewport to scroll if the two panels no longer fit side by side.
+        workspaceContent.minWidthProperty().bind(javafx.beans.binding.Bindings.when(sideBySide)
+                .then(Region.USE_COMPUTED_SIZE).otherwise(0));
+        panelLayout.sizeForResults(() -> {
+            if (resultPane.getCenter() == planArea) return Integer.MAX_VALUE;
+            if (resultTable.getColumns().isEmpty()) return -1;
+            return displayedResult != null ? displayedResult.rows.size() : resultTable.getItems().size();
+        });
         workspaceContent.getChildren().addAll(toolbar(), panelLayout.node(), statusBar());
         VBox.setVgrow(panelLayout.node(), Priority.ALWAYS);
         // Keep minimum editor/result sizes; short windows can scroll to every control.
@@ -1073,14 +1086,15 @@ public final class SqlEditorPane implements AutoCloseable {
 
     private Node toolbar() {
         root.getProperties().put(SQL_EDITOR_OWNER,this);
-        FlowPane primary = new FlowPane(12, 6);
+        FlowPane primary = new FlowPane(10, 3);
         primary.setId("sql-primary-toolbar");
         primary.setAlignment(Pos.CENTER_LEFT);
 
         schemaField = new TextField();
         schemaField.textProperty().addListener((obs, before, after) -> completionLookup.invalidate());
         schemaField.setPromptText("schema（可选）");
-        schemaField.setPrefWidth(160);
+        schemaField.setPrefWidth(135);
+        schemaField.setId("sql-schema");
 
         saveSqlFileBtn = new Button("保存 SQL");
         saveSqlFileBtn.setId("sql-file-save");
@@ -1107,6 +1121,7 @@ public final class SqlEditorPane implements AutoCloseable {
         executeCurrentBtn.textProperty().bind(editorScopeBar.currentLabelProperty());
         executeCurrentBtn.setOnAction(e -> onExecute(true));
         executeBtn.getStyleClass().add("ops-primary");
+        WorkspaceIcon.SQL.on(executeBtn);
         executeBtn.setOnAction(e -> onExecute());
 
         explainBtn = new Button("执行计划");
@@ -1130,18 +1145,6 @@ public final class SqlEditorPane implements AutoCloseable {
             statusLabel.setText("就绪");
         });
 
-        exportResultBtn = new MenuButton("导出结果");
-        exportResultBtn.setDisable(true);
-        for (Format fmt : Format.values()) {
-            MenuItem item = new MenuItem(fmt.label);
-            item.setOnAction(e -> exportAs(fmt));
-            exportResultBtn.getItems().add(item);
-        }
-
-        copyInsertBtn = new Button("复制INSERT");
-        copyInsertBtn.setDisable(true);
-        copyInsertBtn.setOnAction(e -> onCopyInsert());
-
         Button find = new Button("查找");
         find.setId("sql-find");
         find.setOnAction(event -> {
@@ -1151,16 +1154,14 @@ public final class SqlEditorPane implements AutoCloseable {
             findBar.show();
         });
         primary.getChildren().addAll(
-                sqlActionGroup(new Label("Schema"), schemaField),
                 sqlActionGroup(executeBtn, executeCurrentBtn),
                 sqlActionGroup(explainBtn, analyzeCheck),
+                sqlActionGroup(WorkspaceIcon.SEARCH.on(find), formatBtn, formatAction.options(this::oracleContext)),
                 sqlActionGroup(saveSqlFileBtn, saveAsSqlFileBtn, reloadSqlFileBtn),
-                sqlActionGroup(find, formatBtn, clearBtn),
-                sqlActionGroup(panelLayout.menu()),
                 sqlActionGroup(SqlActionMenus.textMenu(shortcuts,
                         indentActions.indentButton(), indentActions.outdentButton(), lineCommentAction.button(),
-                        duplicateLinesAction.button(), moveLinesActions.upButton(), moveLinesActions.downButton())),
-                sqlActionGroup(exportResultBtn, copyInsertBtn));
+                        duplicateLinesAction.button(), moveLinesActions.upButton(), moveLinesActions.downButton()), clearBtn));
+        primary.getChildren().add(sqlActionGroup(panelLayout.menu(), panelLayout.editorZoom()));
 
         environmentBadge = new Label();
         environmentBadge.setId("sql-environment");
@@ -1182,25 +1183,33 @@ public final class SqlEditorPane implements AutoCloseable {
             @Override public JdbcEditorSession.TransactionMode fromString(String text) { return null; }
         });
         transactionModeBox.setTooltip(new Tooltip("选择事务提交方式；手动模式下使用“提交”或“回滚”处理待提交事务。"));
-        transactionModeBox.setPrefWidth(125);
+        transactionModeBox.setPrefWidth(106);
         transactionModeBox.setMinWidth(Region.USE_PREF_SIZE);
         transactionModeBox.setOnAction(e -> onTransactionModeChanged());
         commitBtn = new Button("提交");
         commitBtn.setOnAction(e -> submitTransactionAction(true));
         rollbackBtn = new Button("回滚");
         rollbackBtn.setOnAction(e -> submitTransactionAction(false));
+        var manual = transactionModeBox.valueProperty().isEqualTo(JdbcEditorSession.TransactionMode.MANUAL);
+        for (Button action : List.of(commitBtn, rollbackBtn)) {
+            action.visibleProperty().bind(manual);
+            action.managedProperty().bind(action.visibleProperty());
+        }
         cancelBtn = new Button("取消执行");
         cancelBtn.setOnAction(e -> onCancelExecution());
         transactionStatus = new Label();
         transactionStatus.setStyle("-fx-text-fill: -brand-fg-muted; -fx-font-size: 12px;");
 
-        FlowPane safety = new FlowPane(8, 4,
+        FlowPane safety = new FlowPane(10, 3,
                 connectionBadge, environmentBadge, readOnlyBadge,
+                sqlActionGroup(new Label("Schema"), schemaField),
                 sqlActionGroup(new Label("事务"), transactionModeBox, commitBtn, rollbackBtn),
                 cancelBtn, transactionStatus);
+        connectionBadge.setWrapText(true);
+        connectionBadge.maxWidthProperty().bind(safety.widthProperty().subtract(16));
         safety.setId("sql-session-toolbar");
         safety.setAlignment(Pos.CENTER_LEFT);
-        safety.setPadding(new Insets(5, 8, 5, 8));
+        safety.setPadding(new Insets(3, 8, 3, 8));
         connectionGuidance = new Label();
         connectionGuidance.setId("sql-connection-guidance");
         connectionGuidance.setWrapText(true);
@@ -1209,11 +1218,11 @@ public final class SqlEditorPane implements AutoCloseable {
         connectionGuidance.setMinHeight(javafx.scene.layout.Region.USE_PREF_SIZE);
         connectionHelp.setAlignment(Pos.CENTER_LEFT);
         connectionHelp.getChildren().add(connectionGuidance);
-        return new VBox(6, primary, safety, connectionHelp);
+        return new VBox(3, primary, safety, connectionHelp);
     }
 
     private static HBox sqlActionGroup(Node... actions) {
-        HBox group = new HBox(8, actions);
+        HBox group = new HBox(4, actions);
         group.setAlignment(Pos.CENTER_LEFT);
         // Wrap a whole group instead of squeezing its controls down to ellipses.
         group.setMinWidth(Region.USE_PREF_SIZE);
@@ -1384,7 +1393,8 @@ public final class SqlEditorPane implements AutoCloseable {
         String timeout = snapshot.safety().queryTimeoutSeconds() == 0
                 ? "无超时限制" : snapshot.safety().queryTimeoutSeconds() + " 秒超时";
         if (!snapshot.timeoutSupported()) timeout += "（驱动不支持）";
-        transactionStatus.setText(transactionStateText(snapshot) + " · " + timeout);
+        transactionStatus.setText(snapshot.transactionMode() == JdbcEditorSession.TransactionMode.AUTO_COMMIT
+                ? timeout : transactionStateText(snapshot) + " · " + timeout);
         renderConnectionGuidance();
         setButtonsRunning(busy);
     }
@@ -1409,14 +1419,14 @@ public final class SqlEditorPane implements AutoCloseable {
         };
     }
 
-    private Node editor() {
+    private VBox editor() {
         editorArea = new CodeArea();
         editorArea.setId("sql-editor");
         editorArea.getStyleClass().add("code-area");
         editorArea.setStyle("-fx-font-family: 'Consolas', 'Courier New', monospace; -fx-font-size: 14px;");
         // 行号栏
         editorArea.setParagraphGraphicFactory(LineNumberFactory.get(editorArea));
-        // 语法高亮：文本变化后单遍正则重算样式区间并应用到富文本
+        // 语法高亮：文本变化后单遍重算样式区间并应用到富文本
         editorArea.textProperty().addListener((obs, oldText, newText) -> {
             editorRevision++;
             recoveredUneditedSql = null;
@@ -1471,7 +1481,7 @@ public final class SqlEditorPane implements AutoCloseable {
                         && sessionOperations.snapshot().accepting() && !sessionOperations.snapshot().pending()
                         && (fileController == null || !fileController.isBusy()),
                 () -> { autoComplete.hide(); goToLineBar.hide(false); },
-                () -> applyHighlighting(editorArea.getText()), message -> statusLabel.setText(message),
+                () -> { }, message -> statusLabel.setText(message),
                 edit -> autoComplete.withoutSuggestions(edit));
         autoComplete = new SqlAutoComplete(editorArea, this::completionCandidates, shortcuts);
         autoComplete.setMemberProvider(this::membersFor);
@@ -1491,7 +1501,7 @@ public final class SqlEditorPane implements AutoCloseable {
                 () -> { autoComplete.hide(); findBar.hide(); });
         root.addEventFilter(KeyEvent.KEY_PRESSED, event -> {
             if (resultToolbar != null && displayedResult != null && displayedResult.kind == QueryResult.Kind.QUERY
-                    && resultPane.getContent() == resultTable
+                    && resultPane.getCenter() == resultTable
                     && resultToolbar.handleSearchKey(event, shortcuts.get(ShortcutAction.SQL_FIND).match(event),
                             resultTable, () -> resultViewMenuAllowed(resultStatusRevision))) return;
             if (!draftEditingBlocked() && shortcuts.get(ShortcutAction.SQL_FIND).match(event)) {
@@ -1518,22 +1528,21 @@ public final class SqlEditorPane implements AutoCloseable {
         completionNotice.setId("sql-completion-notice"); completionNotice.setWrapText(true);
         completionNotice.managedProperty().bind(completionNotice.textProperty().isNotEmpty());
         completionNotice.visibleProperty().bind(completionNotice.managedProperty());
-        VBox content = new VBox(findBar.getNode(), goToLineBar.getNode(), scroll, editorScopeBar.getNode(), completionNotice);
+        editorScopeBar.addNotice(completionNotice);
+        VBox content = new VBox(findBar.getNode(), goToLineBar.getNode(), scroll, editorScopeBar.getNode());
         VBox.setVgrow(scroll, Priority.ALWAYS);
-        TitledPane pane = new TitledPane("SQL 编辑器", content);
-        pane.getStyleClass().add("sql-surface");
-        // SplitPane 中不可折叠，改用分隔条调整高度；去除固定 prefHeight 以尊重用户拖拽。
-        pane.setCollapsible(false);
-        pane.setExpanded(true);
-        // TitledPane 默认 maxHeight 受 prefHeight 限制，Vgrow/分隔条无法将其拉高超过
-        // 首选高度；解除上限后分隔条才能自由分配上下两区高度。
-        pane.setMaxHeight(Double.MAX_VALUE);
-        return pane;
+        content.setId("sql-editor-surface");
+        content.setMinWidth(0);
+        editorArea.setAccessibleText("SQL 编辑器");
+        return content;
     }
+
+    private static final int MIN_RESULT_HEIGHT = 100;
 
     private VBox resultContainer() {
         resultTable = new TableView<>();
-        resultTable.setMinHeight(100);
+        resultTable.setId("sql-result-table");
+        resultTable.setMinHeight(MIN_RESULT_HEIGHT);
         resultRowDisplay = new SqlResultRowDisplay(resultTable, this::resultCellViewingAllowed);
         resultColumnMenu = new SqlResultColumnMenu(resultTable, this::resultCellViewingAllowed);
         resultTable.setPlaceholder(new Label("（无结果）"));
@@ -1576,17 +1585,30 @@ public final class SqlEditorPane implements AutoCloseable {
             });
         });
         resultTable.setContextMenu(resultMenu);
-        // 执行计划文本区（等宽、只读、不换行）；与结果表格共用同一 TitledPane，按需切换。
+        // 执行计划文本区（等宽、只读、不换行）；与结果表格共用同一容器，按需切换。
         planArea = new TextArea();
         planArea.setEditable(false);
         planArea.setWrapText(false);
         planArea.setStyle("-fx-font-family: 'Consolas', 'Courier New', monospace; -fx-font-size: 13px;");
-        resultPane = new TitledPane("结果", resultTable);
-        resultPane.getStyleClass().add("sql-surface");
-        resultPane.setCollapsible(false);
-        // 同 editor()：解除 TitledPane 的 prefHeight 上限，使其在 VBox 中随 Vgrow 填满可用
-        // 空间（否则结果表只占 TableView 首选高度，下方留大片空白）。
+        resultPane = new BorderPane(resultTable);
+        resultPane.setId("sql-result-surface");
+        resultPane.visibleProperty().bind(javafx.beans.binding.Bindings.isNotEmpty(resultTable.getColumns())
+                .or(resultPane.centerProperty().isEqualTo(planArea)));
+        resultPane.managedProperty().bind(resultPane.visibleProperty());
         resultPane.setMaxHeight(Double.MAX_VALUE);
+        exportResultBtn = new MenuButton("导出结果");
+        exportResultBtn.setDisable(true);
+        for (Format fmt : Format.values()) {
+            MenuItem item = new MenuItem(fmt.label);
+            item.setOnAction(e -> exportAs(fmt));
+            exportResultBtn.getItems().add(item);
+        }
+
+        copyInsertBtn = new Button("复制INSERT");
+        copyInsertBtn.setDisable(true);
+        copyInsertBtn.setOnAction(e -> onCopyInsert());
+        copyInsertBtn.setId("sql-result-copy-insert");
+        exportResultBtn.setId("sql-result-export");
         resultToolbar = new SqlResultToolbar(new SqlResultToolbar.Actions(
                 text -> {
                     resultFilterState.setSearchText(text);
@@ -1599,6 +1621,7 @@ public final class SqlEditorPane implements AutoCloseable {
                 this::copyResultSelection, () -> {
                     if (resultViewMenuAllowed(resultStatusRevision)) showResultCell();
                 }), resultColumnMenu.getNode(), resultRowDisplay.getNode());
+        resultToolbar.addQueryActions(exportResultBtn, copyInsertBtn);
         configureResultViewMenu();
         renderResultFilterToolbar();
         batchResults = new SqlBatchResults(this::resultCellViewingAllowed, this::showBatchSelection);
@@ -1606,25 +1629,65 @@ public final class SqlEditorPane implements AutoCloseable {
         batchResults.onClear(() -> { batchViews.clear(); displayedChoice = null; });
         pinnedResults = new SqlPinnedResults(this::pinnedResultViewingAllowed, this::canPinCurrentResult, this::pinCurrentResult);
         scriptDetails = new SqlScriptDetails(resultTable, this::resultCellViewingAllowed, batchResults::selectResult);
-        VBox box = new VBox(batchResults.getNode(), pinnedResults.getNode(), resultToolbar.getNode(), scriptDetails.getNode(), resultPane);
+        VBox box = new VBox(2, resultToolbar.getNode(), scriptDetails.getNode(), resultPane) {
+            // SplitPaneSkin also asks for a height without passing the available wrapping width.
+            @Override protected double computeMinHeight(double width) {
+                return super.computeMinHeight(width < 0 && getWidth() > 0 ? getWidth() : width);
+            }
+        };
+        box.setId("sql-results");
+        box.setMinWidth(0);
         VBox.setVgrow(resultPane, Priority.ALWAYS);
         return box;
+    }
+
+    private Node resultHeader() {
+        Label title = new Label();
+        title.textProperty().bind(javafx.beans.binding.Bindings.when(resultPane.visibleProperty())
+                .then(javafx.beans.binding.Bindings.when(resultPane.centerProperty().isEqualTo(planArea))
+                        .then("执行计划").otherwise("结果")).otherwise("暂无结果"));
+        title.setId("sql-result-title");
+        title.visibleProperty().bind(batchResults.getNode().visibleProperty().not());
+        title.managedProperty().bind(title.visibleProperty());
+        title.setMaxWidth(Double.MAX_VALUE);
+        HBox.setHgrow(title, Priority.ALWAYS);
+        HBox.setHgrow(batchResults.getNode(), Priority.ALWAYS);
+        var actions = sqlActionGroup(panelLayout.fitButton(), panelLayout.resultsZoom());
+        var pins = pinnedResults.getNode();
+        var tools = new FlowPane(5, 2, pins, actions) {
+            @Override protected double computePrefWidth(double height) {
+                return Math.ceil(actions.prefWidth(-1)) + (pins.isManaged() ? Math.ceil(pins.prefWidth(-1)) + 7 : 0);
+            }
+        };
+        tools.setAlignment(Pos.TOP_RIGHT);
+        tools.setMinHeight(Region.USE_PREF_SIZE);
+        var header = new HBox(8, title, batchResults.getNode(), tools);
+        // Wrap the utility buttons before the result selector loses its label.
+        tools.minWidthProperty().bind(javafx.beans.binding.Bindings.when(header.widthProperty().lessThan(570))
+                .then(210).otherwise(Region.USE_PREF_SIZE));
+        tools.maxWidthProperty().bind(javafx.beans.binding.Bindings.max(210, header.widthProperty().subtract(196)));
+        header.setFillHeight(false);
+        header.setId("sql-result-strip");
+        header.setAlignment(Pos.TOP_LEFT);
+        header.setMinHeight(Region.USE_PREF_SIZE);
+        return header;
     }
 
     private Node statusBar() {
         statusLabel = new Label("就绪");
         statusLabel.setStyle("-fx-text-fill: -brand-fg-muted; -fx-font-size: 12px;");
         statusLabel.textProperty().addListener((observable, before, after) -> resultStatusRevision++);
+        statusLabel.setId("sql-feedback");
+        statusLabel.setWrapText(true);
         HBox box = new HBox(statusLabel);
-        box.setPadding(new Insets(4, 0, 0, 0));
+        box.visibleProperty().bind(statusLabel.textProperty().isNotEmpty()
+                .and(statusLabel.textProperty().isNotEqualTo("就绪"))
+                .and(batchResults.covers(statusLabel).not()));
+        box.managedProperty().bind(box.visibleProperty());
         return box;
     }
 
-    private void onFormat() {
-        formatAction.apply();
-    }
-
-    /** 依据当前文本重算并应用语法高亮样式区间（供文本监听与美化后复用）。 */
+    /** 美化等文本操作通过同一个文本监听器刷新高亮，避免重复扫描。 */
     private void applyHighlighting(String text) {
         editorArea.setStyleSpans(0, SqlHighlighter.compute(text));
     }
@@ -2129,8 +2192,7 @@ public final class SqlEditorPane implements AutoCloseable {
 
     /** 将结果区切回表格视图。 */
     private void useTable() {
-        if (resultPane.getContent() != resultTable) resultPane.setContent(resultTable);
-        resultPane.setText("结果");
+        if (resultPane.getCenter() != resultTable) resultPane.setCenter(resultTable);
     }
 
     private void onAddResultFilterCondition() {
@@ -2340,7 +2402,7 @@ public final class SqlEditorPane implements AutoCloseable {
         return !admission.closing() && !resourcesClosing.get() && !uiFinalized.get() && !tasks.isClosed()
                 && !root.isDisabled() && !resultTable.isDisabled() && (!running || incrementalBrowsing)
                 && sessionOperations.snapshot().accepting() && (!sessionOperations.snapshot().pending() || incrementalBrowsing)
-                && resultPane.getContent() == resultTable;
+                && resultPane.getCenter() == resultTable;
     }
 
     private boolean pinnedResultViewingAllowed() {
@@ -2603,8 +2665,7 @@ public final class SqlEditorPane implements AutoCloseable {
 
     /** 将结果区切到执行计划文本视图。 */
     private void usePlan() {
-        if (resultPane.getContent() != planArea) resultPane.setContent(planArea);
-        resultPane.setText("结果（执行计划）");
+        if (resultPane.getCenter() != planArea) resultPane.setCenter(planArea);
     }
 
     private void showError(String msg, long elapsed) {
@@ -2720,7 +2781,7 @@ public final class SqlEditorPane implements AutoCloseable {
                 resultTable.getColumns().get(0).setPrefWidth(50); resultTable.getColumns().get(1).setPrefWidth(90);
                 resultTable.getColumns().get(2).setPrefWidth(90); resultTable.getColumns().get(3).setPrefWidth(300);
                 resultTable.getColumns().get(4).setPrefWidth(320);
-                scriptDetails.display(report); resultPane.setText("结果 · 执行概览");
+                scriptDetails.display(report);
             } else {
                 var outcome = selection.outcome();
                 if (saved == null) {
@@ -2733,7 +2794,6 @@ public final class SqlEditorPane implements AutoCloseable {
                         if (displayedChoice == selection && !uiFinalized.get()) saved.table().restoreScroll(resultTable);
                     });
                 }
-                resultPane.setText("结果 · 语句 #" + outcome.index());
             }
             statusLabel.setText(report.summary());
             statusLabel.setStyle("-fx-text-fill: " + (report.hasFailures() ? "-status-error" : "-status-ok") + "; -fx-font-size: 12px;");
@@ -2811,6 +2871,9 @@ public final class SqlEditorPane implements AutoCloseable {
         }
         useTable();
         if (rebuildColumns) {
+            // A one-row answer needs the header, one row and space for a horizontal scrollbar.
+            // Use the loaded count so search and filter edits never push the divider around.
+            resultTable.setMinHeight(active.rows.size() <= 1 ? 72 : MIN_RESULT_HEIGHT);
             resultTable.getColumns().add(buildSeqColumn());
             List<String> labels = orderedLabels(active);
             List<String> comments = active.columnComments;
@@ -2866,6 +2929,7 @@ public final class SqlEditorPane implements AutoCloseable {
         resultFilterState.clearAll();
         lastQuerySql = null;
         displayedResult = null;
+        resultTable.setMinHeight(MIN_RESULT_HEIGHT);
         renderResultFilterToolbar();
     }
 

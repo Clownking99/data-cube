@@ -82,12 +82,12 @@ class SqlPanelLayoutIntegrationTest {
         }
     }
 
-    @Test void layoutMenuOffersThreeModesOnRealSqlFileTab() throws Exception {
+    @Test void layoutMenuOffersFourModesOnRealSqlFileTab() throws Exception {
         try (var f = new Fixture()) {
             FxUiTestSupport.call(() -> {
                 MenuButton menu = (MenuButton) f.root.lookup("#sql-layout");
                 assertNotNull(menu, "SQL tabs need an always reachable layout menu");
-                assertEquals(java.util.List.of("上下分屏", "仅看 SQL", "仅看结果"),
+                assertEquals(java.util.List.of("上下分屏", "左右分屏", "仅看 SQL", "仅看结果"),
                         menu.getItems().stream().map(javafx.scene.control.MenuItem::getText).toList());
                 return null;
             });
@@ -294,11 +294,11 @@ class SqlPanelLayoutIntegrationTest {
         try (var f = new Fixture()) {
             FxUiTestSupport.call(() -> {
                 var plan = (TextArea) field(f.pane, "planArea");
-                var resultPane = (TitledPane) field(f.pane, "resultPane");
-                plan.setText("Synthetic plan\n  scan demo"); resultPane.setContent(plan);
+                var resultPane = (javafx.scene.layout.BorderPane) field(f.pane, "resultPane");
+                plan.setText("Synthetic plan\n  scan demo"); resultPane.setCenter(plan);
                 plan.selectRange(0, 9);
                 f.choose(EDITOR); f.choose(RESULTS); f.choose(SPLIT);
-                assertSame(plan, resultPane.getContent()); assertEquals("Synthetic plan\n  scan demo", plan.getText());
+                assertSame(plan, resultPane.getCenter()); assertEquals("Synthetic plan\n  scan demo", plan.getText());
                 assertEquals("Synthetic", plan.getSelectedText());
                 return null;
             });
@@ -361,6 +361,8 @@ class SqlPanelLayoutIntegrationTest {
                         ThemeManager.class.getResource("theme-base.css").toExternalForm(),
                         ThemeManager.class.getResource("theme-" + theme + ".css").toExternalForm());
                 f.root.resize(width, 850); f.root.applyCss(); f.root.layout();
+                // A fresh tab now reserves only the slim empty-result header. Measure a populated split.
+                f.showRows(); f.root.applyCss(); f.root.layout();
                 var layout = f.layout(); var editor = layout.node().getItems().get(0); var results = layout.node().getItems().get(1);
                 double editorHeight = editor.getBoundsInParent().getHeight(), resultsHeight = results.getBoundsInParent().getHeight();
                 layout.node().setDividerPositions(0.46); f.root.layout();

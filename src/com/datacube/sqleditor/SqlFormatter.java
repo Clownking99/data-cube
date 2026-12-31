@@ -2,6 +2,7 @@ package com.datacube.sqleditor;
 
 import java.util.ArrayDeque;
 import java.util.ArrayList;
+import java.util.BitSet;
 import java.util.Deque;
 import java.util.List;
 import java.util.Locale;
@@ -33,8 +34,13 @@ public final class SqlFormatter {
 
     private SqlFormatter() {}
 
+    /** SMART groups short fields, COLUMNS keeps one item per line, CLASSIC preserves the original layout. */
+    public enum Style { SMART, COLUMNS, CLASSIC }
+
     /** PL/SQL Developer 风格的对齐列宽：主子句前导关键字右对齐至此列（= "SELECT" 长度）。 */
     private static final int RIVER = 6;
+    static final int TARGET_WIDTH = 96;
+    private static final Set<String> PREDICATE_LEADS = Set.of("WHERE", "HAVING", "ON", "AND", "OR", "NOT");
 
     /** 与编辑器结果上限一致；先限制生成缓冲区，避免缩进膨胀后才检查结果。 */
     private static final int MAX_OUTPUT_LENGTH = 8 * 1024 * 1024;
@@ -70,104 +76,52 @@ public final class SqlFormatter {
     /** JOIN 短语的引导词（其后的 OUTER / JOIN 续接同一行）。 */
     private static final Set<String> JOIN_LEAD = Set.of("INNER", "LEFT", "RIGHT", "FULL", "CROSS");
 
+    /** Only expand familiar function names when followed by a call, never qualified identifiers. */
+    private static final Set<String> FUNCTIONS = Set.of(
+            "COUNT", "SUM", "AVG", "MIN", "MAX", "COALESCE", "CAST",
+            "NVL", "NVL2", "DECODE", "TO_DATE", "TO_CHAR", "TO_NUMBER", "TO_TIMESTAMP", "TRUNC",
+            "ABS", "ROUND", "SUBSTR", "INSTR", "REPLACE", "TRIM", "LOWER", "UPPER", "LENGTH", "LISTAGG",
+            "ROW_NUMBER", "RANK", "DENSE_RANK", "LEAD", "LAG", "FIRST_VALUE", "LAST_VALUE",
+            "STRING_AGG", "DATE_TRUNC", "NULLIF", "CONCAT", "GREATEST", "LEAST");
+
+    /** Uppercase builtin names shared with syntax highlighting. Requires a call site. */
+    public static boolean isBuiltinFunction(String upper) { return FUNCTIONS.contains(upper); }
+
     /**
      * 美化 SQL 脚本；引用/注释未闭合或数值 token 边界不明确时整段保留原文。
      * @throws IllegalArgumentException 生成缓冲区超过 8 Mi UTF-16 单元，不返回部分结果
      */
     public static String format(String sql) {
+        return format(sql, Style.CLASSIC);
+    }
+
+    public static String format(String sql, Style style) {
+        java.util.Objects.requireNonNull(style, "style");
         if (sql == null || sql.isBlank()) return sql;
-        List<String> tokens = tokenize(sql);
+        var newLines = new BitSet();
+        List<String> tokens = tokenize(sql, newLines);
         if (tokens == null || tokens.isEmpty()) return sql;
-        return new Renderer(tokens).render();
+        return new Renderer(tokens, style, newLines).render();
     }
 
     // ---------------------------------------------------------------- 分词
 
     /** 返回 null 表示词法边界不完整或不明确，调用方应保留整段原文。 */
-    private static List<String> tokenize(String sql) {
+    private static List<String> tokenize(String sql, BitSet newLines) {
         List<String> out = new ArrayList<>();
         int i = 0, n = sql.length();
         while (i < n) {
             char c = sql.charAt(i);
-            if (Character.isWhitespace(c)) { i++; continue; }
-            // 行注释 --...
-            if (c == '-' && i + 1 < n && sql.charAt(i + 1) == '-') {
-                int j = i + 2;
-                while (j < n && sql.charAt(j) != '\n' && sql.charAt(j) != '\r') j++;
-                out.add(sql.substring(i, j));
-                i = j;
+            if (Character.isWhitespace(c)) {
+                if (c == '\n' || c == '\r') newLines.set(out.size());
+                i++;
                 continue;
             }
-            // 块注释 /* ... */
-            if (c == '/' && i + 1 < n && sql.charAt(i + 1) == '*') {
-                int j = readBlockComment(sql, i);
-                if (j < 0) return null;
-                out.add(sql.substring(i, j));
-                i = j;
-                continue;
-            }
-            // PostgreSQL dollar-quoted strings: keep the body opaque, including semicolons
-            // and SQL-looking words. A missing terminator leaves the whole input untouched.
-            if (c == '$') {
-                int j = readDollarQuoted(sql, i);
-                if (j < 0) return null;
-                if (j > i) {
-                    out.add(sql.substring(i, j));
-                    i = j;
-                    continue;
-                }
-            }
-            // Oracle q / nq literals: paired or repeated user-selected delimiters.
-            int qStart = i;
-            if ((c == 'n' || c == 'N') && i + 2 < n
-                    && (sql.charAt(i + 1) == 'q' || sql.charAt(i + 1) == 'Q')) qStart++;
-            char q = sql.charAt(qStart);
-            if ((q == 'q' || q == 'Q') && qStart + 1 < n && sql.charAt(qStart + 1) == '\'') {
-                int j = readOracleQuoted(sql, qStart);
-                if (j < 0) return null;
-                out.add(sql.substring(i, j));
-                i = j;
-                continue;
-            }
-            // Keep literal prefixes attached. Only explicit E strings enable backslash escapes;
-            // ordinary strings use standard doubled quotes, not session-dependent settings.
-            if ("eEnNbBxX".indexOf(c) >= 0 && i + 1 < n && sql.charAt(i + 1) == '\'') {
-                int j = readStringLiteral(sql, i + 1, c == 'e' || c == 'E');
-                if (j < 0) return null;
-                out.add(sql.substring(i, j));
-                i = j;
-                continue;
-            }
-            if ((c == 'u' || c == 'U') && i + 2 < n && sql.charAt(i + 1) == '&'
-                    && (sql.charAt(i + 2) == '\'' || sql.charAt(i + 2) == '"')) {
-                int j = sql.charAt(i + 2) == '\''
-                        ? readStringLiteral(sql, i + 2, false) : readQuoted(sql, i + 2, '"');
-                if (j < 0) return null;
-                out.add(sql.substring(i, j));
-                i = j;
-                continue;
-            }
-            // 单引号字符串（'' 转义）
-            if (c == '\'') {
-                int j = readStringLiteral(sql, i, false);
-                if (j < 0) return null;
-                out.add(sql.substring(i, j));
-                i = j;
-                continue;
-            }
-            // 双引号标识符（"" 转义）
-            if (c == '"') {
-                int j = readQuoted(sql, i, '"');
-                if (j < 0) return null;
-                out.add(sql.substring(i, j));
-                i = j;
-                continue;
-            }
-            if (c == '`') {
-                int j = readQuoted(sql, i, '`');
-                if (j < 0) return null;
-                out.add(sql.substring(i, j));
-                i = j;
+            int regionEnd = SqlTextRegions.endAt(sql, i, true);
+            if (regionEnd < 0) return null;
+            if (regionEnd > i) {
+                out.add(sql.substring(i, regionEnd));
+                i = regionEnd;
                 continue;
             }
             // Bind variables are one token so Oracle :name / :1 never becomes ": name".
@@ -282,49 +236,6 @@ public final class SqlFormatter {
         return value >= 0 && value < radix;
     }
 
-    private static int readBlockComment(String sql, int start) {
-        int depth = 1;
-        int j = start + 2;
-        while (j + 1 < sql.length()) {
-            if (sql.charAt(j) == '/' && sql.charAt(j + 1) == '*') {
-                depth++;
-                j += 2;
-            } else if (sql.charAt(j) == '*' && sql.charAt(j + 1) == '/') {
-                j += 2;
-                if (--depth == 0) return j;
-            } else {
-                j++;
-            }
-        }
-        return -1;
-    }
-
-    /** 0 = 非 dollar 引用，-1 = 已识别起始分隔符但未闭合，其余为结束位置。 */
-    private static int readDollarQuoted(String sql, int start) {
-        int n = sql.length();
-        int j = start + 1;
-        if (j < n && sql.charAt(j) != '$'
-                && !Character.isLetter(sql.charAt(j)) && sql.charAt(j) != '_') return 0;
-        while (j < n && (Character.isLetterOrDigit(sql.charAt(j)) || sql.charAt(j) == '_')) j++;
-        if (j >= n || sql.charAt(j) != '$') return 0;
-        String delimiter = sql.substring(start, j + 1);
-        int end = sql.indexOf(delimiter, j + 1);
-        return end < 0 ? -1 : end + delimiter.length();
-    }
-
-    private static int readOracleQuoted(String sql, int start) {
-        int n = sql.length();
-        if (start + 2 >= n) return -1;
-        char open = sql.charAt(start + 2);
-        if (Character.isWhitespace(open)) return -1;
-        char close = switch (open) {
-            case '[' -> ']'; case '{' -> '}'; case '(' -> ')'; case '<' -> '>';
-            default -> open;
-        };
-        int end = sql.indexOf(close + "'", start + 3);
-        return end < 0 ? -1 : end + 2;
-    }
-
     /**
      * Scan a complete operator run once, stopping before comment openers.
      * PostgreSQL separates trailing +/- unless a non-SQL operator character occurs.
@@ -356,55 +267,6 @@ public final class SqlFormatter {
     private static boolean isOperatorCharacter(char c) {
         // Backticks retain the existing quoted-identifier interpretation in this dialect-neutral formatter.
         return "+-*/<>=~!@#%^&|?".indexOf(c) >= 0;
-    }
-
-    /** PostgreSQL 续接字符串必须保留片段间的换行，并继承首段的 E 转义模式。 */
-    private static int readStringLiteral(String sql, int start, boolean backslashEscapes) {
-        int end = readQuoted(sql, start, '\'', backslashEscapes);
-        while (end >= 0) {
-            int next = end;
-            boolean hasLineBreak = false;
-            while (next < sql.length()) {
-                char c = sql.charAt(next);
-                if (Character.isWhitespace(c)) {
-                    hasLineBreak |= c == '\n' || c == '\r';
-                    next++;
-                } else if (sql.startsWith("--", next)) {
-                    // PostgreSQL allows line comments between continued fragments.
-                    // Block comments do not belong to its quote-continuation rule.
-                    next += 2;
-                    while (next < sql.length() && sql.charAt(next) != '\n'
-                            && sql.charAt(next) != '\r') next++;
-                } else {
-                    break;
-                }
-            }
-            if (!hasLineBreak || next >= sql.length() || sql.charAt(next) != '\'') return end;
-            end = readQuoted(sql, next, '\'', backslashEscapes);
-        }
-        return -1;
-    }
-
-    /** 返回收尾引号之后的下标；未闭合返回 -1。 */
-    private static int readQuoted(String s, int start, char q) {
-        return readQuoted(s, start, q, false);
-    }
-
-    private static int readQuoted(String s, int start, char q, boolean backslashEscapes) {
-        int n = s.length();
-        int j = start + 1;
-        while (j < n) {
-            if (backslashEscapes && s.charAt(j) == '\\') {
-                j += 2;
-                continue;
-            }
-            if (s.charAt(j) == q) {
-                if (j + 1 < n && s.charAt(j + 1) == q) { j += 2; continue; } // 转义
-                return j + 1;
-            }
-            j++;
-        }
-        return -1;
     }
 
     // ---------------------------------------------------------------- 排版
@@ -452,7 +314,7 @@ public final class SqlFormatter {
         private final BoundedOutput sb = new BoundedOutput();
         private int indent = 0;        // 当前块河道的前导缩进（顶层为 0）
         private int plainParenDepth = 0; // 普通圆/方括号深度（>0 时挂起子句处理，保持行内）
-        private enum ParenKind { PLAIN, BRACKET, SUBQUERY, WINDOW }
+        private enum ParenKind { PLAIN, BRACKET, SUBQUERY, WINDOW, PREDICATE }
         private record ParenFrame(ParenKind kind, Ctx outer, int closingIndent) {}
         private final Deque<ParenFrame> parenStack = new ArrayDeque<>();
         private int windowDepth;
@@ -488,14 +350,41 @@ public final class SqlFormatter {
             }
         }
 
-        Renderer(List<String> tokens) { this.tokens = tokens; }
+        private final Style style;
+        private final BitSet newLines;
+        private final SqlProjectionLayout projection;
+        Renderer(List<String> tokens, Style style, BitSet newLines) {
+            this.tokens = tokens;
+            this.style = style;
+            this.newLines = newLines;
+            this.projection = style == Style.CLASSIC ? null : new SqlProjectionLayout(tokens, style);
+        }
 
         String render() {
             for (int idx = 0; idx < tokens.size(); idx++) {
                 String tok = tokens.get(idx);
                 String u = tok.toUpperCase(Locale.ROOT);
                 boolean kw = KEYWORDS.contains(u);
-                String out = kw ? u : tok;
+                boolean call = style != Style.CLASSIC && idx + 1 < tokens.size() && tokens.get(idx + 1).equals("(");
+                String out = kw || (call && isBuiltinFunction(u)) ? u : tok;
+
+                if (style != Style.CLASSIC && (tok.startsWith("--") || tok.startsWith("/*"))) {
+                    boolean ownLine = newLines.get(idx);
+                    if (ownLine && !atLineStart) {
+                        sb.append('\n');
+                        atLineStart = true;
+                    }
+                    if (atLineStart && currentColumn() == 0) appendIndent(commentIndent());
+                    emit(tok, true);
+                    // Oracle hints must stay with SELECT. Never put code after a line comment.
+                    if (tok.startsWith("--") || ((ownLine || ",".equals(prev)) && newLines.get(idx + 1))
+                            || (tok.startsWith("/*+") && "SELECT".equals(prev))) {
+                        sb.append('\n');
+                        atLineStart = true;
+                    }
+                    prev = tok;
+                    continue;
+                }
 
                 // 行注释必须结束当前物理行；否则后续 SQL 会被 -- 吞掉，实际语义就会改变。
                 if (tok.startsWith("--")) {
@@ -507,19 +396,30 @@ public final class SqlFormatter {
                 }
 
                 if (kw && handleCase(u)) continue;
+                if (projection != null && "BY".equals(u) && plainParenDepth == 0 && caseIndents.isEmpty()
+                        && (clause.equals("ORDER") || clause.equals("GROUP") || clause.equals("PARTITION"))) {
+                    projection.planKeys(idx + 1, continuation());
+                }
                 if (kw && windowDepth > 0 && plainParenDepth == 0 && caseIndents.isEmpty()
                         && handleWindowClause(u)) continue;
                 // 窗口内只处理窗口子句，不能把 EXCLUDE GROUP 等当作查询级 GROUP BY。
                 boolean clauseActive = plainParenDepth == 0 && windowDepth == 0 && caseIndents.isEmpty();
 
-                if (clauseActive && kw && handleClause(u, out)) continue;
+                if (clauseActive && kw && !(call && (u.equals("LEFT") || u.equals("RIGHT")))
+                        && handleClause(u, out)) {
+                    if (projection != null && u.equals("SELECT")) projection.plan(idx + 1, continuation());
+                    continue;
+                }
                 if (plainParenDepth == 0 && windowDepth == 0 && tok.equals(";")) { endStatement(); continue; }
                 if (plainParenDepth == 0 && caseIndents.isEmpty() && tok.equals(",")
                         && (clause.equals("SELECT") || clause.equals("SET") || clause.equals("WITH")
                         || clause.equals("GROUP") || clause.equals("ORDER") || clause.equals("RETURNING")
                         || windowDepth > 0)) {
                     emit(",", false);
-                    contLine();
+                    if (projection != null && clause.equals("SELECT") && windowDepth == 0) {
+                        projection.plan(idx + 1, continuation());
+                    }
+                    if (projection == null || (!projection.continueAfter(idx) && !trailingComment(idx))) contLine();
                     prev = ",";
                     continue;
                 }
@@ -528,17 +428,59 @@ public final class SqlFormatter {
                 if (tok.equals("[")) { openBracket(); continue; }
                 if (tok.equals("]")) { closeBracket(); continue; }
 
+                if (projection != null && !atLineStart) appendIndent(projection.spacesBefore(idx));
                 emit(out, needsSpaceBeforeToken(tok));
                 prev = out;
             }
             return sb.toString().strip();
         }
 
+        private boolean trailingComment(int comma) {
+            if (comma + 1 >= tokens.size() || newLines.get(comma + 1)) return false;
+            String token = tokens.get(comma + 1);
+            return token.startsWith("--") || token.startsWith("/*") && newLines.get(comma + 2);
+        }
+
+        private int continuation() {
+            if (style == Style.CLASSIC) return indent + RIVER + 1;
+            if (windowDepth > 0) return windowIndent() + switch (clause) {
+                case "PARTITION" -> "PARTITION BY ".length();
+                case "ORDER" -> "ORDER BY ".length();
+                default -> 0;
+            };
+            if (clause.equals("PREDICATE")) return indent;
+            if (clause.equals("WITH")) return indent + "WITH ".length();
+            if (clause.equals("GROUP") || clause.equals("ORDER")) return indent + RIVER + 4;
+            if (clause.equals("ON")) return indent + RIVER + 3;
+            return indent + RIVER + 1;
+        }
+
+        private int commentIndent() {
+            return !caseIndents.isEmpty() ? caseIndents.peek() + 4
+                    : clause.isEmpty() ? indent : continuation();
+        }
+
+        // Look only as far as one line. Quoted content is already a single opaque token.
+        private boolean longPredicate(int open) {
+            if (style == Style.CLASSIC || prev == null || !PREDICATE_LEADS.contains(prev)
+                    || plainParenDepth != 0 || windowDepth != 0 || !caseIndents.isEmpty()) return false;
+            int depth = 1, width = currentColumn() + 2;
+            for (int i = open + 1; i < tokens.size(); i++) {
+                String token = tokens.get(i);
+                if (token.equals(")") && --depth == 0) break;
+                if (token.equals("(")) depth++;
+                width += token.length() + 1;
+                if (width > TARGET_WIDTH) return true;
+            }
+            return false;
+        }
+
         /** 结构化括号隔离外层状态；普通函数/列表括号只增加当前块内的深度。 */
         private void openParen(int idx) {
             boolean subquery = isSubqueryAhead(idx);
             boolean window = "OVER".equalsIgnoreCase(prev);
-            if (subquery || window) {
+            boolean predicate = !subquery && !window && longPredicate(idx);
+            if (subquery || window || predicate) {
                 boolean space = subquery
                         ? !atLineStart && prev != null && !prev.equals("(") && !prev.equals("[")
                         : needsSpaceBeforeOpenParen(idx);
@@ -546,17 +488,32 @@ public final class SqlFormatter {
                 Ctx outer = new Ctx(indent, clause, joinLineOpen, betweenPending, deleteInlineFrom,
                         mergeMode, caseIndents, windowDepth, plainParenDepth);
                 int closingIndent = indent + RIVER;
-                if (subquery) {
-                    indent = caseIndents.isEmpty() ? indent + RIVER + 2
-                            : Math.max(indent + RIVER + 2, caseIndents.peek() + 8);
-                    closingIndent = indent - 2;
-                } else if (!caseIndents.isEmpty()) {
-                    indent = Math.max(indent, caseIndents.peek() + 1);
-                    closingIndent = indent + RIVER;
+                if (predicate) {
+                    closingIndent = continuation();
+                    indent = closingIndent + 4;
+                } else if (subquery) {
+                    if (style == Style.CLASSIC) {
+                        indent = caseIndents.isEmpty() ? indent + RIVER + 2
+                                : Math.max(indent + RIVER + 2, caseIndents.peek() + 8);
+                        closingIndent = indent - 2;
+                    } else {
+                        closingIndent = !caseIndents.isEmpty() ? caseIndents.peek() + 4
+                                : clause.equals("SELECT") ? continuation()
+                                : switch (clause) {
+                                    case "WITH" -> continuation();
+                                    case "FROM", "JOIN" -> indent + 2;
+                                    case "WHERE", "ON", "HAVING", "PREDICATE" -> continuation();
+                                    default -> indent;
+                                };
+                        indent = clause.equals("WITH") ? closingIndent + 4 : Math.max(indent + 4, closingIndent + 2);
+                    }
+                } else {
+                    if (!caseIndents.isEmpty()) indent = Math.max(indent, caseIndents.peek() + 1);
+                    closingIndent = indent + RIVER + (style == Style.CLASSIC ? 0 : 1);
                 }
-                parenStack.push(new ParenFrame(subquery ? ParenKind.SUBQUERY : ParenKind.WINDOW,
-                        outer, closingIndent));
-                clause = "";
+                var kind = predicate ? ParenKind.PREDICATE : subquery ? ParenKind.SUBQUERY : ParenKind.WINDOW;
+                parenStack.push(new ParenFrame(kind, outer, closingIndent));
+                clause = predicate ? "PREDICATE" : "";
                 joinLineOpen = false;
                 betweenPending = false;
                 deleteInlineFrom = false;
@@ -564,7 +521,7 @@ public final class SqlFormatter {
                 // Save the outer stack by reference and give the nested query/window its own.
                 caseIndents = new ArrayDeque<>();
                 plainParenDepth = 0;
-                windowDepth = subquery ? 0 : 1;
+                windowDepth = window && !subquery ? 1 : 0;
                 if (!subquery) {
                     sb.append('\n');
                     atLineStart = true;
@@ -634,6 +591,8 @@ public final class SqlFormatter {
                 if (token.startsWith(":") && !token.equals("::") && !prev.equals(",")
                         && !isOperator(prev) && !KEYWORDS.contains(prev.toUpperCase(Locale.ROOT))) return false;
             }
+            if (style != Style.CLASSIC && prev != null && prev.endsWith(".")
+                    && (token.startsWith("\"") || token.startsWith("`") || token.equals("*"))) return false;
             return needSpaceBefore(prev, token);
         }
 
@@ -664,7 +623,8 @@ public final class SqlFormatter {
                         prev = out;
                         return true;
                     }
-                    startClause(out);
+                    if (style == Style.CLASSIC) startClause(out);
+                    else startAlignedLine(out);
                     clause = "WITH";
                     joinLineOpen = false;
                     prev = out;
@@ -763,6 +723,7 @@ public final class SqlFormatter {
                     prev = out;
                     return true;
                 case "ON":
+                    if (style != Style.CLASSIC && "DISTINCT".equals(prev) && clause.equals("SELECT")) return false;
                     startClause(out); // ON 另起一行，右对齐到河道
                     clause = "ON";
                     joinLineOpen = false;
@@ -776,6 +737,11 @@ public final class SqlFormatter {
                     if (betweenPending && u.equals("AND")) {
                         betweenPending = false;
                         return false; // BETWEEN 的 AND，按普通词行内输出
+                    }
+                    if (clause.equals("PREDICATE")) {
+                        startAlignedLine(out);
+                        prev = out;
+                        return true;
                     }
                     if (clause.equals("WHERE") || clause.equals("HAVING")
                             || clause.equals("ON") || clause.equals("JOIN")) {
@@ -794,7 +760,7 @@ public final class SqlFormatter {
                     }
                     if (LINE_STARTERS.contains(u)) {
                         if (u.equals("UNION") || u.equals("INTERSECT")
-                                || u.equals("EXCEPT") || u.equals("MINUS")) startSetOperator(out);
+                                || u.equals("EXCEPT") || u.equals("MINUS")) startAlignedLine(out);
                         else startClause(out);
                         clause = u;
                         joinLineOpen = false;
@@ -812,7 +778,7 @@ public final class SqlFormatter {
                     if (!caseIndents.isEmpty()) {
                         caseLine(caseIndents.peek() + 8);
                     } else if (atLineStart && sb.length() > 0 && currentColumn() == 0) {
-                        caseLine(indent + RIVER + 1);
+                        caseLine(continuation());
                     }
                     emit("CASE", needSpaceBefore(prev, "CASE"));
                     caseIndents.push(currentColumn() - "CASE".length());
@@ -847,13 +813,16 @@ public final class SqlFormatter {
             atLineStart = true;
         }
 
+        private int windowIndent() { return indent + RIVER + (style == Style.CLASSIC ? 1 : 5); }
+
         /** 窗口定义的主要分区/排序/边界子句各占一行，避免复杂 OVER(...) 挤成一行。 */
         private boolean handleWindowClause(String u) {
             if (!Set.of("PARTITION", "ORDER", "ROWS", "RANGE", "GROUPS", "EXCLUDE").contains(u)) {
                 return false;
             }
             if (!atLineStart) sb.append('\n');
-            appendIndent(indent + RIVER + 1);
+            appendIndent(windowIndent());
+            if (style != Style.CLASSIC) clause = u;
             sb.append(u);
             atLineStart = false;
             prev = u;
@@ -876,13 +845,15 @@ public final class SqlFormatter {
         /** 主子句起新行：前导关键字右对齐到河道列（含当前缩进），形成 PL/SQL 风格的竖直对齐。 */
         private void startClause(String lead) {
             if (sb.length() > 0 && sb.charAt(sb.length() - 1) != '\n') sb.append('\n');
-            int pad = Math.max(0, (indent + RIVER) - lead.length());
+            int offset = style != Style.CLASSIC && (lead.equals("ON")
+                    || clause.equals("ON") && (lead.equals("AND") || lead.equals("OR"))) ? 2 : 0;
+            int pad = Math.max(0, (indent + RIVER + offset) - lead.length());
             appendIndent(pad);
             sb.append(lead);
             atLineStart = false; // 其后内容以空格续接同一行
         }
 
-        private void startSetOperator(String lead) {
+        private void startAlignedLine(String lead) {
             if (sb.length() > 0 && sb.charAt(sb.length() - 1) != '\n') sb.append('\n');
             appendIndent(indent);
             sb.append(lead);
@@ -896,14 +867,16 @@ public final class SqlFormatter {
         /** 列表续行：缩进到河道右侧一格（含当前缩进），使续行与首项左对齐。 */
         private void contLine() {
             sb.append('\n');
-            int spaces = indent + RIVER + 1;
-            appendIndent(spaces);
+            appendIndent(continuation());
             atLineStart = true; // 下一 token 无前导空格
         }
 
         private void emit(String tok, boolean spaceBefore) {
             if (atLineStart) {
                 if (!caseIndents.isEmpty() && currentColumn() == 0) appendIndent(caseIndents.peek() + 4);
+                else if (clause.equals("PREDICATE") && currentColumn() == 0) appendIndent(indent);
+                else if (style != Style.CLASSIC && prev != null && (prev.startsWith("--") || prev.startsWith("/*"))
+                        && currentColumn() == 0) appendIndent(commentIndent());
                 sb.append(tok);
                 atLineStart = false;
             } else {

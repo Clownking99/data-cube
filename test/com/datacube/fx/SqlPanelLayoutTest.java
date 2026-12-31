@@ -43,10 +43,10 @@ class SqlPanelLayoutTest {
             var allowed = new AtomicBoolean(true); var hides = new AtomicInteger();
             try (var layout = new SqlPanelLayout(new VBox(), new VBox(), allowed::get, hides::incrementAndGet)) {
                 layout.select(EDITOR);
-                var stale = (RadioMenuItem) layout.menu().getItems().get(2);
+                var stale = (RadioMenuItem) layout.menu().getItems().get(RESULTS.ordinal());
                 allowed.set(false); stale.setSelected(true); stale.fire();
                 assertEquals(EDITOR, layout.mode()); assertFalse(stale.isSelected());
-                assertTrue(((RadioMenuItem) layout.menu().getItems().get(1)).isSelected());
+                assertTrue(((RadioMenuItem) layout.menu().getItems().get(EDITOR.ordinal())).isSelected());
                 assertEquals(0, hides.get()); assertFalse(layout.revealEditor());
                 allowed.set(true); assertTrue(layout.select(RESULTS));
                 assertTrue(layout.revealEditor()); assertEquals(SPLIT, layout.mode());
@@ -62,9 +62,9 @@ class SqlPanelLayoutTest {
             var hides = new AtomicInteger();
             var layout = new SqlPanelLayout(new VBox(), new VBox(), () -> true, hides::incrementAndGet);
             var root = new VBox(layout.menu(), layout.node()); root.setDisable(true);
-            layout.menu().getItems().get(2).fire(); assertEquals(SPLIT, layout.mode());
+            layout.menu().getItems().get(RESULTS.ordinal()).fire(); assertEquals(SPLIT, layout.mode());
             root.setDisable(false); layout.select(EDITOR); layout.close(); layout.close();
-            layout.menu().getItems().get(2).fire();
+            layout.menu().getItems().get(RESULTS.ordinal()).fire();
             assertEquals(EDITOR, layout.mode()); assertFalse(layout.revealEditor());
             assertTrue(layout.menu().isDisabled()); assertEquals(0, hides.get());
             return null;

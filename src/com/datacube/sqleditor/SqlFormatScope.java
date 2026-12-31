@@ -17,6 +17,10 @@ public final class SqlFormatScope {
         return plan(text, anchor, caret, SqlFormatter::format);
     }
 
+    public static Plan plan(String text, int anchor, int caret, SqlFormatter.Style style) {
+        return plan(text, anchor, caret, sql -> SqlFormatter.format(sql, style));
+    }
+
     static Plan plan(String text, int anchor, int caret, UnaryOperator<String> formatter) {
         Objects.requireNonNull(text, "text"); Objects.requireNonNull(formatter, "formatter");
         if (anchor < 0 || caret < 0 || anchor > text.length() || caret > text.length())

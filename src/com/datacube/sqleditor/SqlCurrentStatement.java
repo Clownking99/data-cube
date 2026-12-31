@@ -18,6 +18,15 @@ public final class SqlCurrentStatement {
     private SqlCurrentStatement() {}
 
     public static Resolution resolve(String text, int caret, boolean oracle) {
+        return resolve(text, caret, oracle, false);
+    }
+
+    /** Format only the statement body. Preserve surrounding comments and their physical line endings. */
+    public static Resolution resolveForFormatting(String text, int caret, boolean oracle) {
+        return resolve(text, caret, oracle, true);
+    }
+
+    private static Resolution resolve(String text, int caret, boolean oracle, boolean bodyOnly) {
         if (text.length() > MAX_CONTEXT_CHARS) return unavailable("文本过大，请明确选中范围执行");
         if (caret < 0 || caret > text.length()) return unavailable("光标位置无效");
         if (!oracle && unsupportedAtomicBody(text)) return unavailable("BEGIN ATOMIC 函数体边界未支持，请明确选中范围执行");
@@ -57,9 +66,11 @@ public final class SqlCurrentStatement {
             if (last.kind() == SqlContextTokens.Kind.WORD && UNFINISHED.contains(last.text().toUpperCase(java.util.Locale.ROOT))
                     || last.kind() == SqlContextTokens.Kind.SYMBOL && ",.+-*/=<>|".contains(last.text()))
                 return unavailable("语句尚未完整，请补齐后执行");
-            int firstLine = line(text, fragment.start()), lastLine = line(text, fragment.end());
-            return new Resolution(new SqlExecutionRange(fragment.start(), fragment.end(), false),
-                    "当前语句：行 " + firstLine + "–" + lastLine + "（" + (fragment.end() - fragment.start()) + " 字符）");
+            int start = bodyOnly ? fragment.start() + tokens.getFirst().start() : fragment.start();
+            int end = bodyOnly ? fragment.start() + last.end() : fragment.end();
+            int firstLine = line(text, start), lastLine = line(text, end);
+            return new Resolution(new SqlExecutionRange(start, end, false),
+                    "当前语句：行 " + firstLine + "–" + lastLine + "（" + (end - start) + " 字符）");
         }
         return unavailable("光标处没有可执行语句");
     }

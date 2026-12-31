@@ -15,6 +15,9 @@ import java.util.concurrent.atomic.AtomicBoolean;
 import javafx.scene.Parent;
 import javafx.scene.Scene;
 import javafx.scene.control.Button;
+import javafx.scene.control.MenuButton;
+import javafx.scene.control.MenuItem;
+import javafx.scene.control.RadioMenuItem;
 import javafx.scene.input.KeyCode;
 import org.fxmisc.richtext.CodeArea;
 import org.junit.jupiter.api.Test;
@@ -26,6 +29,73 @@ import static org.junit.jupiter.api.Assertions.*;
 
 class SqlEditorFormatIntegrationTest {
     @TempDir Path directory;
+
+    @Test void stylesAreExplicitAndEachEditKeepsOneUndoBoundary() throws Exception {
+        String raw = "select h.id as id,h.item_name as item,h.qty n from entries h;";
+        try (var f = new Fixture(raw)) {
+            FxUiTestSupport.call(() -> {
+                assertEquals("智能", f.options().getText());
+                assertTrue(((RadioMenuItem) f.option("smart")).isSelected());
+                for (var style : SqlFormatter.Style.values()) {
+                    var item = (RadioMenuItem) f.option(style.name().toLowerCase(java.util.Locale.ROOT));
+                    item.fire();
+                    assertTrue(item.isSelected());
+                    assertEquals(raw, f.editor.getText());
+                    assertFalse(f.editor.isUndoAvailable());
+                    f.editor.selectAll();
+                    assertEquals("美化选中", f.button().getText());
+                    assertTrue(f.option("current").isDisable());
+                    f.button().fire();
+                    assertEquals(SqlFormatter.format(raw, style), f.editor.getSelectedText());
+                    f.editor.moveTo(0);
+                    assertEquals("美化全文", f.button().getText());
+                    assertFalse(f.option("current").isDisable());
+                    f.editor.undo();
+                    assertEquals(raw, f.editor.getText());
+                    assertFalse(f.editor.isUndoAvailable());
+                    assertFalse(f.document().dirty());
+                }
+                return null;
+            });
+            assertEquals(raw, Files.readString(f.file));
+            f.assertOffline();
+        }
+    }
+
+    @Test void currentStatementNeverExpandsToNeighboursOrAnExistingSelection() throws Exception {
+        String first = "select untouched from keep_it;";
+        String target = "select a.id,a.name,a.qty from items a where id=:id";
+        String last = "select other from keep_it;";
+        String raw = first + "\r\n-- 标题\n" + target + ";\r\n" + last;
+        try (var f = new Fixture(raw)) {
+            FxUiTestSupport.call(() -> {
+                int comment = f.editor.getText().indexOf("标题");
+                f.editor.moveTo(comment);
+                f.option("current").fire();
+                assertEquals(raw, f.document().physicalText());
+                int pos = f.editor.getText().indexOf("a.name");
+                f.editor.selectRange(pos + 3, pos);
+                f.option("current").getOnAction().handle(new javafx.event.ActionEvent());
+                assertEquals(raw, f.document().physicalText());
+                assertFalse(f.editor.isUndoAvailable());
+                f.editor.moveTo(pos);
+                f.option("current").fire();
+                String actual = f.editor.getText();
+                assertEquals(first + "\n-- 标题\n" + SqlFormatter.format(target, SqlFormatter.Style.SMART)
+                        + ";\n" + last, actual);
+                assertEquals(0, f.editor.getSelection().getLength());
+                assertTrue(f.document().physicalText().startsWith(first + "\r\n-- 标题\n"));
+                assertTrue(f.document().physicalText().endsWith(";\r\n" + last));
+                assertTrue(f.editor.getStyleOfChar(actual.indexOf("SELECT")).contains("sql-keyword"));
+                f.editor.undo();
+                assertEquals(raw, f.document().physicalText());
+                assertFalse(f.editor.isUndoAvailable());
+                return null;
+            });
+            assertEquals(raw, Files.readString(f.file));
+            f.assertOffline();
+        }
+    }
 
     @Test void selectedSqlLeavesOtherStatementsAndPhysicalSeparatorsUntouched() throws Exception {
         String raw = "-- keep\r\nselect a,b from t;\nselect untouched;\r";
@@ -151,6 +221,11 @@ class SqlEditorFormatIntegrationTest {
             });
             editor = FxUiTestSupport.call(() -> (CodeArea) pane.getNode().lookup("#sql-editor"));
             FxUiTestSupport.call(() -> { editor.getUndoManager().forgetHistory(); return null; });
+        }
+        MenuButton options() { return (MenuButton) pane.getNode().lookup("#sql-format-options"); }
+        MenuItem option(String name) {
+            return options().getItems().stream().filter(item -> ("sql-format-" + name).equals(item.getId()))
+                    .findFirst().orElseThrow();
         }
         Button button() { return (Button) pane.getNode().lookup("#sql-format"); }
         SqlScriptDocument document() { return (SqlScriptDocument) field(field(pane, "fileController"), "document"); }

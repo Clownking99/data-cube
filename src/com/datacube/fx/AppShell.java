@@ -187,6 +187,15 @@ public final class AppShell {
                         start -> start.addOperations(this::openNewSqlScript, operations)));
         split.getStyleClass().add("workspace-split");
         split.setDividerPositions(.215);
+        // Choose the initial width once. A maximized first window should not reserve
+        // hundreds of extra pixels, and later resizes must still respect the user's drag.
+        split.widthProperty().addListener(new javafx.beans.value.ChangeListener<Number>() {
+            @Override public void changed(javafx.beans.value.ObservableValue<? extends Number> size, Number old, Number width) {
+                if (width.doubleValue() <= 0) return;
+                size.removeListener(this);
+                if (split.getItems().contains(sidebar)) split.setDividerPositions(Math.min(.215, 268 / width.doubleValue()));
+            }
+        });
         SplitPane.setResizableWithParent(sidebar, false);
         configureSidebar(split,sidebar,collapse);
         root.setCenter(split);

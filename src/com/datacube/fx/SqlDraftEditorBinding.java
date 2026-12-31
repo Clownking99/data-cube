@@ -66,8 +66,12 @@ final class SqlDraftEditorBinding implements AutoCloseable {
     privacy.setId("sql-draft-privacy");
     notice.setWrapText(true);
     notice.setId("sql-draft-notice");
-    FlowPane controls = new FlowPane(8, 4, status, retry, toggle, clear);
-    root = new VBox(3, controls, notice, privacy);
+    FlowPane controls = new FlowPane(10, 3, status, retry, toggle, clear, privacy);
+    controls.setAlignment(javafx.geometry.Pos.CENTER_LEFT);
+    controls.setMinHeight(javafx.scene.layout.Region.USE_PREF_SIZE);
+    privacy.maxWidthProperty().bind(controls.widthProperty());
+    status.maxWidthProperty().bind(controls.widthProperty());
+    root = new VBox(3, controls, notice);
     root.setId("sql-draft-protection");
     handle = runtime.attach(id, savedAt, source);
     try {

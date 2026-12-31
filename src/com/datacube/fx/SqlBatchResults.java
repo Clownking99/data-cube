@@ -11,7 +11,9 @@ import javafx.scene.control.Button;
 import javafx.scene.control.ComboBox;
 import javafx.scene.control.Label;
 import javafx.scene.control.Tooltip;
-import javafx.scene.layout.Priority;
+import javafx.scene.control.ListCell;
+import javafx.scene.control.ToggleButton;
+import javafx.geometry.Pos;
 import javafx.scene.layout.HBox;
 import javafx.scene.layout.Region;
 import javafx.scene.layout.VBox;
@@ -33,6 +35,8 @@ final class SqlBatchResults implements AutoCloseable {
     private final ComboBox<Choice> choices = new ComboBox<>();
     private final Label summary = new Label();
     private final Label timings = new Label();
+    private final Label completed = new Label();
+    private final ToggleButton stats = new ToggleButton("耗时");
     private final Button locateError = new Button("定位错误");
     private Consumer<Choice> errorLocator = ignored -> {};
     private final Button details = new Button("执行详情");
@@ -59,16 +63,45 @@ final class SqlBatchResults implements AutoCloseable {
         details.setOnAction(event -> showDetails());
         configureFailureNavigation(previousFailure, "sql-batch-previous-failure", -1);
         configureFailureNavigation(nextFailure, "sql-batch-next-failure", 1);
-        var label = new Label("本次结果"); label.setMinWidth(Region.USE_PREF_SIZE);
-        choices.setPrefWidth(220);
-        var navigation = new HBox(8, previousFailure, nextFailure, details);
-        var row = new javafx.scene.layout.FlowPane(8, 4, label, choices, navigation, locateError);
+        choices.setPrefWidth(168);
+        choices.setButtonCell(new ListCell<>() {
+            @Override protected void updateItem(Choice item, boolean empty) {
+                super.updateItem(item, empty);
+                if (empty || item == null) { setText(null); return; }
+                var entry = item.detail();
+                setText(entry == null ? "执行概览" : "语句 #" + entry.index() + " · " + switch (entry.kind()) {
+                    case QUERY -> "查询";
+                    case UPDATE -> "更新";
+                    case ERROR -> entry.status();
+                });
+            }
+        });
+        stats.setId("sql-toggle-timings");
+        stats.setTooltip(new Tooltip("展开本次执行统计、JDBC 耗时与界面渲染准备时间。"));
+        completed.setId("sql-batch-complete");
+        completed.setMinWidth(Region.USE_PREF_SIZE);
+        var navigation = new HBox(4, previousFailure, nextFailure);
+        navigation.managedProperty().bind(navigation.visibleProperty());
+        navigation.visibleProperty().bind(previousFailure.visibleProperty());
+        locateError.managedProperty().bind(locateError.visibleProperty());
+        var row = new javafx.scene.layout.FlowPane(6, 3, choices, navigation, locateError, details, stats, completed);
+        row.setAlignment(Pos.CENTER_LEFT);
+        row.setPrefWrapLength(970);
+        row.setMinHeight(Region.USE_PREF_SIZE);
         summary.setId("sql-batch-summary"); summary.setWrapText(true); summary.setMinHeight(Region.USE_PREF_SIZE);
         locateError.setId("sql-locate-error");
         locateError.setTooltip(new Tooltip("仅使用驱动确认的位置；执行后修改过正文则提示过期，不移动光标。"));
         locateError.setOnAction(event -> { if (canShowDetails() && selected.outcome().result().kind == QueryResult.Kind.ERROR) errorLocator.accept(selected); });
         timings.setId("sql-result-timings"); timings.setWrapText(true);
-        bar = new VBox(4, row, summary, timings); bar.setId("sql-batch-results");
+        timings.visibleProperty().bind(stats.selectedProperty().and(timings.textProperty().isNotEmpty()));
+        timings.managedProperty().bind(timings.visibleProperty());
+        completed.managedProperty().bind(completed.visibleProperty());
+        summary.managedProperty().bind(summary.visibleProperty());
+        stats.selectedProperty().addListener(ignored -> refreshSummary());
+        summary.textProperty().addListener(ignored -> refreshSummary());
+        bar = new VBox(3, row, summary, timings);
+        bar.setMinWidth(0);
+        bar.setId("sql-batch-results");
         bar.disabledProperty().addListener((obs, before, disabled) -> {
             if (disabled) closeDetails();
             refreshActions();
@@ -90,6 +123,24 @@ final class SqlBatchResults implements AutoCloseable {
     void rendered(long nanos) {
         timings.setText((selected != null && selected.detail() != null ? selected.detail().timingDescription() + " · " : "")
                 + "FX 渲染准备 " + nanos / 1_000_000 + "ms（不含布局/绘制）");
+    }
+
+    /** Use the short success message only when it would not hide progress, limits or errors. */
+    private void refreshSummary() {
+        boolean compact = report != null && !report.hasFailures() && !stats.isSelected()
+                && summary.getText().equals(report.summary());
+        completed.setText(compact ? "成功 " + report.normal() + " 条 · 总计 " + report.elapsedMillis() + " ms" : "");
+        completed.setVisible(compact);
+        summary.setVisible(!compact && !summary.getText().isEmpty());
+    }
+
+    /** Keep the global feedback line for other commands and for SQL-only mode. */
+    javafx.beans.binding.BooleanBinding covers(Label feedback) {
+        return javafx.beans.binding.Bindings.createBooleanBinding(() -> {
+            String message = feedback.getText();
+            return bar.isVisible() && bar.getScene() != null && report != null
+                    && (report.summary().equals(message) || summary.getText().startsWith(message + "；"));
+        }, bar.visibleProperty(), bar.sceneProperty(), summary.textProperty(), feedback.textProperty());
     }
 
     VBox getNode() { return bar; }
@@ -203,6 +254,11 @@ final class SqlBatchResults implements AutoCloseable {
     }
 
     private void refreshActions() {
+        boolean failures = report != null && report.hasFailures();
+        previousFailure.setVisible(failures);
+        nextFailure.setVisible(failures);
+        locateError.setVisible(selected != null && selected.detail() != null
+                && selected.detail().kind() == QueryResult.Kind.ERROR);
         details.setDisable(!canShowDetails());
         locateError.setDisable(!canShowDetails() || selected.outcome().result().kind != QueryResult.Kind.ERROR);
         previousFailure.setDisable(failureIndex(-1) < 0);
@@ -236,7 +292,7 @@ final class SqlBatchResults implements AutoCloseable {
         updating = true;
         try { selected = null; choices.setValue(null); choices.getItems().clear(); }
         finally { updating = false; }
-        report = null; schema = null; summary.setText(""); timings.setText(""); bar.setVisible(false); bar.setManaged(false); refreshActions();
+        report = null; schema = null; stats.setSelected(false); summary.setText(""); timings.setText(""); bar.setVisible(false); bar.setManaged(false); refreshActions();
     }
 
     @Override public void close() { if (closed) return; closed = true; clear(); bar.setDisable(true); }

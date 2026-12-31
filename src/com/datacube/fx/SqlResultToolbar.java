@@ -67,6 +67,7 @@ public final class SqlResultToolbar {
     private final Actions actions;
     private final VBox root = new VBox(4);
     private final TextField search = new TextField();
+    private final FlowPane actionsRow = new FlowPane(6, 3);
     private final FlowPane conditions = new FlowPane(6, 4);
     private final Button addCondition = new Button("＋ 条件");
     private final Button applyDatabase = new Button("数据库筛选");
@@ -163,8 +164,10 @@ public final class SqlResultToolbar {
                 || snapshot.databaseStatus() == ResultFilterState.DatabaseStatus.DIRTY_AFTER_APPLY;
         applyDatabase.setText(reapplies ? "重新应用" : "数据库筛选");
         applyDatabase.setAccessibleText(reapplies ? "重新应用数据库筛选" : "应用数据库筛选");
-        summary.setText(summaryText(snapshot, active, hasQuery));
-        summary.setAccessibleText("查询结果摘要：" + summary.getText());
+        String text = summaryText(snapshot, active, hasQuery);
+        boolean inline = summary.getParent() == actionsRow;
+        summary.setText(inline && text.startsWith("原始结果：") ? text.substring("原始结果：".length()) : text);
+        summary.setAccessibleText("查询结果摘要：" + text);
     }
 
     private void configureControls() {
@@ -233,7 +236,7 @@ public final class SqlResultToolbar {
     }
 
     private void composeLayout(MenuButton columnMenu, javafx.scene.control.CheckBox rowDisplay) {
-        FlowPane actionsRow = new FlowPane(6, 4, search, addCondition, applyDatabase, viewCell, copy, clear);
+        actionsRow.getChildren().addAll(search, addCondition, applyDatabase, viewCell, copy, clear);
         if (columnMenu != null) actionsRow.getChildren().add(3, columnMenu);
         if (rowDisplay != null) actionsRow.getChildren().add(rowDisplay);
         actionsRow.setId("sql-result-actions");
@@ -243,9 +246,25 @@ public final class SqlResultToolbar {
         for (var control : actionsRow.getChildren()) {
             ((Region) control).setMinWidth(Region.USE_PREF_SIZE);
         }
-        root.setPadding(new Insets(4, 0, 4, 0));
+        root.setPadding(new Insets(2, 0, 2, 0));
         root.getStyleClass().add("sql-result-toolbar");
         root.getChildren().addAll(actionsRow, conditions, summary);
+    }
+
+    /** Mounted in the SQL tab only. Keep exports next to the row selection and filter they use. */
+    void addQueryActions(MenuButton export, Button insert) {
+        search.setPrefWidth(200);
+        clear.visibleProperty().bind(clear.disableProperty().not());
+        clear.managedProperty().bind(clear.visibleProperty());
+        actionsRow.setHgap(4);
+        root.getChildren().remove(summary);
+        summary.maxWidthProperty().bind(actionsRow.widthProperty());
+        export.setMinWidth(Region.USE_PREF_SIZE);
+        insert.setMinWidth(Region.USE_PREF_SIZE);
+        actionsRow.getChildren().addAll(insert, export, summary);
+        actionsRow.setPrefWrapLength(1400);
+        root.visibleProperty().bind(search.disableProperty().not());
+        root.managedProperty().bind(root.visibleProperty());
     }
 
     private void addCopyItem(String text, CopyMode mode) {

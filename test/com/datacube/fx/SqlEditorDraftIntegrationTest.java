@@ -123,7 +123,15 @@ class SqlEditorDraftIntegrationTest {
             assertFalse(f.editor().isEditable());
             assertTrue(f.schema().isDisable());
             f.pane.setSqlText("replacement");
-            invoke(f.pane, "onFormat");
+            // Invoke the command directly even though its UI is disabled while the draft closes.
+            var formatter = (SqlFormatAction) field(f.pane, "formatAction");
+            assertTrue(formatter.button().isDisabled());
+            formatter.apply();
+            var menu = (MenuButton) f.pane.getNode().lookup("#sql-format-options");
+            assertTrue(menu.isDisabled());
+            menu.getItems().stream()
+                .filter(item -> "sql-format-current".equals(item.getId()))
+                .findFirst().orElseThrow().getOnAction().handle(new javafx.event.ActionEvent());
             invoke(f.pane, "toggleLineComment");
             invoke(f.pane, "toggleBlockComment");
             Event.fireEvent(

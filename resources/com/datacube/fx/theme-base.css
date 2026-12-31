@@ -531,20 +531,73 @@
 .workspace-sql .split-pane > .split-pane-divider {
     -fx-background-color: -brand-border;
     -fx-background-insets: 3 0;
-    -fx-padding: 3 0 4 0;
+    /* SplitPaneSkin measures a vertical split by the divider preferred width. */
+    -fx-padding: 4;
+}
+.workspace-sql .split-pane:horizontal > .split-pane-divider {
+    -fx-background-insets: 0 3;
 }
 .workspace-sql .split-pane > .split-pane-divider:hover { -fx-background-color: -brand-accent; }
-.workspace-sql .sql-surface > .title {
-    -fx-background-color: -brand-border, -workspace-surface;
+#sql-primary-toolbar .button, #sql-primary-toolbar .menu-button,
+#sql-result-strip .button, #sql-result-strip .toggle-button, #sql-result-strip .menu-button,
+#sql-draft-protection .button {
+    -fx-background-color: transparent;
+    -fx-background-insets: 0;
+    -fx-background-radius: 4;
+    -fx-text-fill: -brand-fg;
+    -fx-cursor: hand;
+}
+#sql-primary-toolbar .button { -fx-padding: 5 7; }
+#sql-primary-toolbar .menu-button { -fx-padding: 0; }
+#sql-primary-toolbar .menu-button > .label { -fx-padding: 5 4 5 7; }
+#sql-primary-toolbar .menu-button > .arrow-button { -fx-padding: 5 6 5 3; }
+#sql-primary-toolbar .button:hover, #sql-primary-toolbar .menu-button:hover,
+#sql-result-strip .button:hover, #sql-result-strip .toggle-button:hover, #sql-result-strip .menu-button:hover,
+#sql-draft-protection .button:hover { -fx-background-color: -workspace-hover; }
+#sql-primary-toolbar .button:focused, #sql-primary-toolbar .menu-button:focused,
+#sql-result-strip .button:focused, #sql-result-strip .toggle-button:focused, #sql-result-strip .menu-button:focused,
+#sql-draft-protection .button:focused {
+    -fx-background-color: -brand-accent, -workspace-selected;
     -fx-background-insets: 0, 1;
-    -fx-background-radius: 4 4 0 0, 3 3 0 0;
-    -fx-padding: 6 10;
+}
+#sql-primary-toolbar #sql-execute {
+    -fx-background-color: -workspace-primary;
+    -fx-text-fill: white;
+    -fx-padding: 5 10;
     -fx-font-weight: bold;
 }
-.workspace-sql .sql-surface > .content {
+#sql-primary-toolbar #sql-execute:hover { -fx-background-color: derive(-workspace-primary, -10%); }
+#sql-primary-toolbar #sql-execute:focused { -fx-background-color: -brand-fg, -workspace-primary; -fx-background-insets: 0, 2; }
+#sql-primary-toolbar #sql-format, #sql-primary-toolbar #sql-format-options,
+#sql-result-strip #sql-toggle-timings:selected {
+    -fx-background-color: -workspace-selected;
+    -fx-text-fill: -brand-accent;
+}
+#sql-primary-toolbar #sql-format:hover, #sql-primary-toolbar #sql-format-options:hover {
+    -fx-background-color: derive(-workspace-selected,-5%);
+}
+#sql-primary-toolbar #sql-format:focused, #sql-primary-toolbar #sql-format-options:focused {
+    -fx-background-color: -brand-accent, -workspace-selected;
+    -fx-background-insets: 0,1;
+}
+#sql-format-options > .label, #sql-draft-protection .button { -fx-text-fill: -brand-accent; }
+#sql-editor-surface { -fx-background-color: -code-bg; }
+#sql-editor-scope-bar, #sql-result-strip { -fx-background-color: -workspace-surface; }
+#sql-editor-scope-bar { -fx-border-color: -brand-border; -fx-border-width: 1 0 0 0; }
+#sql-editor-scope-bar .label, #sql-editor-scope-bar .check-box, #sql-editor-scope-bar .button,
+#sql-draft-protection .button, #sql-draft-status { -fx-font-size: 12px; }
+#sql-current-statement-scope, #sql-completion-notice, #sql-result-timings { -fx-text-fill: -brand-fg-muted; }
+#sql-result-strip { -fx-padding: 3 5; }
+#sql-result-actions > .button { -fx-padding: 4 6; }
+#sql-result-actions > .menu-button > .label { -fx-padding: 4 4 4 6; }
+#sql-result-actions > .menu-button > .arrow-button { -fx-padding: 4 6 4 2; }
+#sql-result-title { -fx-padding: 4 5; -fx-font-weight: bold; }
+#sql-batch-complete { -fx-text-fill: -workspace-get; }
+#sql-result-surface {
     -fx-border-color: -brand-border;
-    -fx-border-width: 0 1 1 1;
+    -fx-border-width: 1;
     -fx-background-color: -brand-bg;
+    -fx-padding: 0;
 }
 .workspace-sql .table-view, .workspace-sql .table-view .column-header-background,
 .workspace-sql .table-view .column-header, .workspace-sql .table-view .filler {
@@ -558,7 +611,7 @@
 }
 #sql-session-toolbar { -fx-background-color: -workspace-surface; -fx-background-radius: 4; }
 #sql-file-connection, #sql-draft-connection { -fx-text-fill: -brand-accent; }
-#sql-draft-protection { -fx-border-color: -brand-border; -fx-border-width: 1 0 0 0; -fx-padding: 6 0 0 0; }
+#sql-draft-protection { -fx-border-color: -brand-border; -fx-border-width: 1 0 0 0; -fx-padding: 2 3 0 3; }
 #sql-draft-privacy { -fx-font-size: 12px; }
 .ops-page .check-box > .box {
     -fx-background-color: -workspace-line, -brand-bg;

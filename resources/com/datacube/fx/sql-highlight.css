@@ -12,8 +12,8 @@
     -fx-background-color: -code-bg;
     -fx-font-family: 'Consolas', 'Courier New', monospace;
     -fx-font-size: 14px;
-    -fx-highlight-fill: -brand-accent-solid;
-    -fx-highlight-text-fill: white;
+    -fx-highlight-fill: -code-selection;
+    -fx-highlight-text-fill: -code-fg;
 }
 
 /* 未着色的普通文本（跟随主题前景色） */
@@ -21,9 +21,14 @@
     -fx-fill: -code-fg;
 }
 
+/* RichTextFX renders a separate shape under each selected paragraph. */
+#sql-editor .selection {
+    -fx-fill: -code-selection;
+}
+
 /* 光标 */
 .code-area .caret {
-    -fx-stroke: -brand-fg;
+    -fx-stroke: -code-fg;
 }
 
 /*
@@ -37,6 +42,10 @@
     -fx-fill: -code-keyword;
     -fx-font-weight: bold;
 }
+
+/* 区分函数调用、参数、列名。 */
+.code-area .text.sql-function { -fx-fill: -code-function; }
+.code-area .text.sql-parameter { -fx-fill: -code-parameter; }
 
 /* 字符串字面量 */
 .code-area .text.sql-string {

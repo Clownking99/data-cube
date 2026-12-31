@@ -24,7 +24,7 @@ final class SqlEditorScopeBar implements AutoCloseable {
     private final CodeArea editor;
     private final ReadOnlyStringWrapper executeLabel = new ReadOnlyStringWrapper();
     private final ShortcutSettings shortcuts;
-    private final FlowPane root = new FlowPane(12, 4);
+    private final FlowPane root = new FlowPane(12, 2);
     private final Label position = new Label();
     private final Label scope = new Label();
     private final Label currentScope = new Label();
@@ -55,7 +55,7 @@ final class SqlEditorScopeBar implements AutoCloseable {
         this.shortcuts = shortcuts;
         root.setId("sql-editor-scope-bar");
         root.setAlignment(Pos.CENTER_LEFT);
-        root.setPadding(new Insets(4));
+        root.setPadding(new Insets(2, 8, 2, 8));
         root.setMinHeight(Region.USE_PREF_SIZE);
         position.setId("sql-editor-position");
         position.setMinWidth(Region.USE_PREF_SIZE);
@@ -86,6 +86,11 @@ final class SqlEditorScopeBar implements AutoCloseable {
         editor.caretPositionProperty().addListener(editorListener);
         shortcuts.addChangeListener(shortcutsListener);
         refresh();
+    }
+
+    void addNotice(Label label) {
+        label.maxWidthProperty().bind(root.widthProperty().subtract(16));
+        root.getChildren().add(label);
     }
 
     Parent getNode() { return root; }
