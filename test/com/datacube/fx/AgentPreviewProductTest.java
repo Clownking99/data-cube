@@ -776,6 +776,44 @@ class AgentPreviewProductTest {
             h.fx(()->{h.dialog.stage().setWidth(800);h.dialog.stage().setHeight(600);h.dialog.stage().getScene().getRoot().applyCss();h.dialog.stage().getScene().getRoot().layout();assertTrue(h.dialog.stage().getScene().getRoot().lookupAll(".scroll-pane").size()>0);assertTrue(h.scope("agent-preview-edit",Button.class).isFocusTraversable());h.scope("agent-scope-close",Button.class).fire();});assertTrue(h.dialog.isDisposed());
         }
     }
+    @ParameterizedTest
+    @ValueSource(booleans = {false, true})
+    void stalePollCannotRevokeAnApprovalAwaitingFxAcknowledgement(boolean discard) throws Exception {
+        try (var model = new AgentConversationPaneTest.Model((request, round) -> {
+            throw new AssertionError("approval must not send a request");
+        }); var h = new Harness(model, Protocol.RESPONSES, false, true, 2)) {
+            h.prepare();
+            h.fill();
+            h.review();
+            FxUiTestSupport.call(() -> {
+                // Keep the FX acknowledgement queued. The worker can finish between the
+                // poll's first scope read and its check for an invalidated candidate.
+                var previous = h.session.scopeView().orElse(null);
+                assertNull(previous);
+                h.scope("agent-preview-approve", Button.class).fire();
+                h.dialog.operation().get(3, TimeUnit.SECONDS);
+                assertFalse(h.session.scopeOperationPending());
+                var approved = h.session.scopeView().orElseThrow();
+                assertTrue(approved.valid());
+                h.dialog.reconcileCandidate(previous);
+                assertEquals(approved.id(), h.session.scopeView().orElseThrow().id());
+                assertNotNull(h.dialog.stage().getScene().lookup("#agent-preview-editor"));
+                if (discard) h.scope("agent-preview-edit", Button.class).fire();
+                return null;
+            });
+            h.until(() -> h.dialog.stage().getScene().lookup("#agent-preview-editor") == null);
+            if (discard) {
+                assertTrue(h.session.scopeView().isEmpty());
+            } else {
+                var active = h.session.scopeView().orElseThrow();
+                assertTrue(active.valid());
+                assertEquals(active.conversationId(), h.session.conversationView().orElseThrow().conversationId());
+            }
+            assertEquals(0, h.jdbc.business.get());
+            assertTrue(model.requests.isEmpty());
+        }
+    }
+
     @Test void closingPreviewPreparationNeverAppliesALateCandidate()throws Exception {
         var entered=new CountDownLatch(1);var release=new CountDownLatch(1);
         try(var model=new AgentConversationPaneTest.Model((request,round)->{throw new AssertionError("no model request");});var h=new Harness(model,Protocol.RESPONSES,false,false,2)){

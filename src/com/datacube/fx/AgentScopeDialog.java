@@ -490,15 +490,30 @@ final class AgentScopeDialog {
     private void pulse() {
         if(disposed)return;
         var next=session.scopeView().orElse(null);String key=key(next);
-        if(candidate!=null){
-            boolean configChanged=session.configurationView().map(v->v.revision()!=candidate.configurationRevision()).orElse(false);
-            boolean applied=next!=null&&next.valid()&&next.candidateId().equals(candidate.id());
-            if(configChanged||(!busy&&(previewEditor==null||!previewEditor.localFilePending())&&!session.scopeOperationPending()&&!applied&&!session.currentScopeCandidate(candidate.id()))){
-                revision=new Object();clearPreview(true);session.cancelScopeOperation();candidate=null;objects.getItems().clear();error.setText("候选、配置或连接已失效，请重新读取候选。");
-            }
-        }
+        reconcileCandidate(next);
         if(!Objects.equals(shownKey,key)){shownKey=key;shown=next;renderScope();}
         refreshControls();
+    }
+
+    void reconcileCandidate(AgentModelSession.ScopeView observed) {
+        if (candidate == null) return;
+        boolean configChanged = session.configurationView()
+                .map(view -> view.revision() != candidate.configurationRevision()).orElse(false);
+        if (!configChanged) {
+            // Publishing an approval consumes the candidate. The poll may have read the old
+            // scope just before publication, while the acknowledgement is still queued on FX.
+            // The editor keeps its operation until that callback handles success or failure.
+            if (busy || (previewEditor != null && previewEditor.operation() != null)
+                    || session.scopeOperationPending()) return;
+            if (observed != null && observed.valid() && observed.candidateId().equals(candidate.id())) return;
+            if (session.currentScopeCandidate(candidate.id())) return;
+        }
+        revision = new Object();
+        clearPreview(true);
+        session.cancelScopeOperation();
+        candidate = null;
+        objects.getItems().clear();
+        error.setText("候选、配置或连接已失效，请重新读取候选。");
     }
 
     private void refreshControls() {
